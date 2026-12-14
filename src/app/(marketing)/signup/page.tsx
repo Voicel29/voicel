@@ -20,7 +20,7 @@ import {
   User,
 } from "lucide-react";
 
-type PlanId = "growth" | "scale" | "enterprise";
+type PlanId = "growth" | "scale" | "agency";
 
 interface PlanOption {
   id: PlanId;
@@ -35,29 +35,29 @@ const PLAN_OPTIONS: PlanOption[] = [
     id: "growth",
     name: "Growth",
     price: "$697/mo",
-    seats: "Up to 3 rep seats",
+    seats: "1 Cell · up to 3 rep seats",
   },
   {
     id: "scale",
     name: "Scale",
     price: "$997/mo",
-    seats: "Up to 10 rep seats",
+    seats: "1 Cell · up to 10 rep seats",
     popular: true,
   },
   {
-    id: "enterprise",
-    name: "Enterprise",
+    id: "agency",
+    name: "Agency",
     price: "$1,997/mo",
-    seats: "Unlimited rep seats",
+    seats: "Unlimited Client Cells & seats",
   },
 ];
 
 const INCLUDED = [
-  "Browser Power Dialer + [1]–[4] outcome hotkeys",
-  "Twilio BYOC local-presence rotation & daily caps",
-  "PhoneValidator v5 scrub + $0 Supabase cache",
-  "4-Phone SMS Blitz Safe Launcher",
-  "Answer-only dual call recordings ($0 rings)",
+  "Offer Nucleus — 1 offer brain powers Blitz, Dialer & AI Zoe",
+  "6-Channel AI Blitz Cooker (SMS, WA, IG, FB, TikTok & Email)",
+  "AI Zoe (<15s Speed-to-Lead) included — pay only raw usage",
+  "Slide-over Lead Cards with socials, touch notes & file vault",
+  "Agency 1-Click Client Cell swap + $0-duplicate carrier cache",
 ];
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
@@ -73,7 +73,8 @@ const supabaseAuth =
 
 function resolvePlan(raw: string | null): PlanId {
   const val = (raw || "").toLowerCase().trim();
-  if (val === "growth" || val === "enterprise") return val;
+  if (val === "growth") return "growth";
+  if (val === "agency" || val === "enterprise") return "agency";
   return "scale";
 }
 
@@ -154,7 +155,7 @@ function SignupInner() {
     <div className="relative flex min-h-[calc(100vh-72px)] items-center justify-center bg-[#0B0D10] px-4 py-12 sm:px-6 lg:px-8">
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 h-[320px] w-[780px] rounded-full bg-[#2DD4BF]/8 blur-[140px]"
+        className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 h-80 w-195 rounded-full bg-[#2DD4BF]/8 blur-[140px]"
       />
 
       <div className="relative mx-auto grid w-full max-w-5xl gap-px overflow-hidden rounded-2xl border border-white/12 bg-white/12 shadow-2xl lg:grid-cols-12">
@@ -164,18 +165,19 @@ function SignupInner() {
             <div>
               <div className="inline-flex items-center gap-2 border border-white/15 bg-[#11151A] px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF]">
                 <span className="h-1.5 w-1.5 bg-[#2DD4BF]" />
-                <span>ZERO CARRIER MARKUP</span>
+                <span>AI ZOE INCLUDED · PAY RAW USAGE</span>
               </div>
               <h1 className="mt-4 font-mono text-2xl font-bold leading-tight tracking-tight text-white sm:text-3xl">
-                Dial clean lists in{" "}
-                <span className="text-[#2DD4BF]">under 15 minutes.</span>
+                Launch your{" "}
+                <span className="text-[#2DD4BF]">Living Cell OS</span> in
+                minutes.
               </h1>
             </div>
 
             {/* Plan Picker */}
             <div className="space-y-2">
               <p className="font-mono text-[10px] uppercase tracking-widest text-slate-400">
-                Workspace Tier (Month to Month)
+                Cell Tier (Month to Month)
               </p>
               {PLAN_OPTIONS.map((plan) => {
                 const active = selectedPlan === plan.id;
@@ -229,7 +231,7 @@ function SignupInner() {
           <div className="flex items-center justify-between">
             <div>
               <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
-                [ 00 ] // Try Free
+                [ 00 ] {"//"} Launch Cell
               </p>
               <h2 className="mt-2 font-mono text-2xl font-bold tracking-tight text-white">
                 Create your Voicel workspace
@@ -287,7 +289,7 @@ function SignupInner() {
 
               <label className="block space-y-1.5">
                 <span className="font-mono text-[11px] uppercase tracking-wider text-slate-300">
-                  Company / Team
+                  Company / Agency Name
                 </span>
                 <div className="relative">
                   <Building2 className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
@@ -296,7 +298,7 @@ function SignupInner() {
                     required
                     value={companyName}
                     onChange={(e) => setCompanyName(e.target.value)}
-                    placeholder="Voicel Acquisitions"
+                    placeholder="Voicel House Ops"
                     className="w-full rounded-xl border border-white/10 bg-[#0B0D10] py-2.5 pl-10 pr-3.5 text-sm text-white placeholder-slate-500 outline-none focus:border-[#2DD4BF]"
                   />
                 </div>
@@ -355,12 +357,12 @@ function SignupInner() {
             <button
               type="submit"
               disabled={loading}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#2DD4BF] py-3 text-sm font-semibold text-[#0B0D10] transition-transform hover:scale-[1.01] disabled:opacity-60 cursor-pointer"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#2DD4BF] py-3 text-sm font-bold text-[#0B0D10] transition-transform hover:scale-[1.01] disabled:opacity-60 cursor-pointer"
             >
               <span>
                 {loading
                   ? "Creating workspace..."
-                  : `Start ${selectedPlan.toUpperCase()} Workspace`}
+                  : `Launch ${selectedPlan.toUpperCase()} Cell`}
               </span>
               <ArrowRight className="h-4 w-4" />
             </button>
@@ -387,7 +389,7 @@ function SignupInner() {
               </span>
               <span className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-500">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#2DD4BF]" />
-                <span>Supabase RLS Protected</span>
+                <span>Multi-Cell Protected</span>
               </span>
             </div>
           </div>

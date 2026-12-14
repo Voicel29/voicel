@@ -1,40 +1,43 @@
 "use client";
 
 import React, { useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Search,
   Upload,
   Download,
-  Trash2,
   Plus,
   ShieldCheck,
-  PhoneCall,
-  MessageSquare,
-  CheckCircle2,
-  HelpCircle,
-  Ban,
   Phone,
-  Globe,
-  Sparkles,
+  Zap,
+  Trash2,
+  Smartphone,
+  PhoneForwarded,
+  AlertTriangle,
+  HelpCircle,
+  AtSign,
+  Mail,
+  MessageSquare,
+  Paperclip,
+  StickyNote,
   X,
-  Filter,
-  ChevronLeft,
-  ChevronRight,
-  FileSpreadsheet,
+  CheckSquare,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
-import type { LineType, Prospect, ProspectStatus } from "@/lib/types";
-import {
-  exportProspectsToCsv,
-  formatUsPhone,
-  SAMPLE_PROSPECTS_CSV,
-} from "@/lib/supabase";
+import LeadDetailDrawer from "@/components/LeadDetailDrawer";
+import type { Prospect, ProspectStatus, BlitzChannel } from "@/lib/types";
 
-type StatusTab = "All" | ProspectStatus;
-type LineFilter = "all" | "sms_ready" | "call_only" | "unverified" | "invalid";
+type ChannelSegment =
+  | "all"
+  | "sms_ready"
+  | "call_only"
+  | "instagram"
+  | "facebook"
+  | "tiktok"
+  | "whatsapp"
+  | "email";
 
-const STATUS_TABS: StatusTab[] = [
+const STATUS_TABS: ("All" | ProspectStatus)[] = [
   "All",
   "New",
   "Contacted",
@@ -44,889 +47,756 @@ const STATUS_TABS: StatusTab[] = [
   "Do not call",
 ];
 
-const BATCH_PRESETS = [25, 50, 100, 250];
-const LOOKUP_COST = 0.004;
+const SAMPLE_MULTI_CHANNEL_CSV = `name,company,phone,email,instagram,facebook,tiktok,whatsapp,address,notes
+Carlos Mendez,Sunbelt Roof & Solar,(702) 614-3329,carlos@sunbeltroofnv.com,@sunbeltroofnv,fb.com/sunbeltroofnv,@carlosroofs,+17026143329,"Las Vegas, NV",Running storm restoration ads on FB
+Brianna Cole,Luxe Glow MedSpa,(210) 748-9921,brianna@luxeglowtx.com,@luxeglowmedspa,fb.com/luxeglowtx,@luxeglowtx,+12107489921,"San Antonio, TX",14 active Meta Lead Ads running
+Devon Price,Bayou Cash Home Buyers,(713) 591-2240,devon@bayoucashhomes.com,@devonbuyshtx,fb.com/bayoucashhomes,@devonflipshtx,+17135912240,"Houston, TX",Acquisitions team looking for speed-to-lead`;
 
-function isValidatedProspect(p: Prospect): boolean {
-  return p.lineType !== "unverified" || Boolean(p.validatedAt);
+function matchesSegment(p: Prospect, seg: ChannelSegment): boolean {
+  const s = p.socials || {};
+  switch (seg) {
+    case "all":
+      return true;
+    case "sms_ready":
+      return p.smsEligible || p.lineType === "mobile";
+    case "call_only":
+      return p.lineType === "landline" || p.lineType === "voip";
+    case "instagram":
+      return Boolean(s.instagram?.trim());
+    case "facebook":
+      return Boolean(s.facebook?.trim());
+    case "tiktok":
+      return Boolean(s.tiktok?.trim());
+    case "whatsapp":
+      return Boolean(s.whatsapp?.trim() || p.smsEligible);
+    case "email":
+      return Boolean(p.email?.trim());
+  }
 }
 
 export default function ProspectsPage() {
+  const router = useRouter();
+  const csvFileRef = useRef<HTMLInputElement | null>(null);
+
   const {
+    activeCell,
     prospects,
-    campaigns,
     addProspect,
-    updateProspect,
     deleteProspects,
     importCsvText,
     verifyProspectsBatch,
     isVerifyingBatch,
     lastBatchSummary,
-    openDialModal,
+    setActiveLeadDrawerId,
     setActiveDialerIndex,
-    setDialerMode,
-    showToast,
+    setSelectedListFilter,
   } = useVoicel();
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Filters & Pagination
-  const [statusTab, setStatusTab] = useState<StatusTab>("All");
-  const [lineFilter, setLineFilter] = useState<LineFilter>("all");
-  const [selectedSegment, setSelectedSegment] = useState<string>("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [batchSize, setBatchSize] = useState<number>(50);
+  const [statusTab, setStatusTab] = useState<"All" | ProspectStatus>("All");
+  const [segment, setSegment] = useState<ChannelSegment>("all");
+  const [listFilter, setListFilter] = useState<string>("All");
+  const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [perPage, setPerPage] = useState<number>(50);
-  const [currentPage, setCurrentPage] = useState<number>(1);
 
-  // CSV Import Modal
-  const [csvModalOpen, setCsvModalOpen] = useState(false);
-  const [csvRawText, setCsvRawText] = useState("");
-  const [csvListName, setCsvListName] = useState("CSV Import");
+  // Modals
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [csvBuffer, setCsvBuffer] = useState(SAMPLE_MULTI_CHANNEL_CSV);
+  const [importListName, setImportListName] = useState("Multi-Channel Import");
 
-  // Add Prospect Modal
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newCompany, setNewCompany] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [newEmail, setNewEmail] = useState("");
-  const [newWebsite, setNewWebsite] = useState("");
-  const [newAddress, setNewAddress] = useState("");
-  const [newSegment, setNewSegment] = useState("Main List");
-  const [newNotes, setNewNotes] = useState("");
+  const [newIg, setNewIg] = useState("");
+  const [newFb, setNewFb] = useState("");
+  const [newTt, setNewTt] = useState("");
+  const [newList, setNewList] = useState("Main List");
 
-  const availableSegments = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of prospects) {
-      if (p.listName?.trim()) set.add(p.listName.trim());
-      for (const tag of p.tags || []) {
-        if (tag.trim()) set.add(tag.trim());
-      }
-    }
-    return Array.from(set);
+  const listNames = useMemo(() => {
+    const names = new Set<string>();
+    prospects.forEach((p) => {
+      if (p.listName?.trim()) names.add(p.listName.trim());
+    });
+    return ["All", ...Array.from(names)];
   }, [prospects]);
 
-  const statusCounts = useMemo(() => {
-    const map: Record<StatusTab, number> = {
-      All: prospects.length,
-      New: 0,
-      Contacted: 0,
-      Connected: 0,
-      "Call back": 0,
-      "Bad number": 0,
-      "Do not call": 0,
+  const segmentCounts = useMemo(() => {
+    const counts: Record<ChannelSegment, number> = {
+      all: prospects.length,
+      sms_ready: 0,
+      call_only: 0,
+      instagram: 0,
+      facebook: 0,
+      tiktok: 0,
+      whatsapp: 0,
+      email: 0,
     };
     for (const p of prospects) {
-      if (map[p.status] !== undefined) {
-        map[p.status] += 1;
-      }
+      if (matchesSegment(p, "sms_ready")) counts.sms_ready++;
+      if (matchesSegment(p, "call_only")) counts.call_only++;
+      if (matchesSegment(p, "instagram")) counts.instagram++;
+      if (matchesSegment(p, "facebook")) counts.facebook++;
+      if (matchesSegment(p, "tiktok")) counts.tiktok++;
+      if (matchesSegment(p, "whatsapp")) counts.whatsapp++;
+      if (matchesSegment(p, "email")) counts.email++;
     }
-    return map;
+    return counts;
   }, [prospects]);
 
-  const lineCounts = useMemo(() => {
-    let mobile = 0;
-    let callOnly = 0;
-    let unverified = 0;
-    let invalid = 0;
-
-    for (const p of prospects) {
-      if (p.lineType === "mobile" || p.smsEligible) {
-        mobile += 1;
-      } else if (
-        p.lineType === "landline" ||
-        p.lineType === "voip" ||
-        p.lineType === "toll_free"
-      ) {
-        callOnly += 1;
-      } else if (p.lineType === "invalid") {
-        invalid += 1;
-      } else if (!isValidatedProspect(p)) {
-        unverified += 1;
-      }
-    }
-
-    return { mobile, callOnly, unverified, invalid };
-  }, [prospects]);
+  const unverifiedCount = useMemo(
+    () =>
+      prospects.filter(
+        (p) => p.phone && p.lineType === "unverified" && !p.validatedAt
+      ).length,
+    [prospects]
+  );
 
   const filteredProspects = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return prospects.filter((p) => {
       if (statusTab !== "All" && p.status !== statusTab) return false;
-
-      if (selectedSegment !== "all") {
-        const inSegment =
-          p.listName === selectedSegment ||
-          (p.tags || []).includes(selectedSegment);
-        if (!inSegment) return false;
-      }
-
-      if (lineFilter === "sms_ready") {
-        if (!(p.lineType === "mobile" || p.smsEligible)) return false;
-      } else if (lineFilter === "call_only") {
-        if (
-          p.lineType !== "landline" &&
-          p.lineType !== "voip" &&
-          p.lineType !== "toll_free"
-        ) {
-          return false;
-        }
-      } else if (lineFilter === "unverified") {
-        if (isValidatedProspect(p)) return false;
-      } else if (lineFilter === "invalid") {
-        if (p.lineType !== "invalid") return false;
-      }
-
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
-        const haystack = [
-          p.name,
-          p.company,
-          p.phone,
-          p.email,
-          p.website,
-          p.address,
-          p.carrier,
-          p.listName,
-          ...(p.tags || []),
-        ]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
-
-      return true;
+      if (listFilter !== "All" && p.listName !== listFilter) return false;
+      if (!matchesSegment(p, segment)) return false;
+      if (!q) return true;
+      const hay = [
+        p.name,
+        p.company,
+        p.phone,
+        p.email,
+        p.listName,
+        p.carrier,
+        p.notes,
+        p.socials?.instagram,
+        p.socials?.facebook,
+        p.socials?.tiktok,
+        p.socials?.whatsapp,
+        ...(p.tags || []),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
     });
-  }, [prospects, statusTab, selectedSegment, lineFilter, searchQuery]);
+  }, [prospects, statusTab, listFilter, segment, search]);
 
-  // Batch Verification Pool (automatically skips already-validated leads)
-  const unverifiedPool = useMemo(() => {
-    const base =
-      selectedSegment === "all"
-        ? prospects
-        : prospects.filter(
-            (p) =>
-              p.listName === selectedSegment ||
-              (p.tags || []).includes(selectedSegment)
-          );
-    return base.filter((p) => !isValidatedProspect(p));
-  }, [prospects, selectedSegment]);
-
-  const batchTargets = useMemo(
-    () => unverifiedPool.slice(0, Math.max(1, batchSize)),
-    [unverifiedPool, batchSize]
-  );
-
-  const estimatedBatchCost = (batchTargets.length * LOOKUP_COST).toFixed(2);
-
-  // Pagination math
-  const totalPages = Math.max(1, Math.ceil(filteredProspects.length / perPage));
-  const safePage = Math.min(currentPage, totalPages);
-  const startIdx = (safePage - 1) * perPage;
-  const paginatedProspects = filteredProspects.slice(
-    startIdx,
-    startIdx + perPage
-  );
-
-  const selectedProspects = useMemo(
-    () => prospects.filter((p) => selectedIds.includes(p.id)),
-    [prospects, selectedIds]
-  );
-
-  const selectedSmsReady = useMemo(
-    () =>
-      selectedProspects.filter((p) => p.lineType === "mobile" || p.smsEligible),
-    [selectedProspects]
-  );
-
-  const toggleRow = (id: string) => {
+  const toggleSelect = (id: string) => {
     setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
   };
 
-  const toggleSelectAllPage = () => {
-    const pageIds = paginatedProspects.map((p) => p.id);
-    const allSelected =
-      pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
-    if (allSelected) {
-      setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+  const allVisibleSelected =
+    filteredProspects.length > 0 &&
+    filteredProspects.every((p) => selectedIds.includes(p.id));
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      const visibleSet = new Set(filteredProspects.map((p) => p.id));
+      setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)));
     } else {
-      setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+      const merged = new Set([
+        ...selectedIds,
+        ...filteredProspects.map((p) => p.id),
+      ]);
+      setSelectedIds(Array.from(merged));
     }
   };
 
-  const handleRunBatchVerify = async () => {
-    if (batchTargets.length === 0) return;
-    await verifyProspectsBatch({
-      ids: batchTargets.map((p) => p.id),
-      maxCount: batchTargets.length,
-    });
-  };
-
-  const handleVerifySingle = async (prospect: Prospect) => {
-    if (isValidatedProspect(prospect)) return;
-    await verifyProspectsBatch({
-      ids: [prospect.id],
-      maxCount: 1,
-    });
-  };
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCsvFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      setCsvRawText(String(reader.result || ""));
-      setCsvListName(file.name.replace(/\.csv$/i, "") || "CSV Import");
-      setCsvModalOpen(true);
+      if (typeof reader.result === "string") {
+        setCsvBuffer(reader.result);
+      }
     };
     reader.readAsText(file);
     e.target.value = "";
   };
 
-  const handleConfirmCsvImport = (e: React.FormEvent) => {
+  const handleCommitCsvImport = (e: React.FormEvent) => {
     e.preventDefault();
-    const count = importCsvText(csvRawText, csvListName);
+    const count = importCsvText(csvBuffer, importListName || "CSV Import");
     if (count > 0) {
-      setCsvRawText("");
-      setCsvModalOpen(false);
+      setListFilter(importListName || "CSV Import");
+      setImportModalOpen(false);
     }
   };
 
-  const handleExportCsv = () => {
-    const listToExport =
-      selectedProspects.length > 0 ? selectedProspects : filteredProspects;
-    const csv = exportProspectsToCsv(listToExport);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `voicel-prospects-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-    showToast(`Exported ${listToExport.length} prospects to CSV`);
-  };
-
-  const handleCreateProspect = (e: React.FormEvent) => {
+  const handleAddSingleLead = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPhone.trim()) return;
-    addProspect({
-      name: newName || "(no name)",
-      company: newCompany || "Local Business",
-      phone: formatUsPhone(newPhone),
+    const created = addProspect({
+      name: newName,
+      company: newCompany,
+      phone: newPhone,
       email: newEmail,
-      website: newWebsite.replace(/^https?:\/\//i, "").replace(/\/$/, ""),
-      address: newAddress,
-      listName: newSegment || "Main List",
-      tags: newSegment
-        ? [newSegment.toLowerCase().replace(/\s+/g, "-")]
-        : [],
-      notes: newNotes,
+      listName: newList,
+      socials: {
+        instagram: newIg || undefined,
+        facebook: newFb || undefined,
+        tiktok: newTt || undefined,
+        whatsapp:
+          newPhone.replace(/\D/g, "").length >= 10
+            ? `+1${newPhone.replace(/\D/g, "").slice(-10)}`
+            : undefined,
+      },
     });
     setNewName("");
     setNewCompany("");
     setNewPhone("");
     setNewEmail("");
-    setNewWebsite("");
-    setNewAddress("");
-    setNewNotes("");
+    setNewIg("");
+    setNewFb("");
+    setNewTt("");
     setAddModalOpen(false);
+    setActiveLeadDrawerId(created.id);
   };
 
-  const routeToDialer = (prospectId: string, mode: "voice" | "sms") => {
-    const idx = prospects.findIndex((p) => p.id === prospectId);
-    if (idx !== -1) setActiveDialerIndex(idx);
-    setDialerMode(mode);
+  const handleExportCsv = () => {
+    const header =
+      "name,company,phone,lineType,carrier,email,instagram,facebook,tiktok,whatsapp,listName,status,notes";
+    const rows = filteredProspects.map((p) =>
+      [
+        p.name,
+        p.company,
+        p.phone,
+        p.lineType,
+        p.carrier,
+        p.email,
+        p.socials?.instagram || "",
+        p.socials?.facebook || "",
+        p.socials?.tiktok || "",
+        p.socials?.whatsapp || "",
+        p.listName,
+        p.status,
+        (p.notes || "").replace(/\r?\n/g, " "),
+      ]
+        .map((val) => `"${String(val || "").replace(/"/g, '""')}"`)
+        .join(",")
+    );
+    const blob = new Blob([[header, ...rows].join("\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `voicel-${activeCell.id}-prospects.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
-  const renderLineBadge = (p: Prospect) => {
-    const type: LineType = p.lineType;
-    if (type === "mobile" || p.smsEligible) {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full border border-[#2DD4BF]/35 bg-[#2DD4BF]/10 px-2 py-0.5 text-[10px] font-semibold text-[#2DD4BF]">
-          <CheckCircle2 className="w-2.5 h-2.5" />
-          Mobile · SMS
-        </span>
-      );
+  const handleLaunchSegmentBlitz = () => {
+    const channelMap: Record<ChannelSegment, BlitzChannel> = {
+      all: "sms",
+      sms_ready: "sms",
+      call_only: "instagram",
+      instagram: "instagram",
+      facebook: "facebook",
+      tiktok: "tiktok",
+      whatsapp: "whatsapp",
+      email: "email",
+    };
+    const chosenChannel = channelMap[segment];
+    if (listFilter !== "All") {
+      setSelectedListFilter(listFilter);
     }
-    if (type === "landline" || type === "voip" || type === "toll_free") {
-      const label =
-        type === "voip"
-          ? "VoIP · Call"
-          : type === "toll_free"
-            ? "Toll-Free · Call"
-            : "Landline · Call";
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/35 bg-sky-400/10 px-2 py-0.5 text-[10px] font-medium text-sky-300">
-          <Phone className="w-2.5 h-2.5" />
-          {label}
-        </span>
-      );
-    }
-    if (type === "invalid") {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-400">
-          <Ban className="w-2.5 h-2.5" />
-          Invalid
-        </span>
-      );
-    }
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/3 px-2 py-0.5 text-[10px] font-medium text-slate-400">
-        <HelpCircle className="w-2.5 h-2.5" />
-        Unverified
-      </span>
+    router.push(
+      `/blitz?channel=${chosenChannel}${
+        listFilter !== "All"
+          ? `&list=${encodeURIComponent(listFilter)}`
+          : ""
+      }`
     );
   };
 
-  const renderStatusDot = (status: ProspectStatus) => {
-    if (status === "Connected") return "bg-[#2DD4BF]";
-    if (status === "Contacted") return "bg-[#2DD4BF]";
-    if (status === "Call back") return "bg-amber-400";
-    if (status === "Bad number" || status === "Do not call")
-      return "bg-rose-400";
-    return "bg-slate-400";
+  const handleLaunchDialer = () => {
+    if (listFilter !== "All") setSelectedListFilter(listFilter);
+    setActiveDialerIndex(0);
+    router.push("/dialer");
   };
+
+  const SEGMENT_PILLS: {
+    id: ChannelSegment;
+    label: string;
+    count: number;
+    accent: string;
+  }[] = [
+    {
+      id: "all",
+      label: "All Leads",
+      count: segmentCounts.all,
+      accent: "border-white/15 text-white",
+    },
+    {
+      id: "sms_ready",
+      label: "SMS-Ready Mobile",
+      count: segmentCounts.sms_ready,
+      accent: "border-emerald-500/30 text-emerald-300",
+    },
+    {
+      id: "call_only",
+      label: "Landline / Call-Only",
+      count: segmentCounts.call_only,
+      accent: "border-amber-500/30 text-amber-300",
+    },
+    {
+      id: "instagram",
+      label: "AtSign DM",
+      count: segmentCounts.instagram,
+      accent: "border-pink-500/30 text-pink-300",
+    },
+    {
+      id: "facebook",
+      label: "Facebook DM",
+      count: segmentCounts.facebook,
+      accent: "border-blue-500/30 text-blue-300",
+    },
+    {
+      id: "tiktok",
+      label: "TikTok DM",
+      count: segmentCounts.tiktok,
+      accent: "border-cyan-400/30 text-cyan-200",
+    },
+    {
+      id: "whatsapp",
+      label: "WhatsApp",
+      count: segmentCounts.whatsapp,
+      accent: "border-teal-400/30 text-teal-200",
+    },
+    {
+      id: "email",
+      label: "Direct Email",
+      count: segmentCounts.email,
+      accent: "border-sky-400/30 text-sky-300",
+    },
+  ];
 
   return (
     <div className="space-y-5">
-      {/* TOP HEADER BAR */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold tracking-tight text-white">
-          Prospects
-        </h1>
+      {/* HEADER ROW */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <span
+              className="w-2.5 h-2.5 rounded-full"
+              style={{ backgroundColor: activeCell.accentHex }}
+            />
+            <span className="text-[11px] font-bold uppercase tracking-widest text-[#2DD4BF]">
+              {activeCell.name} · Segmented Lead Vault
+            </span>
+          </div>
+          <h1 className="text-2xl font-bold text-white tracking-tight mt-0.5">
+            Prospects & Multi-Channel Lists
+          </h1>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Import once — segment automatically across SMS, Voice, WhatsApp,
+            AtSign, Facebook, TikTok & Email. Click any lead to open its full
+            card, notes & files.
+          </p>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv,text/csv"
-            onChange={handleFileUpload}
-            className="hidden"
-          />
-
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 bg-[#11151A] hover:bg-[#1A2027] border border-white/10 text-white text-xs font-medium px-3.5 py-2 rounded-lg transition-colors cursor-pointer"
+            onClick={() => setImportModalOpen(true)}
+            className="inline-flex items-center gap-1.5 bg-[#11151A] hover:bg-[#1A2027] border border-white/10 text-white font-semibold text-xs px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5 text-slate-300" />
+            <Upload className="w-3.5 h-3.5 text-[#2DD4BF]" />
             <span>Import CSV</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setCsvModalOpen(true)}
-            className="inline-flex items-center gap-1.5 bg-[#11151A] hover:bg-[#1A2027] border border-white/10 text-slate-200 text-xs font-medium px-3.5 py-2 rounded-lg transition-colors cursor-pointer"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-[#2DD4BF]" />
-            <span>Paste / Sample CSV</span>
-          </button>
-
-          <button
-            type="button"
             onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 bg-[#11151A] hover:bg-[#1A2027] border border-white/10 text-slate-200 text-xs font-medium px-3.5 py-2 rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 bg-[#11151A] hover:bg-[#1A2027] border border-white/10 text-slate-300 hover:text-white font-medium text-xs px-3 py-2 rounded-xl transition-colors cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 text-slate-400" />
-            <span>Export CSV</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (selectedIds.length === 0) {
-                showToast("Select rows first to move prospects to Recycle bin");
-                return;
-              }
-              deleteProspects(selectedIds);
-              setSelectedIds([]);
-            }}
-            className="inline-flex items-center gap-1.5 bg-[#11151A] hover:bg-[#1A2027] border border-white/10 text-slate-300 text-xs font-medium px-3.5 py-2 rounded-lg transition-colors cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5 text-slate-400" />
-            <span>Recycle bin</span>
+            <Download className="w-3.5 h-3.5" />
+            <span>Export</span>
           </button>
 
           <button
             type="button"
             onClick={() => setAddModalOpen(true)}
-            className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-100 text-[#0B0D10] text-xs font-semibold px-3.5 py-2 rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-100 text-[#0B0D10] font-semibold text-xs px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-            <span>Add prospect</span>
+            <span>Add Lead</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleLaunchSegmentBlitz}
+            className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-bold text-xs px-4 py-2 rounded-xl transition-colors cursor-pointer shadow-sm"
+          >
+            <Zap className="w-3.5 h-3.5" />
+            <span>
+              Blitz Segment ({filteredProspects.length}) →
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleLaunchDialer}
+            className="inline-flex items-center gap-1.5 bg-[#1A2027] hover:bg-[#232B35] border border-white/10 text-white font-semibold text-xs px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
+          >
+            <Phone className="w-3.5 h-3.5 text-[#2DD4BF]" />
+            <span>Power Dial</span>
           </button>
         </div>
       </div>
 
-      {/* FOLDER-STYLE STATUS TABS */}
-      <div className="border-b border-white/8 flex items-end gap-1 overflow-x-auto no-scrollbar">
-        {STATUS_TABS.map((tab) => {
-          const active = statusTab === tab;
+      {/* PHONEVALIDATOR $0.004 CACHE GUARD STRIP */}
+      <div className="bg-[#11151A] border border-white/8 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3 text-xs">
+          <div className="w-8 h-8 rounded-xl bg-[#2DD4BF]/10 border border-[#2DD4BF]/30 flex items-center justify-center text-[#2DD4BF] shrink-0">
+            <ShieldCheck className="w-4 h-4" />
+          </div>
+          <div>
+            <p className="text-white font-semibold">
+              Carrier & SMS Line Verification ·{" "}
+              <span className="text-[#2DD4BF]">$0 Duplicate Cache Guard</span>
+            </p>
+            <p className="text-[11px] text-slate-400">
+              {unverifiedCount > 0 ? (
+                <>
+                  {unverifiedCount} unverified number(s) in {activeCell.name} ·
+                  Est. live lookup:{" "}
+                  <strong className="text-slate-200">
+                    ${(unverifiedCount * 0.004).toFixed(3)}
+                  </strong>{" "}
+                  (cached numbers cost $0.000)
+                </>
+              ) : (
+                "All phone numbers in this Cell are verified and permanently locked ($0 billed)."
+              )}
+              {lastBatchSummary && (
+                <span className="ml-2 text-[#2DD4BF]">
+                  · Last batch: {lastBatchSummary.totalProcessed} checked (
+                  {lastBatchSummary.cacheHits} cached)
+                </span>
+              )}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {selectedIds.length > 0 && (
+            <button
+              type="button"
+              disabled={isVerifyingBatch}
+              onClick={() => verifyProspectsBatch({ ids: selectedIds })}
+              className="bg-[#1A2027] hover:bg-[#232B35] border border-white/10 text-white text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-40"
+            >
+              Verify Selected ({selectedIds.length})
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={isVerifyingBatch || unverifiedCount === 0}
+            onClick={() => verifyProspectsBatch({ maxCount: 50 })}
+            className="bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 text-[#2DD4BF] text-xs font-bold px-3.5 py-1.5 rounded-lg cursor-pointer disabled:opacity-40"
+          >
+            {isVerifyingBatch
+              ? "Verifying..."
+              : unverifiedCount > 0
+                ? `Verify Unchecked (${Math.min(50, unverifiedCount)})`
+                : "All Verified ✓"}
+          </button>
+        </div>
+      </div>
+
+      {/* 6-CHANNEL SOCIAL & LINE SEGMENTATION PILLS */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        {SEGMENT_PILLS.map((pill) => {
+          const active = segment === pill.id;
           return (
             <button
-              key={tab}
+              key={pill.id}
               type="button"
-              onClick={() => {
-                setStatusTab(tab);
-                setCurrentPage(1);
-              }}
-              className={`px-3.5 py-2.5 text-xs rounded-t-xl border-t border-x transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+              onClick={() => setSegment(pill.id)}
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
                 active
-                  ? "bg-[#11151A] text-white font-semibold border-white/9 -mb-px"
-                  : "bg-transparent text-slate-400 hover:text-slate-200 border-transparent font-medium"
+                  ? `bg-[#1A2027] ${pill.accent} shadow-sm`
+                  : "bg-[#11151A] border-white/7 text-slate-400 hover:text-slate-200"
               }`}
             >
-              <span>{tab}</span>{" "}
-              <span className={active ? "text-slate-300" : "text-slate-500"}>
-                {statusCounts[tab]}
+              <span>{pill.label}</span>
+              <span className="px-1.5 py-0.5 rounded-md bg-black/40 font-mono text-[10px] text-slate-200">
+                {pill.count}
               </span>
             </button>
           );
         })}
       </div>
 
-      {/* BATCH & SEGMENT CARRIER VERIFICATION BAR ($0.004 / $0 CACHED) */}
-      <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#2DD4BF]">
-            <ShieldCheck className="w-4 h-4" />
-            <span>
-              PhoneValidator Batch Carrier Intelligence ($0.004/lookup · $0
-              cached)
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 tabular-nums">
-            <span>Mobile/SMS: {lineCounts.mobile}</span>
-            <span>Call-Only: {lineCounts.callOnly}</span>
-            <span>Unverified: {lineCounts.unverified}</span>
-            <span>Invalid: {lineCounts.invalid}</span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={selectedSegment}
-            onChange={(e) => {
-              setSelectedSegment(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white outline-none focus:border-[#2DD4BF] cursor-pointer"
-          >
-            <option value="all">All Lists & Segments</option>
-            {availableSegments.map((seg) => (
-              <option key={seg} value={seg}>
-                {seg}
-              </option>
-            ))}
-          </select>
-
-          <div className="flex items-center gap-1">
-            {BATCH_PRESETS.map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => setBatchSize(preset)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border tabular-nums transition-colors cursor-pointer ${
-                  batchSize === preset
-                    ? "bg-[#2DD4BF]/15 border-[#2DD4BF] text-[#2DD4BF]"
-                    : "bg-[#0B0D10] border-white/8 text-slate-300 hover:border-white/16"
-                }`}
-              >
-                Next {preset}
-              </button>
-            ))}
-          </div>
-
-          <input
-            type="number"
-            min={1}
-            max={2000}
-            value={batchSize}
-            onChange={(e) =>
-              setBatchSize(Math.max(1, Number(e.target.value) || 1))
-            }
-            aria-label="Custom batch size"
-            className="w-20 bg-[#0B0D10] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white tabular-nums outline-none focus:border-[#2DD4BF]"
-          />
-
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedIds(batchTargets.map((p) => p.id));
-                showToast(`Selected ${batchTargets.length} unverified leads`);
-              }}
-              disabled={batchTargets.length === 0 || isVerifyingBatch}
-              className="px-3 py-1.5 rounded-lg bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-xs text-slate-200 font-medium disabled:opacity-40 cursor-pointer"
-            >
-              Select Next {batchTargets.length}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleRunBatchVerify}
-              disabled={batchTargets.length === 0 || isVerifyingBatch}
-              className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-40 text-[#0B0D10] font-bold text-xs px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer tabular-nums"
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>
-                {isVerifyingBatch
-                  ? "Verifying..."
-                  : `Verify ${batchTargets.length} (Est. $${estimatedBatchCost})`}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {lastBatchSummary && (
-          <div className="bg-[#2DD4BF]/10 border border-[#2DD4BF]/30 rounded-xl px-3.5 py-2 text-xs text-[#2DD4BF] flex items-center gap-2 tabular-nums">
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              Verified {lastBatchSummary.totalProcessed} numbers ·{" "}
-              {lastBatchSummary.cacheHits} cached ($0) ·{" "}
-              {lastBatchSummary.liveLookups} live ($
-              {lastBatchSummary.estimatedCostUsd.toFixed(3)})
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* BULK ACTION BAR WHEN ROWS ARE CHECKED */}
-      {selectedIds.length > 0 && (
-        <div className="bg-[#11151A] border border-[#2DD4BF]/40 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <span className="text-white font-medium tabular-nums">
-            {selectedIds.length} selected ({selectedSmsReady.length} Mobile /
-            SMS-Ready)
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                verifyProspectsBatch({
-                  ids: selectedIds,
-                  maxCount: selectedIds.length,
-                })
-              }
-              disabled={isVerifyingBatch}
-              className="px-3 py-1.5 rounded-lg bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-slate-200 font-medium cursor-pointer"
-            >
-              Verify Unchecked
-            </button>
-
-            <Link
-              href="/dialer"
-              onClick={() => {
-                const target = selectedSmsReady[0] || selectedProspects[0];
-                if (target) routeToDialer(target.id, "sms");
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 text-[#2DD4BF] font-semibold"
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span>4-Phone SMS Blitz ({selectedSmsReady.length})</span>
-            </Link>
-
-            <Link
-              href="/dialer"
-              onClick={() => {
-                if (selectedProspects[0]) {
-                  routeToDialer(selectedProspects[0].id, "voice");
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-[#0B0D10] font-semibold"
-            >
-              <PhoneCall className="w-3.5 h-3.5" />
-              <span>Launch Power Dialer</span>
-            </Link>
-          </div>
-        </div>
-      )}
-
-      {/* MAIN PROSPECTS TABLE CARD */}
+      {/* PIPELINE FOLDER TABS + LIST FILTER + SEARCH */}
       <div className="bg-[#11151A] border border-white/8 rounded-2xl overflow-hidden">
-        {/* Search + Line-Type Filter Strip */}
-        <div className="p-3.5 border-b border-white/7 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setCurrentPage(1);
-              }}
-              placeholder="Search by name, company, phone, or email..."
-              className="w-full bg-[#0B0D10] border border-white/8 rounded-xl pl-10 pr-4 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-[#2DD4BF]"
-            />
+        <div className="px-4 pt-3 pb-3 border-b border-white/7 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+            {STATUS_TABS.map((tab) => {
+              const active = statusTab === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setStatusTab(tab)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? "bg-[#1A2027] text-white font-semibold"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {tab}
+                </button>
+              );
+            })}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1.5 bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-1.5">
-              <Filter className="w-3.5 h-3.5 text-slate-400" />
-              <select
-                value={lineFilter}
-                onChange={(e) => {
-                  setLineFilter(e.target.value as LineFilter);
-                  setCurrentPage(1);
-                }}
-                className="bg-transparent text-xs text-white outline-none cursor-pointer"
-              >
-                <option value="all" className="bg-[#11151A]">
-                  Filters: All Line Types
+            <select
+              value={listFilter}
+              onChange={(e) => setListFilter(e.target.value)}
+              className="bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white outline-none focus:border-[#2DD4BF]"
+            >
+              {listNames.map((ln) => (
+                <option key={ln} value={ln}>
+                  {ln === "All" ? `All Lists (${prospects.length})` : `List: ${ln}`}
                 </option>
-                <option value="sms_ready" className="bg-[#11151A]">
-                  Mobile · SMS Ready ({lineCounts.mobile})
-                </option>
-                <option value="call_only" className="bg-[#11151A]">
-                  Landline / VoIP · Call Only ({lineCounts.callOnly})
-                </option>
-                <option value="unverified" className="bg-[#11151A]">
-                  Unverified Only ({lineCounts.unverified})
-                </option>
-                <option value="invalid" className="bg-[#11151A]">
-                  Invalid / Bad # ({lineCounts.invalid})
-                </option>
-              </select>
+              ))}
+            </select>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search lead, @handle, list..."
+                className="bg-[#0B0D10] border border-white/10 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white outline-none focus:border-[#2DD4BF] w-56"
+              />
             </div>
 
-            <span className="text-xs text-slate-400 tabular-nums pl-1">
-              {filteredProspects.length === 0
-                ? "0 of 0"
-                : `${startIdx + 1}-${Math.min(
-                    startIdx + perPage,
-                    filteredProspects.length
-                  )} of ${filteredProspects.length}`}
-            </span>
+            {selectedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  deleteProspects(selectedIds);
+                  setSelectedIds([]);
+                }}
+                className="inline-flex items-center gap-1 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-semibold px-2.5 py-1.5 rounded-lg cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete ({selectedIds.length})</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Data Table */}
+        {/* PROSPECTS TABLE */}
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-white/7 text-[11px] font-medium text-slate-400">
-                <th className="py-3 pl-4 pr-2 w-10">
+              <tr className="border-b border-white/7 bg-[#0E1217] text-[11px] uppercase tracking-wider text-slate-400">
+                <th className="py-3 px-4 w-9">
                   <input
                     type="checkbox"
-                    checked={
-                      paginatedProspects.length > 0 &&
-                      paginatedProspects.every((p) =>
-                        selectedIds.includes(p.id)
-                      )
-                    }
-                    onChange={toggleSelectAllPage}
-                    className="accent-[#2DD4BF] w-3.5 h-3.5 rounded cursor-pointer"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAllVisible}
+                    className="accent-[#2DD4BF] rounded cursor-pointer"
                   />
                 </th>
-                <th className="py-3 px-3">Name</th>
-                <th className="py-3 px-3">Phone & Carrier</th>
-                <th className="py-3 px-3">Status</th>
-                <th className="py-3 px-3">Campaign</th>
-                <th className="py-3 px-3">Next step</th>
-                <th className="py-3 px-3">Owner</th>
-                <th className="py-3 px-3">Last call</th>
-                <th className="py-3 px-3 text-right">Dials</th>
-                <th className="py-3 pl-3 pr-4 text-right">Outreach</th>
+                <th className="py-3 px-3">Lead & List</th>
+                <th className="py-3 px-3">Phone & Carrier Line</th>
+                <th className="py-3 px-3">Segmented Channels</th>
+                <th className="py-3 px-3">Stage</th>
+                <th className="py-3 px-3">Card Vault</th>
+                <th className="py-3 px-4 text-right">Quick Launch</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/5 text-xs">
-              {paginatedProspects.length === 0 ? (
+            <tbody className="divide-y divide-white/6 text-xs">
+              {filteredProspects.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={10}
-                    className="py-12 text-center text-xs text-slate-400"
+                    colSpan={7}
+                    className="py-12 text-center text-slate-400 text-xs"
                   >
-                    No prospects match these filters. Import a CSV or adjust
-                    your filter pills above.
+                    No leads match this channel segment or list filter. Click{" "}
+                    <strong className="text-white">Import CSV</strong> or switch
+                    segments above.
                   </td>
                 </tr>
               ) : (
-                paginatedProspects.map((p) => {
-                  const validated = isValidatedProspect(p);
+                filteredProspects.map((p, idx) => {
+                  const s = p.socials || {};
+                  const notesCount =
+                    (p.noteHistory?.length || 0) + (p.notes ? 1 : 0);
+                  const filesCount = p.attachments?.length || 0;
+                  const checked = selectedIds.includes(p.id);
+
                   return (
                     <tr
                       key={p.id}
-                      className="hover:bg-white/2 transition-colors"
+                      onClick={() => setActiveLeadDrawerId(p.id)}
+                      className={`hover:bg-white/3 transition-colors cursor-pointer ${
+                        checked ? "bg-[#2DD4BF]/5" : ""
+                      }`}
                     >
-                      <td className="py-3.5 pl-4 pr-2 align-middle">
+                      <td
+                        className="py-3.5 px-4"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <input
                           type="checkbox"
-                          checked={selectedIds.includes(p.id)}
-                          onChange={() => toggleRow(p.id)}
-                          className="accent-[#2DD4BF] w-3.5 h-3.5 rounded cursor-pointer"
+                          checked={checked}
+                          onChange={() => toggleSelect(p.id)}
+                          className="accent-[#2DD4BF] rounded cursor-pointer"
                         />
                       </td>
 
-                      {/* Name & Company */}
-                      <td className="py-3.5 px-3 align-middle">
-                        <div className="font-semibold text-white">
-                          {p.name || "(no name)"}
-                        </div>
-                        <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
-                          <span>{p.company || "-"}</span>
-                          {p.website && (
-                            <a
-                              href={`https://${p.website.replace(/^https?:\/\//i, "")}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-0.5 text-[#2DD4BF] hover:underline"
-                            >
-                              <Globe className="w-3 h-3" />
-                              <span>site</span>
-                            </a>
+                      {/* Lead & List */}
+                      <td className="py-3.5 px-3">
+                        <p className="font-semibold text-white">{p.name}</p>
+                        <p className="text-[11px] text-slate-400">
+                          {p.company} ·{" "}
+                          <span className="text-[#2DD4BF]">{p.listName}</span>
+                        </p>
+                      </td>
+
+                      {/* Phone & Locked Carrier Badge */}
+                      <td className="py-3.5 px-3">
+                        <p className="font-mono text-slate-200 tabular-nums">
+                          {p.phone || "No phone"}
+                        </p>
+                        <div className="mt-1">
+                          {p.lineType === "mobile" && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                              <Smartphone className="w-3 h-3" />
+                              Mobile · SMS
+                            </span>
+                          )}
+                          {(p.lineType === "landline" ||
+                            p.lineType === "voip") && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                              <PhoneForwarded className="w-3 h-3" />
+                              {p.lineType.toUpperCase()} · Call Only
+                            </span>
+                          )}
+                          {p.lineType === "invalid" && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                              <AlertTriangle className="w-3 h-3" />
+                              Bad #
+                            </span>
+                          )}
+                          {p.lineType === "unverified" && p.phone && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-white/6 text-slate-400">
+                              <HelpCircle className="w-3 h-3" />
+                              Unchecked
+                            </span>
                           )}
                         </div>
                       </td>
 
-                      {/* Phone + Locked Validation Badge (No Re-Check once validated) */}
-                      <td className="py-3.5 px-3 align-middle">
-                        <div className="text-slate-200 font-medium tabular-nums">
-                          {p.phone}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                          {renderLineBadge(p)}
-                          {!validated ? (
-                            <button
-                              type="button"
-                              disabled={isVerifyingBatch}
-                              onClick={() => handleVerifySingle(p)}
-                              className="text-[10px] font-semibold text-[#2DD4BF] hover:underline disabled:opacity-40 cursor-pointer"
-                            >
-                              Verify ($0.004)
-                            </button>
-                          ) : (
-                            p.carrier && (
-                              <span className="text-[10px] text-slate-500">
-                                {p.carrier}
-                              </span>
-                            )
+                      {/* Segmented Social & Messaging Badges */}
+                      <td className="py-3.5 px-3">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {(p.smsEligible || p.lineType === "mobile") && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">
+                              SMS
+                            </span>
+                          )}
+                          {s.whatsapp && (
+                            <span className="px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-300 text-[10px] font-bold">
+                              WA
+                            </span>
+                          )}
+                          {s.instagram && (
+                            <span className="px-1.5 py-0.5 rounded bg-pink-500/15 text-pink-300 text-[10px] font-bold">
+                              IG
+                            </span>
+                          )}
+                          {s.facebook && (
+                            <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 text-[10px] font-bold">
+                              FB
+                            </span>
+                          )}
+                          {s.tiktok && (
+                            <span className="px-1.5 py-0.5 rounded bg-cyan-400/15 text-cyan-200 text-[10px] font-bold">
+                              TT
+                            </span>
+                          )}
+                          {p.email && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[10px] font-bold">
+                              MAIL
+                            </span>
                           )}
                         </div>
                       </td>
 
-                      {/* Status Selector */}
-                      <td className="py-3.5 px-3 align-middle">
-                        <div className="inline-flex items-center gap-2">
-                          <span
-                            className={`w-2 h-2 rounded-full ${renderStatusDot(
-                              p.status
-                            )}`}
-                          />
-                          <select
-                            value={p.status}
-                            onChange={(e) =>
-                              updateProspect(p.id, {
-                                status: e.target.value as ProspectStatus,
-                              })
-                            }
-                            className="bg-transparent text-xs text-slate-200 outline-none cursor-pointer"
-                          >
-                            {STATUS_TABS.filter((s) => s !== "All").map((s) => (
-                              <option
-                                key={s}
-                                value={s}
-                                className="bg-[#11151A]"
-                              >
-                                {s}
-                              </option>
-                            ))}
-                          </select>
+                      {/* Stage */}
+                      <td className="py-3.5 px-3">
+                        <span className="px-2.5 py-1 rounded-md bg-white/6 text-slate-200 text-[11px] font-semibold">
+                          {p.status}
+                        </span>
+                      </td>
+
+                      {/* Notes & Files Count */}
+                      <td className="py-3.5 px-3">
+                        <div className="flex items-center gap-2 text-[11px] text-slate-300">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/5">
+                            <StickyNote className="w-3 h-3 text-[#2DD4BF]" />
+                            {notesCount}
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/5">
+                            <Paperclip className="w-3 h-3 text-slate-400" />
+                            {filesCount}
+                          </span>
                         </div>
                       </td>
 
-                      {/* Campaign Pill */}
-                      <td className="py-3.5 px-3 align-middle">
-                        <select
-                          value={p.campaign}
-                          onChange={(e) =>
-                            updateProspect(p.id, { campaign: e.target.value })
-                          }
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium outline-none cursor-pointer ${
-                            p.campaign === "Not added"
-                              ? "bg-amber-500/15 text-amber-300 border border-amber-500/25"
-                              : "bg-[#2DD4BF]/15 text-[#2DD4BF] border border-[#2DD4BF]/30"
-                          }`}
-                        >
-                          <option value="Not added" className="bg-[#11151A]">
-                            Not added
-                          </option>
-                          {campaigns.map((c) => (
-                            <option
-                              key={c.id}
-                              value={c.name}
-                              className="bg-[#11151A]"
-                            >
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-
-                      {/* Next Step */}
-                      <td className="py-3.5 px-3 align-middle text-slate-400">
-                        {p.nextStep || "-"}
-                      </td>
-
-                      {/* Owner */}
-                      <td className="py-3.5 px-3 align-middle text-slate-400">
-                        {p.owner || "Unassigned"}
-                      </td>
-
-                      {/* Last Call */}
-                      <td className="py-3.5 px-3 align-middle">
-                        <div className="text-slate-200">
-                          {p.lastCallAt !== "-"
-                            ? `${p.lastCallAt} · ${p.owner}`
-                            : "-"}
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          {p.lastCallOutcome}
-                        </div>
-                      </td>
-
-                      {/* Dials */}
-                      <td className="py-3.5 px-3 align-middle text-right font-semibold text-white tabular-nums">
-                        {p.dials}
-                      </td>
-
-                      {/* Direct Outreach Actions */}
-                      <td className="py-3.5 pl-3 pr-4 align-middle text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
+                      {/* Quick Actions */}
+                      <td
+                        className="py-3.5 px-4 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => openDialModal(p.phone)}
-                            disabled={p.lineType === "invalid"}
-                            title="Quick Call"
-                            className="p-1.5 rounded-lg bg-[#0B0D10] hover:bg-[#1A2027] border border-white/8 text-slate-200 hover:text-white disabled:opacity-35 cursor-pointer"
+                            onClick={() => {
+                              setActiveDialerIndex(idx);
+                              router.push("/dialer");
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-[#1A2027] hover:bg-[#232B35] border border-white/8 text-white font-semibold text-[11px] cursor-pointer"
                           >
-                            <PhoneCall className="w-3.5 h-3.5" />
+                            Dial
                           </button>
-
-                          <Link
-                            href="/dialer"
+                          <button
+                            type="button"
                             onClick={() =>
-                              routeToDialer(
-                                p.id,
-                                p.lineType === "mobile" || p.smsEligible
-                                  ? "sms"
-                                  : "voice"
+                              router.push(
+                                `/blitz?leadId=${p.id}&channel=${
+                                  p.smsEligible
+                                    ? "sms"
+                                    : s.instagram
+                                      ? "instagram"
+                                      : p.email
+                                        ? "email"
+                                        : "whatsapp"
+                                }`
                               )
                             }
-                            title={
-                              p.lineType === "mobile" || p.smsEligible
-                                ? "Open in 4-Phone SMS Blitz"
-                                : "Open in Power Dialer"
-                            }
-                            className={`p-1.5 rounded-lg border ${
-                              p.lineType === "mobile" || p.smsEligible
-                                ? "bg-[#2DD4BF]/10 border-[#2DD4BF]/30 text-[#2DD4BF] hover:bg-[#2DD4BF]/20"
-                                : "bg-[#0B0D10] border-white/8 text-slate-400 hover:text-white"
-                            }`}
+                            className="px-2.5 py-1 rounded-lg bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/30 text-[#2DD4BF] font-bold text-[11px] cursor-pointer"
                           >
-                            <MessageSquare className="w-3.5 h-3.5" />
-                          </Link>
+                            Blitz
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveLeadDrawerId(p.id)}
+                            className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 text-[11px] cursor-pointer"
+                          >
+                            Card
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -938,160 +808,115 @@ export default function ProspectsPage() {
         </div>
       </div>
 
-      {/* PAGINATION FOOTER */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-400">
-        <div className="tabular-nums">
-          Showing{" "}
-          {filteredProspects.length === 0
-            ? "0"
-            : `${startIdx + 1}-${Math.min(
-                startIdx + perPage,
-                filteredProspects.length
-              )}`}{" "}
-          of {filteredProspects.length}
-        </div>
+      {/* SLIDE-OVER LEAD CARD DRAWER */}
+      <LeadDetailDrawer />
 
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2">
-            <span>Per page</span>
-            <select
-              value={perPage}
-              onChange={(e) => {
-                setPerPage(Number(e.target.value));
-                setCurrentPage(1);
-              }}
-              className="bg-[#11151A] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none cursor-pointer tabular-nums"
-            >
-              <option value={25}>25</option>
-              <option value={50}>50</option>
-              <option value={100}>100</option>
-            </select>
-          </label>
-
-          <button
-            type="button"
-            disabled={safePage <= 1}
-            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-            className="inline-flex items-center gap-1 bg-[#11151A] hover:bg-[#1A2027] disabled:opacity-40 border border-white/10 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer"
-          >
-            <ChevronLeft className="w-3.5 h-3.5" />
-            <span>Prev</span>
-          </button>
-
-          <span className="tabular-nums text-slate-300">
-            Page {safePage} of {totalPages}
-          </span>
-
-          <button
-            type="button"
-            disabled={safePage >= totalPages}
-            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-            className="inline-flex items-center gap-1 bg-[#11151A] hover:bg-[#1A2027] disabled:opacity-40 border border-white/10 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer"
-          >
-            <span>Next</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {/* IMPORT / PASTE CSV MODAL */}
-      {csvModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      {/* MULTI-CHANNEL CSV IMPORT MODAL */}
+      {importModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
           <form
-            onSubmit={handleConfirmCsvImport}
-            className="bg-[#11151A] border border-white/10 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4"
+            onSubmit={handleCommitCsvImport}
+            className="bg-[#11151A] border border-white/10 rounded-2xl w-full max-w-2xl p-6 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-white">
-                Import Prospects CSV
-              </h3>
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  Import & Auto-Segment Leads ({activeCell.name})
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Auto-detects Name, Company, Phone, Email, AtSign, Facebook,
+                  TikTok, WhatsApp & Notes columns.
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setCsvModalOpen(false)}
+                onClick={() => setImportModalOpen(false)}
                 className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs text-slate-400">
-                Target List / Segment Name
-              </label>
-              <button
-                type="button"
-                onClick={() => {
-                  setCsvRawText(SAMPLE_PROSPECTS_CSV);
-                  setCsvListName("Texas Sample Leads");
-                }}
-                className="text-xs font-semibold text-[#2DD4BF] hover:underline cursor-pointer"
-              >
-                Load sample Texas leads CSV
-              </button>
-            </div>
-
-            <input
-              type="text"
-              value={csvListName}
-              onChange={(e) => setCsvListName(e.target.value)}
-              placeholder="e.g. Houston Roofers"
-              className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3.5 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
-            />
-
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs text-slate-400">
-                  CSV Rows (auto-maps Name, Company, Phone, Email, Website,
-                  Address)
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-slate-400 block mb-1">
+                  Target List / Segment Name
                 </label>
+                <input
+                  type="text"
+                  value={importListName}
+                  onChange={(e) => setImportListName(e.target.value)}
+                  placeholder="e.g. Southwest Contractors"
+                  className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
+                  required
+                />
+              </div>
+
+              <div className="flex items-end gap-2">
+                <input
+                  ref={csvFileRef}
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={handleCsvFileUpload}
+                  className="hidden"
+                />
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 text-xs text-slate-300 hover:text-white cursor-pointer"
+                  onClick={() => csvFileRef.current?.click()}
+                  className="w-full bg-[#1A2027] hover:bg-[#232B35] border border-white/10 text-white font-semibold text-xs py-2 px-3 rounded-lg cursor-pointer"
                 >
-                  <Upload className="w-3 h-3" />
-                  <span>Choose .csv file</span>
+                  Choose .CSV File from Computer
                 </button>
               </div>
+            </div>
+
+            <div>
+              <label className="text-xs text-slate-400 block mb-1">
+                CSV Data Preview / Paste Buffer
+              </label>
               <textarea
                 rows={7}
-                value={csvRawText}
-                onChange={(e) => setCsvRawText(e.target.value)}
-                placeholder="Name,Company,Phone,Email,Website..."
-                className="w-full bg-[#0B0D10] border border-white/10 rounded-xl p-3 text-xs font-mono text-slate-200 outline-none focus:border-[#2DD4BF]"
-                required
+                value={csvBuffer}
+                onChange={(e) => setCsvBuffer(e.target.value)}
+                className="w-full bg-[#0B0D10] border border-white/10 rounded-xl p-3 font-mono text-[11px] text-slate-200 outline-none focus:border-[#2DD4BF]"
               />
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setCsvModalOpen(false)}
-                className="px-4 py-2 rounded-lg text-xs text-slate-300 hover:text-white cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="bg-white hover:bg-slate-100 text-[#0B0D10] font-semibold text-xs px-4 py-2 rounded-lg cursor-pointer"
-              >
-                Import Prospects
-              </button>
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-[11px] text-slate-400 flex items-center gap-1.5">
+                <CheckSquare className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                Automatically maps social columns into 6-Channel AI Blitz
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setImportModalOpen(false)}
+                  className="px-3.5 py-2 text-xs text-slate-300 hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-bold text-xs px-4 py-2 rounded-xl cursor-pointer"
+                >
+                  Import & Segment Leads
+                </button>
+              </div>
             </div>
           </form>
         </div>
       )}
 
-      {/* ADD PROSPECT MODAL */}
+      {/* ADD SINGLE LEAD MODAL */}
       {addModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
           <form
-            onSubmit={handleCreateProspect}
-            className="bg-[#11151A] border border-white/10 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-3.5"
+            onSubmit={handleAddSingleLead}
+            className="bg-[#11151A] border border-white/10 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-white">
-                Add New Prospect
+              <h3 className="text-base font-bold text-white">
+                Add Multi-Channel Lead · {activeCell.name}
               </h3>
               <button
                 type="button"
@@ -1111,53 +936,35 @@ export default function ProspectsPage() {
                   type="text"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Marcus Vance"
-                  className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
-                />
-              </div>
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">
-                  Phone Number *
-                </label>
-                <input
-                  type="tel"
-                  value={newPhone}
-                  onChange={(e) => setNewPhone(e.target.value)}
-                  placeholder="(702) 555-0144"
+                  placeholder="Elena Rostova"
                   className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
                   required
                 />
               </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs text-slate-400 block mb-1">
-                  Company / Business
+                  Company
                 </label>
                 <input
                   type="text"
                   value={newCompany}
                   onChange={(e) => setNewCompany(e.target.value)}
-                  placeholder="Apex Roofing LLC"
+                  placeholder="Silver State Roofing"
                   className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
                 />
               </div>
               <div>
                 <label className="text-xs text-slate-400 block mb-1">
-                  List / Industry Tag
+                  Phone Number
                 </label>
                 <input
-                  type="text"
-                  value={newSegment}
-                  onChange={(e) => setNewSegment(e.target.value)}
-                  placeholder="Roofing"
+                  type="tel"
+                  value={newPhone}
+                  onChange={(e) => setNewPhone(e.target.value)}
+                  placeholder="(702) 555-0192"
                   className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
                 />
               </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs text-slate-400 block mb-1">
                   Email
@@ -1166,61 +973,72 @@ export default function ProspectsPage() {
                   type="email"
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder="owner@company.com"
+                  placeholder="elena@company.com"
+                  className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-slate-400 flex items-center gap-1 mb-1">
+                  <AtSign className="w-3 h-3 text-pink-400" /> AtSign
+                </label>
+                <input
+                  type="text"
+                  value={newIg}
+                  onChange={(e) => setNewIg(e.target.value)}
+                  placeholder="@handle"
+                  className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-slate-400 flex items-center gap-1 mb-1">
+                  <MessageSquare className="w-3 h-3 text-blue-400" /> Facebook
+                </label>
+                <input
+                  type="text"
+                  value={newFb}
+                  onChange={(e) => setNewFb(e.target.value)}
+                  placeholder="fb.com/page"
                   className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
                 />
               </div>
               <div>
                 <label className="text-xs text-slate-400 block mb-1">
-                  Website
+                  TikTok Handle
                 </label>
                 <input
                   type="text"
-                  value={newWebsite}
-                  onChange={(e) => setNewWebsite(e.target.value)}
-                  placeholder="apexroofing.com"
+                  value={newTt}
+                  onChange={(e) => setNewTt(e.target.value)}
+                  placeholder="@creator"
+                  className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-slate-400 flex items-center gap-1 mb-1">
+                  <Mail className="w-3 h-3 text-[#2DD4BF]" /> List Name
+                </label>
+                <input
+                  type="text"
+                  value={newList}
+                  onChange={(e) => setNewList(e.target.value)}
                   className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
                 />
               </div>
             </div>
 
-            <div>
-              <label className="text-xs text-slate-400 block mb-1">
-                Street Address
-              </label>
-              <input
-                type="text"
-                value={newAddress}
-                onChange={(e) => setNewAddress(e.target.value)}
-                placeholder="4100 W Flamingo Rd, Las Vegas, NV"
-                className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
-              />
-            </div>
-
-            <div>
-              <label className="text-xs text-slate-400 block mb-1">Notes</label>
-              <textarea
-                rows={2}
-                value={newNotes}
-                onChange={(e) => setNewNotes(e.target.value)}
-                placeholder="Context or opening hook..."
-                className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setAddModalOpen(false)}
-                className="px-4 py-2 rounded-lg text-xs text-slate-300 hover:text-white cursor-pointer"
+                className="px-4 py-2 text-xs text-slate-300 hover:text-white cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="bg-white hover:bg-slate-100 text-[#0B0D10] font-semibold text-xs px-4 py-2 rounded-lg cursor-pointer"
+                className="bg-white hover:bg-slate-100 text-[#0B0D10] font-semibold text-xs px-4 py-2 rounded-xl cursor-pointer"
               >
-                Save Prospect
+                Save & Open Card
               </button>
             </div>
           </form>

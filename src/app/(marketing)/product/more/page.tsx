@@ -5,293 +5,427 @@ import Link from "next/link";
 import {
   ArrowRight,
   ArrowUpRight,
-  Bot,
   Check,
+  CheckCircle2,
   Database,
+  Dna,
   FileSpreadsheet,
+  FileText,
   Filter,
+  FolderOpen,
   Layers,
-  QrCode,
+  Paperclip,
   RefreshCw,
   ShieldCheck,
-  Smartphone,
   Sparkles,
+  StickyNote,
+  Zap,
 } from "lucide-react";
 
-type PreviewMode = "verify" | "sms" | "zoe";
+type StackPreviewTab = "cooker" | "card" | "verify";
+type PreviewChannel =
+  | "sms"
+  | "whatsapp"
+  | "instagram"
+  | "facebook"
+  | "tiktok"
+  | "email";
 
-const VERIFY_SAMPLE = [
+const PREVIEW_MESSAGES: Record<PreviewChannel, string> = {
+  sms: "Hey Marcus — Arnold with Voicel. Quick question about Vegas Desert Home Buyers: open to seeing how our Cell dials new FB seller inquiries in under 15s?",
+  whatsapp:
+    "Hey Marcus! Reaching out directly on WhatsApp for Vegas Desert Home Buyers — we install one living Cell for 6-channel outbound + sub-15s AI Zoe booking. Worth a 10-min peek?",
+  instagram:
+    "Yo Marcus! Saw @marcusbuysvegas scaling Clark County deals — who's catching your after-hours seller forms right now?",
+  facebook:
+    "Hi Marcus! Spotted Vegas Desert Home Buyers running active Meta Lead Ads — are your reps getting to every form submit in under 15 seconds?",
+  tiktok:
+    "Yo Marcus! Your Vegas off-market TikToks are fire — quick q: are you guys cooking outbound DMs + speed-to-lead calls out of one Cell yet?",
+  email:
+    "Subject: Quick question for Vegas Desert Home Buyers\n\nHi Marcus — noticed your active Clark County campaigns. Voicel installs a 6-channel AI Blitz + sub-15s AI Zoe receptionist in one workspace. Open to a 10-min look Thursday?",
+};
+
+const STACK_MODULES = [
+  {
+    code: "01",
+    eyebrow: "6-CHANNEL AI BLITZ STUDIO",
+    title: "Select any segmented list. AI cooks the exact message per channel.",
+    body: "Stop burning hours writing cold outreach or blasting generic templates that get accounts flagged. Pick any imported list, choose Direct SMS, WhatsApp, Instagram DM, Facebook DM, TikTok DM, or Email, and Voicel shapes Openers, Follow-Ups, and Closers automatically.",
+    bullets: [
+      "Adapts tone, character length & link safety rules per platform",
+      "1-click Stage toggle: Opener → Follow-Up → Closer + 4 persuasion angles",
+      "Built-in Shorten, Re-Cook AI & inline editing before every send",
+    ],
+    icon: Zap,
+  },
+  {
+    code: "02",
+    eyebrow: "SLIDE-OVER LEAD CARD VAULT",
+    title: "Every social handle, touch note, and file on one living card.",
+    body: "Click any prospect row to open its full slide-over Lead Card without losing your place in the list or Blitz queue. Edit social handles live, review chronological multi-channel touch logs, and attach proposals, ad audits, or roof reports directly to the record.",
+    bullets: [
+      "Holds Phone, Email, Website, IG, FB, TikTok & WhatsApp in one drawer",
+      "Timestamped notes tagged by channel (Voice, SMS, IG DM, WA, Email)",
+      "Built-in File Vault for attaching PDFs, audits, quotes & screenshots",
+    ],
+    icon: FolderOpen,
+  },
+  {
+    code: "03",
+    eyebrow: "BIOLOGICAL OFFER NUCLEUS",
+    title: "Enter your offer DNA once. Sync every script and channel.",
+    body: "Every workspace Cell has one central Offer Nucleus storing your ICP, core offer, pain point solved, proof stat, brand tone, and calendar link. Updating your Nucleus instantly updates all 6 AI Blitz channels, Power Dialer scripts, and AI Zoe.",
+    bullets: [
+      "Eliminates rewriting prompts across disconnected tools",
+      "Supports Casual Peer, Direct Executive & High-Energy Closer tones",
+      "100% isolated per Client Cell on the Agency Multi-Cell plan",
+    ],
+    icon: Dna,
+  },
+  {
+    code: "04",
+    eyebrow: "AUTO-SEGMENTATION & $0 CACHE",
+    title: "Import messy CSVs once. Slice by social & carrier line in 1 click.",
+    body: "Drop in raw lead spreadsheets and Voicel auto-maps contact info alongside Instagram, Facebook, TikTok, and WhatsApp columns—while checking PhoneValidator against your permanent $0-duplicate cache to separate Mobile vs. Landline.",
+    bullets: [
+      "1-click filter pills: SMS-Ready, Call-Only, IG, FB, TikTok, WA & Email",
+      "$0.004 per brand-new phone lookup · $0.000 forever on cached repeats",
+      "1-Click Channel Waterfall routes landlines straight into social DM Blitz",
+    ],
+    icon: Database,
+  },
+];
+
+const PIPELINE_FLOW = [
+  {
+    step: "01",
+    label: "Import Multi-Channel CSV",
+    detail:
+      "Auto-detects phone, email, website, notes & IG/FB/TikTok/WA handles.",
+    icon: FileSpreadsheet,
+  },
+  {
+    step: "02",
+    label: "Auto-Segment & $0 Cache",
+    detail:
+      "Slices lists by social platform & separates Mobile vs. Landline once.",
+    icon: Filter,
+  },
+  {
+    step: "03",
+    label: "Cook 6-Channel Outreach",
+    detail:
+      "Offer Nucleus writes tailored Openers, Follow-Ups & Closers live.",
+    icon: Sparkles,
+  },
+  {
+    step: "04",
+    label: "Waterfall & Log to Card",
+    detail:
+      "Every touch, note & file stays synced on the slide-over Lead Card.",
+    icon: RefreshCw,
+  },
+];
+
+const SAMPLE_VERIFY_ROWS = [
   {
     company: "Vegas Desert Home Buyers",
     phone: "+1 (702) 861-2056",
-    carrier: "T-Mobile USA",
-    badge: "Mobile · SMS Ready",
-    cost: "$0.000 · Cached",
-    tone: "text-[#2DD4BF] bg-[#2DD4BF]/15",
+    channels: "SMS · WA · IG · FB · TT · MAIL",
+    badge: "Mobile · 6-Ch Ready",
+    cost: "$0.000 (Cached)",
+    isMobile: true,
+    isInvalid: false,
   },
   {
     company: "Silver State Roofing & Solar",
     phone: "+1 (725) 278-1138",
-    carrier: "AT&T Wireline",
-    badge: "Landline · Call Only",
-    cost: "$0.004 · Live",
-    tone: "text-slate-200 bg-white/8",
+    channels: "VOICE · IG · FB · MAIL",
+    badge: "Landline → IG Blitz",
+    cost: "$0.004 (New)",
+    isMobile: false,
+    isInvalid: false,
   },
   {
     company: "Alamo Metro Builders",
     phone: "+1 (210) 555-0199",
-    carrier: "Disconnected",
-    badge: "Invalid · Quarantined",
-    cost: "$0.004 · Live",
-    tone: "text-rose-300 bg-rose-500/15",
+    channels: "IG · MAIL ONLY",
+    badge: "Invalid # · Social Only",
+    cost: "$0.004 (New)",
+    isMobile: false,
+    isInvalid: true,
   },
 ];
 
-const SIM_DEVICES = [
-  { label: "Phone 1 · Main SIM", sent: 12, cap: 20, state: "Active Next" },
-  { label: "Phone 2 · Backup SIM", sent: 11, cap: 20, state: "Healthy" },
-  { label: "Phone 3 · Local NV", sent: 14, cap: 20, state: "Healthy" },
-  { label: "Phone 4 · Local TX", sent: 9, cap: 20, state: "Healthy" },
-];
-
 export default function ProductMorePage() {
-  const [mode, setMode] = useState<PreviewMode>("verify");
+  const [previewTab, setPreviewTab] = useState<StackPreviewTab>("cooker");
+  const [channel, setChannel] = useState<PreviewChannel>("instagram");
 
   return (
-    <div>
-      <section className="relative overflow-hidden border-b border-white/8 bg-[#0B0D10] px-4 pt-16 pb-16 sm:px-6 sm:pt-24 lg:px-8">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 h-[340px] w-[820px] rounded-full bg-[#2DD4BF]/8 blur-[140px]"
-        />
+    <div className="relative overflow-hidden bg-[#0B0D10] text-white">
+      {/* SUBTLE TOP RADIAL GLOW */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-215 h-95 bg-[#2DD4BF]/8 blur-[135px] rounded-full"
+      />
 
-        <div className="relative mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
-          <div className="min-w-0">
-            <div className="inline-flex items-center gap-2 border border-white/20 bg-[#11151A] px-3 py-1">
+      {/* =========================================================
+          [ 00 ] // HERO SECTION
+          ========================================================= */}
+      <section className="relative border-b border-white/8 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-20 lg:pt-24">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+          {/* Left Copy */}
+          <div className="lg:col-span-6 space-y-6">
+            <div className="inline-flex items-center gap-2 border border-white/15 bg-[#11151A] px-3 py-1">
               <span className="h-2 w-2 bg-[#2DD4BF]" />
               <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-white">
-                CRM · $0 CACHE VERIFY · 4-PHONE SMS · AI ZOE
+                [ 00 ] {"//"} 6-CHANNEL AI BLITZ &amp; LEAD CARDS
               </span>
             </div>
 
-            <h1 className="mt-8 font-mono text-4xl font-bold leading-[1.04] tracking-tighter text-white sm:text-6xl">
-              Clean carrier data in.{" "}
-              <span className="text-[#2DD4BF]">Multi-channel</span> deals out.
+            <h1 className="font-mono text-4xl sm:text-6xl font-bold tracking-tighter text-white leading-[1.04]">
+              Import once.{" "}
+              <span className="text-[#2DD4BF]">
+                Cook AI outreach across 6 channels.
+              </span>
             </h1>
 
-            <p className="mt-6 max-w-xl text-base leading-relaxed text-slate-400">
-              Everything surrounding your dialer lives natively inside Voicel:
-              batch carrier verification with permanent $0 duplicate caching,
-              human-paced 4-Phone SMS rotation, RFC-4180 CSV auto-mapping, and
-              AI Zoe speed-to-lead.
+            <p className="text-sm sm:text-base text-slate-400 leading-relaxed max-w-xl">
+              Segment any imported list by social handle and carrier line in one
+              click, open rich slide-over Lead Cards with notes and files, and
+              let Voicel cook platform-native Openers, Follow-Ups, and Closers
+              from your Offer Nucleus.
             </p>
 
-            <div className="mt-8 flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 pt-1">
               <Link
                 href="/signup"
-                className="inline-flex items-center gap-2 rounded-full bg-[#2DD4BF] px-6 py-3 text-sm font-semibold text-[#0B0D10] transition-transform hover:scale-[1.02]"
+                className="inline-flex items-center gap-2 rounded-full bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] text-xs font-extrabold px-6 py-3.5 transition-colors"
               >
-                <span>Start Free Trial</span>
-                <ArrowRight className="h-4 w-4" />
+                <span>Launch Your Cell</span>
+                <ArrowRight className="w-4 h-4" />
               </Link>
               <Link
-                href="/dashboard"
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#11151A] px-5 py-3 text-sm font-semibold text-white hover:bg-[#1A2027]"
+                href="/blitz"
+                className="inline-flex items-center gap-2 rounded-full bg-[#11151A] hover:bg-[#1A2027] border border-white/12 text-white text-xs font-semibold px-5 py-3.5 transition-colors"
               >
-                <span>Open Live Workspace</span>
-                <ArrowUpRight className="h-4 w-4 text-[#2DD4BF]" />
+                <span>Test Live AI Blitz Studio</span>
+                <ArrowUpRight className="w-4 h-4 text-[#2DD4BF]" />
               </Link>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-5 pt-1 text-xs text-slate-400">
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                <span>SMS · WA · IG · FB · TikTok · Email</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                <span>Notes &amp; File Vault on every card</span>
+              </span>
             </div>
           </div>
 
-          <div className="min-w-0">
-            <div className="overflow-hidden rounded-2xl border border-white/12 bg-[#11151A] p-3 sm:p-6 shadow-2xl">
-              <div className="overflow-hidden rounded-xl border border-white/10 bg-[#0B0D10]">
-                <div className="flex items-center justify-between gap-2 border-b border-white/8 bg-[#11151A] px-3.5 py-2.5">
-                  <div className="flex gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
-                    <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
-                    <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
-                  </div>
+          {/* Right Interactive 3-Tab Preview Window */}
+          <div className="lg:col-span-6">
+            <div className="bg-[#11151A] border border-white/12 rounded-2xl p-4 sm:p-5 shadow-2xl space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/8">
+                <div className="inline-flex items-center bg-[#0B0D10] border border-white/10 rounded-xl p-1">
+                  {[
+                    { id: "cooker" as const, label: "6-Ch AI Cooker" },
+                    { id: "card" as const, label: "Lead Card Vault" },
+                    { id: "verify" as const, label: "$0 Carrier Cache" },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setPreviewTab(tab.id)}
+                      className={`px-3 py-1.5 rounded-lg font-mono text-[11px] font-bold transition-colors cursor-pointer ${
+                        previewTab === tab.id
+                          ? "bg-[#2DD4BF] text-[#0B0D10]"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#2DD4BF]">
+                  NUCLEUS SYNCED
+                </span>
+              </div>
 
-                  <div className="flex items-center gap-1">
-                    {[
-                      { id: "verify" as const, label: "Verify ($0 Cache)" },
-                      { id: "sms" as const, label: "4-Phone SMS" },
-                      { id: "zoe" as const, label: "AI Zoe" },
-                    ].map((t) => (
+              {previewTab === "cooker" && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                    {(
+                      [
+                        { id: "sms", label: "SMS" },
+                        { id: "whatsapp", label: "WA" },
+                        { id: "instagram", label: "IG" },
+                        { id: "facebook", label: "FB" },
+                        { id: "tiktok", label: "TikTok" },
+                        { id: "email", label: "Email" },
+                      ] as { id: PreviewChannel; label: string }[]
+                    ).map((ch) => (
                       <button
-                        key={t.id}
+                        key={ch.id}
                         type="button"
-                        onClick={() => setMode(t.id)}
-                        className={`rounded-md px-2.5 py-1 font-mono text-[10px] font-semibold transition-colors cursor-pointer ${
-                          mode === t.id
-                            ? "bg-[#2DD4BF] text-[#0B0D10]"
-                            : "text-slate-400 hover:text-white"
+                        onClick={() => setChannel(ch.id)}
+                        className={`py-1.5 rounded-lg font-mono text-[11px] font-bold border cursor-pointer ${
+                          channel === ch.id
+                            ? "bg-[#2DD4BF]/15 border-[#2DD4BF]/50 text-[#2DD4BF]"
+                            : "bg-[#0B0D10] border-white/8 text-slate-400 hover:text-white"
                         }`}
                       >
-                        {t.label}
+                        {ch.label}
                       </button>
                     ))}
                   </div>
-                </div>
 
-                <div className="p-4">
-                  {mode === "verify" && (
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-slate-400">
-                        <span>PhoneValidator v5 Batch</span>
-                        <span className="text-[#2DD4BF]">
-                          No re-check lock active
-                        </span>
+                  <div className="rounded-xl border border-[#2DD4BF]/30 bg-[#0B0D10] p-4 space-y-2">
+                    <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                      <span>Lead: Marcus Vance · List: Vegas Acquisitions</span>
+                      <span className="text-[#2DD4BF] font-bold uppercase">
+                        {channel} Opener
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-100 whitespace-pre-line leading-relaxed">
+                      {PREVIEW_MESSAGES[channel]}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-xl border border-white/8 bg-[#0B0D10] px-3.5 py-2.5 text-[11px] text-slate-300">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                      <span>Opener · Follow-Up · Closer cooked in 1 click</span>
+                    </span>
+                    <span className="font-mono text-[#2DD4BF] font-bold">
+                      0 Copy-Paste
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {previewTab === "card" && (
+                <div className="space-y-3 text-xs">
+                  <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-3.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="font-bold text-white">
+                          Marcus Vance · Vegas Desert Home Buyers
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          (702) 861-2056 · @marcusbuysvegas · T-Mobile Mobile
+                        </p>
                       </div>
-                      {VERIFY_SAMPLE.map((row) => (
-                        <div
-                          key={row.phone}
-                          className="flex items-center justify-between gap-3 rounded-lg border border-white/8 bg-[#11151A] px-3 py-2.5"
+                      <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                        Connected
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {["SMS", "WA", "IG", "FB", "TT", "EMAIL"].map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded bg-white/6 px-2 py-0.5 font-mono text-[10px] font-bold text-[#2DD4BF]"
                         >
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-semibold text-white">
-                              {row.company}
-                            </p>
-                            <p className="font-mono text-[10px] text-slate-400">
-                              {row.phone} · {row.carrier}
-                            </p>
-                          </div>
-                          <div className="shrink-0 text-right">
-                            <span
-                              className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${row.tone}`}
-                            >
-                              {row.badge}
-                            </span>
-                            <p className="mt-0.5 font-mono text-[9px] text-slate-500">
-                              {row.cost}
-                            </p>
-                          </div>
-                        </div>
+                          {tag}
+                        </span>
                       ))}
                     </div>
-                  )}
+                  </div>
 
-                  {mode === "sms" && (
-                    <div className="space-y-3">
-                      <div className="grid grid-cols-2 gap-2">
-                        {SIM_DEVICES.map((sim, i) => (
-                          <div
-                            key={sim.label}
-                            className={`rounded-lg border p-3 ${
-                              i === 0
-                                ? "border-[#2DD4BF]/50 bg-[#2DD4BF]/8"
-                                : "border-white/8 bg-[#11151A]"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between text-xs">
-                              <span className="font-semibold text-white">
-                                {sim.label}
-                              </span>
-                              <span className="font-mono text-[10px] text-[#2DD4BF]">
-                                {sim.sent}/{sim.cap}
-                              </span>
-                            </div>
-                            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/8">
-                              <div
-                                className="h-full rounded-full bg-[#2DD4BF]"
-                                style={{
-                                  width: `${Math.round((sim.sent / sim.cap) * 100)}%`,
-                                }}
-                              />
-                            </div>
-                            <p className="mt-1.5 font-mono text-[9px] uppercase tracking-wider text-slate-400">
-                              {sim.state}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                      <div className="flex items-center justify-between rounded-lg border border-white/8 bg-[#11151A] px-3 py-2 text-[11px] text-slate-300">
-                        <span className="inline-flex items-center gap-1.5">
-                          <QrCode className="h-3.5 w-3.5 text-[#2DD4BF]" />
-                          <span>Desktop sms: + 1-scan QR phone handoff</span>
-                        </span>
-                        <span className="font-mono text-[10px] text-[#2DD4BF]">
-                          4 Angles
-                        </span>
-                      </div>
-                    </div>
-                  )}
+                  <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-3 space-y-1">
+                    <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[#2DD4BF]">
+                      <StickyNote className="w-3 h-3" /> Timestamped Touch Note
+                    </span>
+                    <p className="text-[11px] text-slate-300">
+                      Today · 2:14 PM [VOICE] — Running 35+ seller leads/mo on
+                      FB Ads. Booked Thu 2:00 PM walkthrough.
+                    </p>
+                  </div>
 
-                  {mode === "zoe" && (
-                    <div className="space-y-3 rounded-lg border border-white/8 bg-[#11151A] p-3.5">
-                      <div className="flex items-center justify-between">
-                        <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF]">
-                          <Sparkles className="h-3.5 w-3.5" /> AI Zoe Qualification
-                        </span>
-                        <span className="rounded-full bg-[#2DD4BF]/15 px-2 py-0.5 text-[10px] font-semibold text-[#2DD4BF]">
-                          18s response
-                        </span>
-                      </div>
-                      <p className="text-xs font-semibold text-white">
-                        Inbound Lead · Marcus Vance (Vegas Desert Homes)
-                      </p>
-                      <p className="text-xs leading-relaxed text-slate-400">
-                        Qualified monthly seller lead volume (35+/mo), confirmed
-                        decision-maker, and booked 15-min walkthrough Thursday
-                        2:00 PM CST.
-                      </p>
-                    </div>
-                  )}
+                  <div className="rounded-xl border border-white/8 bg-[#0B0D10] px-3.5 py-2.5 flex items-center justify-between">
+                    <span className="inline-flex items-center gap-2 text-slate-200 font-medium">
+                      <FileText className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                      Clark_County_Ad_Funnel_Audit.pdf
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-400">
+                      <Paperclip className="w-3 h-3" /> 420 KB
+                    </span>
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {previewTab === "verify" && (
+                <div className="space-y-2.5">
+                  {SAMPLE_VERIFY_ROWS.map((row) => (
+                    <div
+                      key={row.phone}
+                      className="bg-[#0B0D10] border border-white/8 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <div className="font-bold text-white">
+                          {row.company}
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono">
+                          {row.phone} · {row.channels}
+                        </div>
+                      </div>
+
+                      <div className="text-right space-y-1">
+                        <span
+                          className={`inline-block px-2.5 py-0.5 rounded-full border text-[10px] font-bold ${
+                            row.isMobile
+                              ? "bg-[#2DD4BF]/12 border-[#2DD4BF]/35 text-[#2DD4BF]"
+                              : row.isInvalid
+                                ? "bg-rose-500/12 border-rose-500/35 text-rose-300"
+                                : "bg-amber-500/12 border-amber-500/35 text-amber-300"
+                          }`}
+                        >
+                          {row.badge}
+                        </span>
+                        <div className="text-[10px] font-mono text-slate-500">
+                          {row.cost}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
       </section>
 
-      <section className="border-b border-white/8 bg-[#11151A] px-4 py-16 sm:px-6 lg:px-8">
-        <div className="mx-auto max-w-6xl">
-          <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
-            [ 01 ] // End-to-End Lead Flow
-          </p>
-          <div className="mt-6 grid gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 sm:grid-cols-2 lg:grid-cols-4">
-            {[
-              {
-                step: "01",
-                icon: FileSpreadsheet,
-                title: "Import Raw CSV",
-                body: "Auto-detects company, contact, phone, email, website, rating & address.",
-              },
-              {
-                step: "02",
-                icon: Filter,
-                title: "Batch Verify ($0 Cache)",
-                body: "Verify by batch size or industry ($0.004 new / $0 cached forever).",
-              },
-              {
-                step: "03",
-                icon: Layers,
-                title: "Route By Line Type",
-                body: "Landline & VoIP → Power Dialer. Mobile → 4-Phone SMS Blitz.",
-              },
-              {
-                step: "04",
-                icon: RefreshCw,
-                title: "Sync Every Touch",
-                body: "Dispositions, SMS sends & AI Zoe summaries write straight to CRM.",
-              },
-            ].map((s) => {
-              const Icon = s.icon;
+      {/* =========================================================
+          [ 01 ] // 4-STEP SEGMENT-TO-BLITZ PIPELINE
+          ========================================================= */}
+      <section className="border-b border-white/8 bg-[#11151A]/55 px-4 py-16 sm:px-6 lg:px-8">
+        <div className="max-w-6xl mx-auto space-y-6">
+          <div className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
+            [ 01 ] {"//"} Zero-Friction Multi-Channel Pipeline
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {PIPELINE_FLOW.map((item) => {
+              const Icon = item.icon;
               return (
-                <div key={s.step} className="bg-[#0B0D10] p-6">
+                <div
+                  key={item.step}
+                  className="bg-[#0B0D10] border border-white/8 rounded-2xl p-5 space-y-2.5"
+                >
                   <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs font-bold text-[#2DD4BF]">
-                      STEP {s.step}
+                    <span className="text-[11px] font-mono font-bold text-[#2DD4BF]">
+                      STEP {item.step}
                     </span>
-                    <Icon className="h-4 w-4 text-[#2DD4BF]" />
+                    <Icon className="w-4 h-4 text-[#2DD4BF]" />
                   </div>
-                  <h3 className="mt-4 font-mono text-base font-bold text-white">
-                    {s.title}
-                  </h3>
-                  <p className="mt-2 text-xs leading-relaxed text-slate-400">
-                    {s.body}
+                  <div className="font-mono text-sm font-bold text-white">
+                    {item.label}
+                  </div>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    {item.detail}
                   </p>
                 </div>
               );
@@ -300,160 +434,92 @@ export default function ProductMorePage() {
         </div>
       </section>
 
-      <section
-        id="crm"
-        className="border-b border-white/8 bg-[#0B0D10] px-4 py-24 sm:px-6 lg:px-8"
-      >
-        <div className="mx-auto max-w-6xl space-y-24">
-          <div className="grid items-center gap-12 lg:grid-cols-2 lg:gap-16">
-            <div className="space-y-5">
-              <p className="font-mono text-[11px] font-bold uppercase tracking-[0.25em] text-[#2DD4BF]">
-                [ 02 ] // Prospects CRM &amp; $0 Cache
-              </p>
-              <h2 className="font-mono text-3xl font-bold tracking-tighter text-white sm:text-4xl">
-                Verify by batch or industry. Never pay twice.
-              </h2>
-              <p className="text-base leading-relaxed text-slate-400">
-                Select Next 50, 100, 250, or filter by industry tag before
-                verifying. Once a phone number is checked, its carrier badge
-                locks in permanently with zero re-check button.
-              </p>
-              <ul className="space-y-3 text-sm text-slate-200">
-                {[
-                  "Live cost preview ($0.004/new lookup) before running any batch",
-                  "Permanent E.164 deduplication in Supabase phone_lookup_cache",
-                  "1-click segment routing to Power Dialer or 4-Phone SMS Blitz",
-                ].map((b) => (
-                  <li key={b} className="flex items-start gap-3">
-                    <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#2DD4BF]/15 text-[#2DD4BF]">
-                      <Check className="h-3 w-3" />
-                    </span>
-                    <span>{b}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+      {/* =========================================================
+          [ 02 ] // FOUR DEEP-DIVE MODULES
+          ========================================================= */}
+      <section className="border-b border-white/8 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-24 space-y-12">
+        <div className="max-w-3xl space-y-3">
+          <div className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
+            [ 02 ] {"//"} Complete Multi-Channel Stack
+          </div>
+          <h2 className="font-mono text-3xl sm:text-5xl font-bold tracking-tighter text-white">
+            Save hours of list slicing and{" "}
+            <span className="text-[#2DD4BF]">manual message writing.</span>
+          </h2>
+        </div>
 
-            <div className="rounded-xl border border-white/10 bg-[#11151A] p-6 space-y-4">
-              <div className="flex items-center justify-between border-b border-white/8 pb-3">
-                <span className="font-mono text-xs font-bold uppercase tracking-wider text-white">
-                  Bulk Verify Toolbar
-                </span>
-                <span className="font-mono text-xs text-[#2DD4BF]">
-                  Est. $0.40 · 100 new #s
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-2 font-mono text-xs">
-                {["Next 50", "Next 100", "Next 250", "Roofing Tag"].map(
-                  (preset, i) => (
-                    <span
-                      key={preset}
-                      className={`rounded-lg border px-3 py-1.5 ${
-                        i === 1
-                          ? "border-[#2DD4BF] bg-[#2DD4BF]/15 text-[#2DD4BF] font-bold"
-                          : "border-white/10 bg-[#0B0D10] text-slate-300"
-                      }`}
-                    >
-                      {preset}
-                    </span>
-                  )
-                )}
-              </div>
-              <div className="rounded-lg border border-white/8 bg-[#0B0D10] p-4 space-y-2">
-                <div className="flex justify-between font-mono text-[10px] uppercase text-slate-400">
-                  <span>Batch Progress</span>
-                  <span className="text-[#2DD4BF]">100 / 100 Complete</span>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-px overflow-hidden rounded-2xl border border-white/10 bg-white/10">
+          {STACK_MODULES.map((mod) => {
+            const Icon = mod.icon;
+            return (
+              <div key={mod.code} className="bg-[#11151A] p-8 space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-mono font-bold text-[#2DD4BF]">
+                    [ {mod.code} ] {"//"} {mod.eyebrow}
+                  </span>
+                  <div className="w-9 h-9 rounded-xl bg-[#0B0D10] border border-white/10 flex items-center justify-center">
+                    <Icon className="w-4 h-4 text-[#2DD4BF]" />
+                  </div>
                 </div>
-                <div className="h-1.5 w-full rounded-full bg-white/8 overflow-hidden">
-                  <div className="h-full w-full bg-[#2DD4BF]" />
-                </div>
-                <p className="font-mono text-[11px] text-slate-300 pt-1">
-                  68 Mobile (SMS) · 25 Landline/VoIP · 7 Invalid Quarantined
+
+                <h3 className="font-mono text-xl font-bold tracking-tight text-white">
+                  {mod.title}
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+                  {mod.body}
                 </p>
-              </div>
-            </div>
-          </div>
 
-          <div
-            id="sms"
-            className="grid items-center gap-12 lg:grid-cols-2 lg:gap-16"
-          >
-            <div className="lg:order-2 space-y-5">
-              <p className="font-mono text-[11px] font-bold uppercase tracking-[0.25em] text-[#2DD4BF]">
-                [ 03 ] // 4-Phone SMS Blitz
-              </p>
-              <h2 className="font-mono text-3xl font-bold tracking-tighter text-white sm:text-4xl">
-                Human-paced 1-of-1 mobile SMS across four SIMs.
-              </h2>
-              <p className="text-base leading-relaxed text-slate-400">
-                Keep SIMs under carrier spam filters by capping each phone at
-                15–25 conversational texts per day, rotating outreach angles
-                automatically, and skipping links on Touch #1.
-              </p>
-            </div>
-
-            <div className="lg:order-1 rounded-xl border border-white/10 bg-[#11151A] p-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-2 font-mono text-xs font-bold text-white">
-                  <Smartphone className="h-4 w-4 text-[#2DD4BF]" />
-                  Safe Launcher · Phone 1 Assigned
-                </span>
-                <span className="rounded-full bg-[#2DD4BF]/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[#2DD4BF]">
-                  Angle: Curiosity
-                </span>
+                <ul className="space-y-2.5 pt-3 border-t border-white/8">
+                  {mod.bullets.map((b) => (
+                    <li
+                      key={b}
+                      className="flex items-start gap-2.5 text-xs text-slate-200"
+                    >
+                      <Check className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0 mt-0.5" />
+                      <span>{b}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
-              <div className="rounded-lg border border-white/8 bg-[#0B0D10] p-4 text-xs leading-relaxed text-slate-200">
-                &ldquo;Hey Marcus — Arnold here. Saw Vegas Desert Home Buyers in
-                Clark County. Are you taking on extra off-market seller
-                appointments this month or already at capacity?&rdquo;
-              </div>
-            </div>
-          </div>
-
-          <div id="zoe" className="grid gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 sm:grid-cols-2">
-            <div className="bg-[#11151A] p-6">
-              <Bot className="h-5 w-5 text-[#2DD4BF]" />
-              <h3 className="mt-4 font-mono text-sm font-bold uppercase tracking-wider text-white">
-                AI Zoe Instant Dispatch
-              </h3>
-              <p className="mt-2 text-xs leading-relaxed text-slate-400">
-                Qualifies fresh inbound inquiries and missed callbacks in
-                seconds on Scale ($997) and Enterprise ($1,997).
-              </p>
-            </div>
-            <div className="bg-[#11151A] p-6">
-              <ShieldCheck className="h-5 w-5 text-[#2DD4BF]" />
-              <h3 className="mt-4 font-mono text-sm font-bold uppercase tracking-wider text-white">
-                Accurate CRM Sync
-              </h3>
-              <p className="mt-2 text-xs leading-relaxed text-slate-400">
-                Writes call summaries, qualification notes, and next steps
-                directly to your workspace records.
-              </p>
-            </div>
-          </div>
+            );
+          })}
         </div>
       </section>
 
-      <section className="bg-[#11151A]/60 px-4 py-20 sm:px-6 lg:px-8 text-center">
-        <div className="mx-auto max-w-4xl space-y-5">
-          <h2 className="font-mono text-3xl font-bold tracking-tighter text-white sm:text-5xl">
-            Ready to scrub once and{" "}
-            <span className="text-[#2DD4BF]">dial clean?</span>
-          </h2>
-          <div className="flex flex-wrap justify-center gap-3 pt-2">
-            <Link
-              href="/signup"
-              className="inline-flex items-center gap-2 rounded-full bg-[#2DD4BF] px-6 py-3 text-sm font-semibold text-[#0B0D10]"
-            >
-              <span>Start Free Trial</span>
-              <ArrowRight className="h-4 w-4" />
-            </Link>
+      {/* =========================================================
+          [ 03 ] // NEXT CAPABILITY CTA -> CELL MEMBRANE REPUTATION
+          ========================================================= */}
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-20">
+        <div className="bg-[#11151A] border border-[#2DD4BF]/30 rounded-3xl p-8 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="space-y-2 max-w-2xl">
+            <div className="text-xs font-mono font-bold text-[#2DD4BF] inline-flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4" />
+              <span>[ 03 ] {"//"} CELL MEMBRANE PROTECTION</span>
+            </div>
+            <h2 className="font-mono text-2xl sm:text-4xl font-bold tracking-tight text-white">
+              High outbound velocity without burning caller IDs or DM accounts.
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-400">
+              See how Voicel&apos;s Cell Membrane enforces local-presence
+              matching, $0-duplicate carrier hygiene, and 6-channel daily rate
+              guards.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
             <Link
               href="/features/speed-and-reputation"
-              className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#0B0D10] px-6 py-3 text-sm font-semibold text-white hover:bg-[#1A2027]"
+              className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/12 text-white text-xs font-semibold px-5 py-3 rounded-full transition-colors"
             >
-              <span>Speed &amp; Reputation</span>
+              <Layers className="w-3.5 h-3.5 text-[#2DD4BF]" />
+              <span>Speed &amp; Membrane Guards</span>
+            </Link>
+            <Link
+              href="/signup"
+              className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] text-xs font-extrabold px-6 py-3 rounded-full transition-colors"
+            >
+              <span>Launch Cell</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
         </div>

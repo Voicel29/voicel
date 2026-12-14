@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Phone,
   PhoneOff,
@@ -17,20 +18,17 @@ import {
   Hash,
   Sliders,
   Pause,
-  Check,
-  Copy,
-  ExternalLink,
-  RefreshCw,
-  Scissors,
-  Smartphone,
-  Send,
   Delete,
-  Sparkles,
   Mail,
+  Zap,
+  AtSign,
+  Dna,
+  FolderOpen,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
-import type { CallOutcome, OutreachAngle, Prospect } from "@/lib/types";
-import { fillOutreachTemplate, formatUsPhone } from "@/lib/supabase";
+import LeadDetailDrawer from "@/components/LeadDetailDrawer";
+import type { CallOutcome, Prospect, BlitzChannel } from "@/lib/types";
+import { formatUsPhone } from "@/lib/supabase";
 
 const KEYPAD_KEYS = [
   { digit: "1", sub: "" },
@@ -64,15 +62,13 @@ const QUICK_OUTCOMES: {
     key: "2",
     outcome: "Left message",
     label: "VM & Next",
-    accent:
-      "bg-[#1A2027] hover:bg-[#232B35] border-white/10 text-slate-100",
+    accent: "bg-[#1A2027] hover:bg-[#232B35] border-white/10 text-slate-100",
   },
   {
     key: "3",
     outcome: "No answer",
     label: "No answer",
-    accent:
-      "bg-[#1A2027] hover:bg-[#232B35] border-white/10 text-slate-200",
+    accent: "bg-[#1A2027] hover:bg-[#232B35] border-white/10 text-slate-200",
   },
   {
     key: "4",
@@ -87,70 +83,54 @@ const SECONDARY_OUTCOMES: CallOutcome[] = [
   "Interested",
   "Not interested",
   "Wrong person",
+  "AI Screener",
   "Do not call",
 ];
 
-const ANGLE_OPTIONS: { id: OutreachAngle; label: string }[] = [
-  { id: "direct", label: "Direct Ask" },
-  { id: "curiosity", label: "Curiosity Hook" },
-  { id: "value", label: "Speed-to-Lead Value" },
-  { id: "referral", label: "Partner / Overflow" },
-];
-
 export default function DialerPage() {
+  const router = useRouter();
+
   const {
+    activeCell,
+    activeNucleus,
     prospects,
     poolNumbers,
-    smsDevices,
     goals,
     activeDialerIndex,
     setActiveDialerIndex,
     selectedListFilter,
     setSelectedListFilter,
-    dialerMode,
-    setDialerMode,
+    setActiveLeadDrawerId,
     pickOutboundNumber,
     updatePoolNumber,
     resetDailyPoolCounts,
     placeOutboundCall,
     logCallDisposition,
-    pickNextSmsDevice,
-    updateSmsDevice,
-    logSmsSent,
-    resetDailySmsCounts,
     updateProspect,
     showToast,
   } = useVoicel();
 
-  // Queue filters
+  // Queue filter
   const [lineQueueFilter, setLineQueueFilter] = useState<
     "all" | "mobile" | "call_only"
   >("all");
-  const [mobileOnlySms, setMobileOnlySms] = useState<boolean>(false);
 
-  // Collapsible drawers in Power Dialer (closed by default for uncluttered UI)
+  // Collapsible drawers (closed by default for uncluttered CallCloud feel)
   const [hoursOpen, setHoursOpen] = useState(false);
   const [scriptOpen, setScriptOpen] = useState(false);
   const [keypadOpen, setKeypadOpen] = useState(false);
   const [poolOpen, setPoolOpen] = useState(false);
 
-  // Active Call & Power Auto-Advance state
+  // Active call & Power Auto-Advance state
   const [selectedFromId, setSelectedFromId] = useState<string>("");
   const [isCalling, setIsCalling] = useState(false);
   const [callSeconds, setCallSeconds] = useState(0);
   const [activeFromDisplay, setActiveFromDisplay] = useState("");
-  const [keypadNumber, setKeypadNumber] = useState("");
+  const [keypadOverride, setKeypadOverride] = useState<string | null>(null);
   const [dtmfTrail, setDtmfTrail] = useState("");
   const [callNotes, setCallNotes] = useState("");
   const [autoAdvance, setAutoAdvance] = useState(true);
   const [countdown, setCountdown] = useState<number | null>(null);
-
-  // 4-Phone SMS Blitz state
-  const [smsAngle, setSmsAngle] = useState<OutreachAngle>("direct");
-  const [customSmsDraft, setCustomSmsDraft] = useState<string | null>(null);
-  const [manualSimId, setManualSimId] = useState<string>("");
-  const [autoRotateSims, setAutoRotateSims] = useState<boolean>(true);
-  const [copiedSms, setCopiedSms] = useState(false);
 
   const listNames = useMemo(() => {
     const names = new Set<string>();
@@ -162,15 +142,13 @@ export default function DialerPage() {
 
   const queue = useMemo(() => {
     return prospects.filter((p) => {
+      if (!p.phone) return false;
       if (p.lineType === "invalid" || p.status === "Do not call") return false;
       if (
         selectedListFilter !== "All" &&
         p.listName !== selectedListFilter
       ) {
         return false;
-      }
-      if (dialerMode === "sms" && mobileOnlySms) {
-        return p.lineType === "mobile" || p.smsEligible;
       }
       if (lineQueueFilter === "mobile") {
         return p.lineType === "mobile" || p.smsEligible;
@@ -184,13 +162,7 @@ export default function DialerPage() {
       }
       return true;
     });
-  }, [
-    prospects,
-    selectedListFilter,
-    dialerMode,
-    mobileOnlySms,
-    lineQueueFilter,
-  ]);
+  }, [prospects, selectedListFilter, lineQueueFilter]);
 
   const safeIndex =
     queue.length === 0
@@ -199,14 +171,20 @@ export default function DialerPage() {
 
   const currentProspect: Prospect | null = queue[safeIndex] || null;
 
-  // Sync keypad input & reset per-lead draft when lead changes
-  useEffect(() => {
-    setKeypadNumber(currentProspect?.phone || "");
+  // Reset per-lead overrides cleanly on lead change (no useEffect setState!)
+  const [trackedLeadId, setTrackedLeadId] = useState<string | null>(
+    currentProspect?.id || null
+  );
+  if (trackedLeadId !== (currentProspect?.id || null)) {
+    setTrackedLeadId(currentProspect?.id || null);
+    setKeypadOverride(null);
     setCallNotes("");
     setDtmfTrail("");
-    setCustomSmsDraft(null);
     setHoursOpen(false);
-  }, [currentProspect?.id, currentProspect?.phone]);
+  }
+
+  const keypadNumber =
+    keypadOverride !== null ? keypadOverride : currentProspect?.phone || "";
 
   // Live call duration timer
   useEffect(() => {
@@ -217,28 +195,6 @@ export default function DialerPage() {
     return () => window.clearInterval(timer);
   }, [isCalling]);
 
-  // 3-second Power Dialer auto-advance countdown
-  useEffect(() => {
-    if (countdown === null) return;
-    if (countdown <= 0) {
-      setCountdown(null);
-      if (queue.length > 1) {
-        const nextIdx = (safeIndex + 1) % queue.length;
-        setActiveDialerIndex(nextIdx);
-        const nextLead = queue[nextIdx];
-        if (nextLead) {
-          void handleStartCall(nextLead.phone);
-        }
-      }
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setCountdown((c) => (c !== null ? c - 1 : null));
-    }, 1000);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [countdown]);
-
   const matchedOutboundLine = useMemo(
     () =>
       pickOutboundNumber(
@@ -248,63 +204,6 @@ export default function DialerPage() {
     [pickOutboundNumber, keypadNumber, currentProspect?.phone, selectedFromId]
   );
 
-  const renderedScript = useMemo(
-    () =>
-      fillOutreachTemplate(
-        goals.defaultScript,
-        currentProspect,
-        goals.repName,
-        goals.companyName
-      ),
-    [goals.defaultScript, currentProspect, goals.repName, goals.companyName]
-  );
-
-  const generatedSmsText = useMemo(() => {
-    const baseTemplate =
-      goals.smsTemplates[smsAngle] || goals.smsTemplates.direct;
-    return fillOutreachTemplate(
-      baseTemplate,
-      currentProspect,
-      goals.repName,
-      goals.companyName
-    );
-  }, [goals.smsTemplates, smsAngle, currentProspect, goals.repName, goals.companyName]);
-
-  const activeSmsText =
-    customSmsDraft !== null ? customSmsDraft : generatedSmsText;
-
-  const activeSimDevice = useMemo(() => {
-    if (!autoRotateSims && manualSimId) {
-      return (
-        smsDevices.find((d) => d.id === manualSimId) ||
-        pickNextSmsDevice() ||
-        smsDevices[0] ||
-        null
-      );
-    }
-    return pickNextSmsDevice() || smsDevices[0] || null;
-  }, [autoRotateSims, manualSimId, smsDevices, pickNextSmsDevice]);
-
-  const totalSimSentToday = useMemo(
-    () => smsDevices.reduce((sum, d) => sum + d.sentToday, 0),
-    [smsDevices]
-  );
-
-  const totalSimCapToday = useMemo(
-    () =>
-      smsDevices
-        .filter((d) => d.active)
-        .reduce((sum, d) => sum + d.dailyCap, 0),
-    [smsDevices]
-  );
-
-  const stepLead = (delta: number) => {
-    if (queue.length === 0) return;
-    setCountdown(null);
-    const next = (safeIndex + delta + queue.length) % queue.length;
-    setActiveDialerIndex(next);
-  };
-
   async function handleStartCall(overridePhone?: string) {
     const target = (
       overridePhone ||
@@ -313,7 +212,7 @@ export default function DialerPage() {
       ""
     ).trim();
     if (!target) {
-      showToast("Enter or select a valid phone number first");
+      showToast("Select or enter a valid phone number first");
       return;
     }
     setCountdown(null);
@@ -328,6 +227,69 @@ export default function DialerPage() {
     setDtmfTrail("");
     setIsCalling(true);
   }
+
+  // 3-second Power Dialer auto-advance countdown
+  useEffect(() => {
+    if (countdown === null) return;
+    const delayMs = countdown <= 0 ? 50 : 1000;
+    const timer = window.setTimeout(() => {
+      if (countdown <= 0) {
+        setCountdown(null);
+        if (queue.length > 1) {
+          const nextIdx = (safeIndex + 1) % queue.length;
+          setActiveDialerIndex(nextIdx);
+          const nextLead = queue[nextIdx];
+          if (nextLead?.phone) {
+            void handleStartCall(nextLead.phone);
+          }
+        }
+      } else {
+        setCountdown((c) => (c !== null ? c - 1 : null));
+      }
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [countdown]);
+
+  // Keyboard [1]-[4] disposition shortcuts (active whenever user isn't typing in an input)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (!currentProspect) return;
+      const hit = QUICK_OUTCOMES.find((q) => q.key === e.key);
+      if (hit) {
+        e.preventDefault();
+        handleDisposition(hit.outcome);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentProspect, callSeconds, callNotes, autoAdvance, safeIndex]);
+
+  // Live Script cooked directly from the active Cell's Offer Nucleus
+  const nucleusScript = useMemo(() => {
+    const first =
+      currentProspect?.name && currentProspect.name !== "(no name)"
+        ? currentProspect.name.split(/[\s_]+/)[0]
+        : "there";
+    const company = currentProspect?.company || "your team";
+    const repFirst = goals.repName.split(" ")[0] || "Arnold";
+
+    return {
+      opener: `Hey ${first}, ${repFirst} here with ${activeNucleus.businessName} — caught ${company} locally and had a quick 20-second question. Did I catch you at an okay moment?`,
+      pitch: `Most ${activeNucleus.niche.toLowerCase()} teams lose high-intent deals to ${activeNucleus.painPointSolved.toLowerCase()}. We ${activeNucleus.coreOffer.toLowerCase()} — and we're seeing ${activeNucleus.proofPoint}.`,
+      close: activeNucleus.ctaQuestion,
+    };
+  }, [activeNucleus, currentProspect, goals.repName]);
+
+  const stepLead = (delta: number) => {
+    if (queue.length === 0) return;
+    setCountdown(null);
+    const next = (safeIndex + delta + queue.length) % queue.length;
+    setActiveDialerIndex(next);
+  };
 
   function handleEndCallOnly() {
     setIsCalling(false);
@@ -364,54 +326,14 @@ export default function DialerPage() {
     if (isCalling) {
       setDtmfTrail((prev) => prev + digit);
     } else {
-      setKeypadNumber((prev) => prev + digit);
+      setKeypadOverride(keypadNumber + digit);
     }
   }
 
-  function handleCycleSmsAngle() {
-    const idx = ANGLE_OPTIONS.findIndex((a) => a.id === smsAngle);
-    const next = ANGLE_OPTIONS[(idx + 1) % ANGLE_OPTIONS.length];
-    setSmsAngle(next.id);
-    setCustomSmsDraft(null);
-  }
-
-  function handleShortenSms() {
-    const cleaned = activeSmsText.replace(/\s+/g, " ").trim();
-    if (cleaned.length <= 130) {
-      showToast("SMS is already under 130 characters");
-      return;
-    }
-    const firstSentence = cleaned.split(/(?<=[.!?])\s+/)[0] || cleaned;
-    const shortVersion =
-      firstSentence.length <= 145
-        ? firstSentence
-        : `${cleaned.slice(0, 132).trim()}...`;
-    setCustomSmsDraft(shortVersion);
-  }
-
-  function handleCopySms() {
-    if (!activeSmsText.trim()) return;
-    navigator.clipboard?.writeText(activeSmsText);
-    setCopiedSms(true);
-    window.setTimeout(() => setCopiedSms(false), 1600);
-  }
-
-  function handleLogSmsAndNext() {
-    if (!currentProspect || !activeSmsText.trim()) return;
-    if (!activeSimDevice) {
-      showToast("All 4 phones reached today's SMS cap — adjust cap or reset");
-      return;
-    }
-    logSmsSent({
-      prospectId: currentProspect.id,
-      deviceId: activeSimDevice.id,
-      message: activeSmsText.trim(),
-    });
-    setCustomSmsDraft(null);
-    if (queue.length > 1) {
-      stepLead(1);
-    }
-  }
+  const handleDropToBlitz = (channel: BlitzChannel) => {
+    if (!currentProspect) return;
+    router.push(`/blitz?leadId=${currentProspect.id}&channel=${channel}`);
+  };
 
   const formatTimer = (sec: number) => {
     const m = Math.floor(sec / 60);
@@ -419,47 +341,17 @@ export default function DialerPage() {
     return `${m}:${String(s).padStart(2, "0")}`;
   };
 
-  const smsDigits = (currentProspect?.phone || "").replace(/[^\d+]/g, "");
-  const smsHref = smsDigits
-    ? `sms:${smsDigits}?body=${encodeURIComponent(activeSmsText)}`
-    : "#";
-  const waDigits = (currentProspect?.phone || "").replace(/\D/g, "");
-  const waHref = waDigits
-    ? `https://wa.me/${waDigits}?text=${encodeURIComponent(activeSmsText)}`
-    : "#";
-
   return (
     <div className="space-y-5">
-      {/* TOP CONTROL BAR: Mode Switcher + Queue Filter + Auto-Advance */}
+      {/* TOP CONTROL BAR */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#11151A] border border-white/8 rounded-2xl px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Voice vs 4-Phone SMS Blitz Toggle */}
-          <div className="inline-flex items-center bg-[#0B0D10] border border-white/8 rounded-xl p-1">
-            <button
-              type="button"
-              onClick={() => setDialerMode("voice")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                dialerMode === "voice"
-                  ? "bg-[#1A2027] text-white"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              <Phone className="w-3.5 h-3.5 text-[#2DD4BF]" />
-              <span>Power Dialer</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setDialerMode("sms")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                dialerMode === "sms"
-                  ? "bg-[#1A2027] text-white"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              <Smartphone className="w-3.5 h-3.5 text-[#2DD4BF]" />
-              <span>4-Phone SMS Blitz</span>
-            </button>
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0B0D10] border border-white/8 text-xs font-bold text-white">
+            <span
+              className="w-2 h-2 rounded-full"
+              style={{ backgroundColor: activeCell.accentHex }}
+            />
+            <span>Power Dialer · {activeCell.name}</span>
           </div>
 
           {/* List Segment Selector */}
@@ -479,94 +371,75 @@ export default function DialerPage() {
           </select>
 
           {/* Line-Type Queue Filter */}
-          {dialerMode === "voice" ? (
-            <select
-              value={lineQueueFilter}
-              onChange={(e) => {
-                setLineQueueFilter(
-                  e.target.value as "all" | "mobile" | "call_only"
-                );
-                setActiveDialerIndex(0);
-              }}
-              className="bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-1.5 text-xs text-slate-200 outline-none focus:border-[#2DD4BF] cursor-pointer"
-            >
-              <option value="all">All Valid Numbers</option>
-              <option value="call_only">Call-Only (Landline / VoIP)</option>
-              <option value="mobile">Mobile Numbers Only</option>
-            </select>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setMobileOnlySms((v) => !v)}
-              className={`px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                mobileOnlySms
-                  ? "bg-[#2DD4BF]/15 border-[#2DD4BF]/40 text-[#2DD4BF]"
-                  : "bg-[#0B0D10] border-white/10 text-slate-300"
-              }`}
-            >
-              {mobileOnlySms ? "Mobile-Only Filter: ON" : "Showing All Leads"}
-            </button>
-          )}
+          <select
+            value={lineQueueFilter}
+            onChange={(e) => {
+              setLineQueueFilter(
+                e.target.value as "all" | "mobile" | "call_only"
+              );
+              setActiveDialerIndex(0);
+            }}
+            className="bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-1.5 text-xs text-slate-200 outline-none focus:border-[#2DD4BF] cursor-pointer"
+          >
+            <option value="all">All Valid Numbers</option>
+            <option value="call_only">Call-Only (Landline / VoIP)</option>
+            <option value="mobile">Mobile Numbers Only</option>
+          </select>
         </div>
 
-        {/* Right Controls: Drawer Toggles + Lead Stepper */}
+        {/* Right Controls: Drawer Toggles + Auto-Advance + Stepper */}
         <div className="flex flex-wrap items-center gap-2">
-          {dialerMode === "voice" && (
-            <>
-              <button
-                type="button"
-                onClick={() => setScriptOpen((v) => !v)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                  scriptOpen
-                    ? "bg-[#2DD4BF]/15 border-[#2DD4BF]/40 text-[#2DD4BF]"
-                    : "bg-[#0B0D10] border-white/8 text-slate-300 hover:text-white"
-                }`}
-              >
-                <FileText className="w-3.5 h-3.5" />
-                <span>Script</span>
-              </button>
+          <button
+            type="button"
+            onClick={() => setScriptOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+              scriptOpen
+                ? "bg-[#2DD4BF]/15 border-[#2DD4BF]/40 text-[#2DD4BF]"
+                : "bg-[#0B0D10] border-white/8 text-slate-300 hover:text-white"
+            }`}
+          >
+            <Dna className="w-3.5 h-3.5 text-[#2DD4BF]" />
+            <span>Nucleus Script</span>
+          </button>
 
-              <button
-                type="button"
-                onClick={() => setKeypadOpen((v) => !v)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                  keypadOpen
-                    ? "bg-[#2DD4BF]/15 border-[#2DD4BF]/40 text-[#2DD4BF]"
-                    : "bg-[#0B0D10] border-white/8 text-slate-300 hover:text-white"
-                }`}
-              >
-                <Hash className="w-3.5 h-3.5" />
-                <span>Keypad</span>
-              </button>
+          <button
+            type="button"
+            onClick={() => setKeypadOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+              keypadOpen
+                ? "bg-[#2DD4BF]/15 border-[#2DD4BF]/40 text-[#2DD4BF]"
+                : "bg-[#0B0D10] border-white/8 text-slate-300 hover:text-white"
+            }`}
+          >
+            <Hash className="w-3.5 h-3.5" />
+            <span>Keypad</span>
+          </button>
 
-              <button
-                type="button"
-                onClick={() => setPoolOpen((v) => !v)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                  poolOpen
-                    ? "bg-[#2DD4BF]/15 border-[#2DD4BF]/40 text-[#2DD4BF]"
-                    : "bg-[#0B0D10] border-white/8 text-slate-300 hover:text-white"
-                }`}
-              >
-                <Sliders className="w-3.5 h-3.5" />
-                <span>Twilio Pool ({poolNumbers.length})</span>
-              </button>
+          <button
+            type="button"
+            onClick={() => setPoolOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+              poolOpen
+                ? "bg-[#2DD4BF]/15 border-[#2DD4BF]/40 text-[#2DD4BF]"
+                : "bg-[#0B0D10] border-white/8 text-slate-300 hover:text-white"
+            }`}
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span>Cell Pool ({poolNumbers.length})</span>
+          </button>
 
-              <button
-                type="button"
-                onClick={() => setAutoAdvance((v) => !v)}
-                className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-                  autoAdvance
-                    ? "bg-[#2DD4BF]/10 border-[#2DD4BF]/35 text-[#2DD4BF]"
-                    : "bg-[#0B0D10] border-white/8 text-slate-400"
-                }`}
-              >
-                Auto-Dial: {autoAdvance ? "3s" : "Off"}
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={() => setAutoAdvance((v) => !v)}
+            className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+              autoAdvance
+                ? "bg-[#2DD4BF]/10 border-[#2DD4BF]/35 text-[#2DD4BF]"
+                : "bg-[#0B0D10] border-white/8 text-slate-400"
+            }`}
+          >
+            Auto-Dial: {autoAdvance ? "3s" : "Off"}
+          </button>
 
-          {/* Queue Stepper */}
           <div className="inline-flex items-center gap-1 bg-[#0B0D10] border border-white/8 rounded-xl px-2 py-1 ml-auto lg:ml-1">
             <button
               type="button"
@@ -577,7 +450,7 @@ export default function DialerPage() {
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="text-xs font-semibold text-white px-1.5 tabular-nums">
+            <span className="text-xs font-bold text-white px-1.5 tabular-nums font-mono">
               {queue.length === 0
                 ? "0 / 0"
                 : `${safeIndex + 1} / ${queue.length}`}
@@ -595,13 +468,14 @@ export default function DialerPage() {
         </div>
       </div>
 
-      {/* AUTO-ADVANCE COUNTDOWN BANNER */}
+      {/* 3-SECOND AUTO-ADVANCE COUNTDOWN BANNER */}
       {countdown !== null && (
         <div className="bg-[#2DD4BF]/10 border border-[#2DD4BF]/40 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-[#2DD4BF] tabular-nums">
             <span className="w-2 h-2 rounded-full bg-[#2DD4BF] animate-ping" />
             <span>
-              Power Dialer advancing & dialing next prospect in {countdown}s...
+              Power Dialer advancing &amp; dialing next prospect in {countdown}
+              s...
             </span>
           </div>
           <button
@@ -619,24 +493,25 @@ export default function DialerPage() {
       {!currentProspect ? (
         <div className="bg-[#11151A] border border-white/8 rounded-2xl p-12 text-center space-y-3">
           <p className="text-sm font-semibold text-white">
-            No prospects in this outreach queue
+            No callable prospects in this segment
           </p>
           <p className="text-xs text-slate-400">
-            Adjust your line-type filter above or import leads in{" "}
+            Adjust your filter above, switch to{" "}
+            <Link href="/blitz" className="text-[#2DD4BF] hover:underline">
+              6-Channel AI Blitz
+            </Link>
+            , or import leads in{" "}
             <Link href="/prospects" className="text-[#2DD4BF] hover:underline">
-              Prospects CRM
+              Prospects
             </Link>
             .
           </p>
         </div>
-      ) : dialerMode === "voice" ? (
-        /* =========================================================
-           MODE 1: SLEEK POWER DIALER (2-LINE BUSINESS STRIP)
-           ========================================================= */
+      ) : (
         <div className="space-y-4">
           {/* MINIMALIST 2-LINE BUSINESS STRIP */}
           <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-3.5 relative">
-            {/* LINE 1: Business Name + Contact + Caller ID + Primary Call Button */}
+            {/* LINE 1: Business + Contact + Carrier Badge + Caller ID + Call Action */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="space-y-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -650,29 +525,28 @@ export default function DialerPage() {
                       </span>
                     )}
                   <span
-                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold border ${
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold border ${
                       currentProspect.lineType === "mobile" ||
                       currentProspect.smsEligible
-                        ? "bg-[#2DD4BF]/10 border-[#2DD4BF]/35 text-[#2DD4BF]"
-                        : "bg-white/4 border-white/10 text-slate-300"
+                        ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-300"
+                        : "bg-amber-500/10 border-amber-500/35 text-amber-300"
                     }`}
                   >
                     {currentProspect.lineType === "mobile" ||
                     currentProspect.smsEligible
-                      ? "Mobile · SMS"
+                      ? "Mobile · Voice + SMS"
                       : currentProspect.lineType === "unverified"
-                        ? "Unverified"
-                        : `${currentProspect.lineType} · Call`}
+                        ? "Unverified Line"
+                        : `${currentProspect.lineType.toUpperCase()} · Call + Social DM`}
                   </span>
                 </div>
               </div>
 
-              {/* Right Side of Line 1: Twilio Caller ID + Phone + Call/End Button */}
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                 <select
                   value={selectedFromId}
                   onChange={(e) => setSelectedFromId(e.target.value)}
-                  aria-label="Twilio outbound caller ID"
+                  aria-label="Outbound rented cell line"
                   className="bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-200 outline-none focus:border-[#2DD4BF] cursor-pointer tabular-nums"
                 >
                   <option value="">
@@ -682,12 +556,12 @@ export default function DialerPage() {
                   </option>
                   {poolNumbers.map((n) => (
                     <option key={n.id} value={n.id}>
-                      From: {n.phone} ({n.dialsToday}/{n.dailyCap})
+                      From: {n.phone} ({n.dialsToday}/{n.dailyCap} today)
                     </option>
                   ))}
                 </select>
 
-                <div className="bg-[#0B0D10] border border-white/8 rounded-xl px-3.5 py-2 text-sm font-semibold text-white tabular-nums">
+                <div className="bg-[#0B0D10] border border-white/8 rounded-xl px-3.5 py-2 text-sm font-bold text-white tabular-nums font-mono">
                   {currentProspect.phone}
                 </div>
 
@@ -704,7 +578,7 @@ export default function DialerPage() {
                   <button
                     type="button"
                     onClick={() => handleStartCall(currentProspect.phone)}
-                    className="inline-flex items-center gap-2 bg-white hover:bg-slate-100 text-[#0B0D10] font-bold text-xs px-4 py-2.5 rounded-xl transition-colors cursor-pointer shadow-sm"
+                    className="inline-flex items-center gap-2 bg-white hover:bg-slate-100 text-[#0B0D10] font-extrabold text-xs px-4 py-2.5 rounded-xl transition-colors cursor-pointer shadow-sm"
                   >
                     <Phone className="w-3.5 h-3.5" />
                     <span>Call Lead</span>
@@ -713,7 +587,7 @@ export default function DialerPage() {
               </div>
             </div>
 
-            {/* LINE 2: Website + Address + Google Maps Rating/Reviews + Opening Hours Dropdown */}
+            {/* LINE 2: Website + Address + Rating + Lead Card Vault + Opening Hours */}
             <div className="pt-2.5 border-t border-white/6 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-300">
               {currentProspect.website ? (
                 <a
@@ -728,7 +602,7 @@ export default function DialerPage() {
               ) : (
                 <span className="inline-flex items-center gap-1.5 text-slate-500">
                   <Globe className="w-3.5 h-3.5" />
-                  <span>No website listed</span>
+                  <span>No website</span>
                 </span>
               )}
 
@@ -745,66 +619,114 @@ export default function DialerPage() {
                   {currentProspect.rating || "4.8"}
                 </strong>
                 <span className="text-slate-400">
-                  ({currentProspect.reviewCount || 0} Google reviews)
+                  ({currentProspect.reviewCount || 0} reviews)
                 </span>
               </span>
 
-              {/* Opening Hours Dropdown Trigger */}
-              <div className="relative ml-auto">
+              <div className="ml-auto flex items-center gap-2">
+                {/* Open Full Lead Card (Socials, Notes & Files) */}
                 <button
                   type="button"
-                  onClick={() => setHoursOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/9 rounded-lg px-2.5 py-1 text-xs text-slate-200 transition-colors cursor-pointer"
+                  onClick={() => setActiveLeadDrawerId(currentProspect.id)}
+                  className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 rounded-lg px-2.5 py-1 text-xs font-semibold text-[#2DD4BF] cursor-pointer"
                 >
-                  <Clock className="w-3.5 h-3.5 text-[#2DD4BF]" />
-                  <span>Opening Hours</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
-                      hoursOpen ? "rotate-180" : ""
-                    }`}
-                  />
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>
+                    Lead Card ({(currentProspect.attachments || []).length}{" "}
+                    files)
+                  </span>
                 </button>
 
-                {hoursOpen && (
-                  <div className="absolute right-0 mt-2 z-20 w-64 bg-[#0B0D10] border border-white/12 rounded-xl p-3 shadow-2xl space-y-1.5">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF]">
-                      Business Hours
-                    </div>
-                    {(currentProspect.openingHours &&
-                    currentProspect.openingHours.length > 0
-                      ? currentProspect.openingHours
-                      : ["Mon–Fri: 8:00 AM – 6:00 PM", "Sat–Sun: Closed"]
-                    ).map((line, i) => (
-                      <div key={i} className="text-xs text-slate-300">
-                        {line}
+                {/* Opening Hours Dropdown */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setHoursOpen((v) => !v)}
+                    className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 rounded-lg px-2.5 py-1 text-xs text-slate-200 transition-colors cursor-pointer"
+                  >
+                    <Clock className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                    <span>Hours</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                        hoursOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  {hoursOpen && (
+                    <div className="absolute right-0 mt-2 z-20 w-64 bg-[#0B0D10] border border-white/12 rounded-xl p-3 shadow-2xl space-y-1.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                        Business Hours
                       </div>
-                    ))}
-                  </div>
-                )}
+                      {(currentProspect.openingHours &&
+                      currentProspect.openingHours.length > 0
+                        ? currentProspect.openingHours
+                        : ["Mon–Fri: 8:00 AM – 6:00 PM", "Sat–Sun: Closed"]
+                      ).map((line, i) => (
+                        <div key={i} className="text-xs text-slate-300">
+                          {line}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>
 
-          {/* COLLAPSIBLE DRAWERS: Script / Keypad / Twilio Pool */}
+          {/* COLLAPSIBLE DRAWERS: Nucleus Script / Precision Keypad / Rented Cell Pool */}
           {(scriptOpen || keypadOpen || poolOpen) && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               {scriptOpen && (
-                <div className="lg:col-span-6 bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-2">
+                <div className="lg:col-span-6 bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[#2DD4BF]">
-                      Live Call Script
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-[#2DD4BF] flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5" />
+                      Live Offer Nucleus Script ({activeNucleus.businessName})
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setScriptOpen(false)}
-                      className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
-                    >
-                      Hide
-                    </button>
+                    <div className="flex items-center gap-3 text-[11px]">
+                      <Link
+                        href="/nucleus"
+                        className="text-[#2DD4BF] hover:underline font-semibold"
+                      >
+                        Edit DNA
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => setScriptOpen(false)}
+                        className="text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        Hide
+                      </button>
+                    </div>
                   </div>
-                  <p className="text-sm leading-relaxed text-slate-100 bg-[#0B0D10] border border-white/6 rounded-xl p-3.5">
-                    {renderedScript}
-                  </p>
+
+                  <div className="space-y-2 text-xs">
+                    <div className="bg-[#0B0D10] border border-white/7 rounded-xl p-3">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
+                        1. Pattern-Interrupt Opener
+                      </span>
+                      <p className="text-slate-100 leading-relaxed">
+                        {nucleusScript.opener}
+                      </p>
+                    </div>
+                    <div className="bg-[#0B0D10] border border-white/7 rounded-xl p-3">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF] block mb-0.5">
+                        2. Value &amp; Proof Bridge
+                      </span>
+                      <p className="text-slate-200 leading-relaxed">
+                        {nucleusScript.pitch}
+                      </p>
+                    </div>
+                    <div className="bg-[#0B0D10] border border-emerald-500/25 rounded-xl p-3">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block mb-0.5">
+                        3. Low-Friction Close
+                      </span>
+                      <p className="text-white font-semibold">
+                        {nucleusScript.close}
+                      </p>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -826,16 +748,18 @@ export default function DialerPage() {
                   <div className="bg-[#0B0D10] border border-white/8 rounded-xl px-3 py-2 flex items-center justify-between">
                     <input
                       type="tel"
-                      value={isCalling ? dtmfTrail || keypadNumber : keypadNumber}
-                      onChange={(e) => setKeypadNumber(e.target.value)}
+                      value={
+                        isCalling ? dtmfTrail || keypadNumber : keypadNumber
+                      }
+                      onChange={(e) => setKeypadOverride(e.target.value)}
                       placeholder="(702) 555-0199"
-                      className="bg-transparent text-sm font-semibold text-white outline-none w-full tabular-nums"
+                      className="bg-transparent text-sm font-semibold text-white outline-none w-full tabular-nums font-mono"
                     />
                     {keypadNumber && !isCalling && (
                       <button
                         type="button"
                         onClick={() =>
-                          setKeypadNumber((prev) => prev.slice(0, -1))
+                          setKeypadOverride(keypadNumber.slice(0, -1))
                         }
                         className="text-slate-400 hover:text-white pl-2 cursor-pointer"
                       >
@@ -875,7 +799,7 @@ export default function DialerPage() {
                     <button
                       type="button"
                       onClick={() => handleStartCall(keypadNumber)}
-                      className="w-full bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-bold text-xs py-2.5 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      className="w-full bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold text-xs py-2.5 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
                     >
                       <Phone className="w-3.5 h-3.5" />
                       <span>Call Number</span>
@@ -888,12 +812,12 @@ export default function DialerPage() {
                 <div className="lg:col-span-12 bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <span className="text-xs font-semibold text-white">
-                        Twilio BYOC Number Pool & Per-Number Daily Caps
+                      <span className="text-xs font-bold text-white">
+                        Rented Local Cell Pool &amp; Per-Line Daily Caps
                       </span>
                       <p className="text-[11px] text-slate-400">
-                        Automatically rotates local area codes & pauses lines at
-                        their daily cap to prevent Spam Likely flags.
+                        Matches prospect area codes automatically &amp; rests
+                        lines at their daily cap to prevent Spam Likely flags.
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -920,7 +844,7 @@ export default function DialerPage() {
                         className="bg-[#0B0D10] border border-white/8 rounded-xl p-3 space-y-2"
                       >
                         <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-white tabular-nums">
+                          <span className="text-xs font-bold text-white tabular-nums font-mono">
                             {num.phone}
                           </span>
                           <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#2DD4BF]/10 text-[#2DD4BF] font-semibold">
@@ -953,42 +877,58 @@ export default function DialerPage() {
             </div>
           )}
 
-          {/* BOTTOM WORKSPACE: Dispositions & Notes (Left) + Queue & Context (Right) */}
+          {/* BOTTOM WORKSPACE: Dispositions + 1-Click Channel Waterfall + Queue */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            {/* Dispositions & Notes */}
+            {/* Left 7 Cols: Dispositions & 6-Channel Waterfall */}
             <div className="lg:col-span-7 bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-white">
-                  Call Outcome & Notes
+                <h2 className="text-sm font-bold text-white">
+                  Call Outcome &amp; 1-Click Channel Waterfall
                 </h2>
-                <div className="flex items-center gap-1.5">
+
+                {/* 1-Click Drop to AI Blitz Studio */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(currentProspect.smsEligible ||
+                    currentProspect.lineType === "mobile") && (
+                    <button
+                      type="button"
+                      onClick={() => handleDropToBlitz("sms")}
+                      className="inline-flex items-center gap-1 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 px-2.5 py-1 rounded-lg cursor-pointer"
+                    >
+                      <Zap className="w-3 h-3" />
+                      <span>SMS Blitz</span>
+                    </button>
+                  )}
+
+                  {currentProspect.socials?.instagram && (
+                    <button
+                      type="button"
+                      onClick={() => handleDropToBlitz("instagram")}
+                      className="inline-flex items-center gap-1 bg-pink-500/15 hover:bg-pink-500/25 border border-pink-500/30 text-[11px] font-bold text-pink-300 px-2.5 py-1 rounded-lg cursor-pointer"
+                    >
+                      <AtSign className="w-3 h-3" />
+                      <span>IG Blitz</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => setDialerMode("sms")}
-                    className="inline-flex items-center gap-1 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/8 text-xs text-[#2DD4BF] px-2.5 py-1 rounded-lg cursor-pointer"
+                    onClick={() => handleDropToBlitz("whatsapp")}
+                    className="inline-flex items-center gap-1 bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/30 text-[11px] font-bold text-teal-200 px-2.5 py-1 rounded-lg cursor-pointer"
                   >
                     <MessageSquare className="w-3 h-3" />
-                    <span>SMS Follow-Up</span>
+                    <span>WhatsApp</span>
                   </button>
-                  {waDigits && (
-                    <a
-                      href={waHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/8 text-xs text-emerald-400 px-2.5 py-1 rounded-lg"
-                    >
-                      <span>WhatsApp</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
+
                   {currentProspect.email && (
-                    <a
-                      href={`mailto:${currentProspect.email}`}
-                      className="inline-flex items-center gap-1 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/8 text-xs text-slate-300 px-2.5 py-1 rounded-lg"
+                    <button
+                      type="button"
+                      onClick={() => handleDropToBlitz("email")}
+                      className="inline-flex items-center gap-1 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-[11px] font-bold text-sky-300 px-2.5 py-1 rounded-lg cursor-pointer"
                     >
                       <Mail className="w-3 h-3" />
-                      <span>Email</span>
-                    </a>
+                      <span>Email Blitz</span>
+                    </button>
                   )}
                 </div>
               </div>
@@ -997,35 +937,35 @@ export default function DialerPage() {
                 rows={3}
                 value={callNotes}
                 onChange={(e) => setCallNotes(e.target.value)}
-                placeholder="Type quick call notes or objection details before logging disposition..."
+                placeholder="Type quick call notes or objection details before logging disposition (Keys [1]–[4] supported)..."
                 className="w-full bg-[#0B0D10] border border-white/8 rounded-xl p-3 text-xs text-white placeholder-slate-500 outline-none focus:border-[#2DD4BF]"
               />
 
-              {/* Primary 1-Click Dispositions */}
+              {/* Primary [1]-[4] Dispositions */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {QUICK_OUTCOMES.map((item) => (
                   <button
                     key={item.outcome}
                     type="button"
                     onClick={() => handleDisposition(item.outcome)}
-                    className={`border rounded-xl px-3 py-2.5 text-xs font-semibold flex items-center justify-between transition-colors cursor-pointer ${item.accent}`}
+                    className={`border rounded-xl px-3 py-2.5 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${item.accent}`}
                   >
                     <span>{item.label}</span>
-                    <span className="text-[10px] opacity-70 font-mono">
+                    <span className="text-[10px] opacity-75 font-mono">
                       [{item.key}]
                     </span>
                   </button>
                 ))}
               </div>
 
-              {/* Secondary Outcome Pills */}
+              {/* Secondary Outcomes */}
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
                 {SECONDARY_OUTCOMES.map((outcome) => (
                   <button
                     key={outcome}
                     type="button"
                     onClick={() => handleDisposition(outcome)}
-                    className="bg-[#0B0D10] hover:bg-[#1A2027] border border-white/7 text-slate-300 hover:text-white text-[11px] px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+                    className="bg-[#0B0D10] hover:bg-[#1A2027] border border-white/8 text-slate-300 hover:text-white text-[11px] font-medium px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
                   >
                     {outcome}
                   </button>
@@ -1033,12 +973,12 @@ export default function DialerPage() {
               </div>
             </div>
 
-            {/* Lead Notes History & Up Next Queue */}
+            {/* Right 5 Cols: Pinned Lead Notes & Up Next Queue */}
             <div className="lg:col-span-5 space-y-4">
               <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white">
-                    Saved Prospect Notes
+                  <span className="text-xs font-bold text-white">
+                    Pinned Lead Card Notes
                   </span>
                   <span className="text-[11px] text-slate-400 tabular-nums">
                     {currentProspect.dials} prior dials
@@ -1052,21 +992,21 @@ export default function DialerPage() {
                       notes: e.target.value,
                     })
                   }
-                  placeholder="Persistent notes & files context for this business..."
+                  placeholder="Persistent context synced with Lead Card & AI Blitz..."
                   className="w-full bg-[#0B0D10] border border-white/7 rounded-xl p-3 text-xs text-slate-200 outline-none focus:border-[#2DD4BF]"
                 />
               </div>
 
               <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white">
+                  <span className="text-xs font-bold text-white">
                     Up Next in Queue
                   </span>
                   <span className="text-[11px] text-slate-400 tabular-nums">
                     {queue.length} loaded
                   </span>
                 </div>
-                <div className="divide-y divide-white/5 max-h-48 overflow-y-auto">
+                <div className="divide-y divide-white/6 max-h-48 overflow-y-auto">
                   {queue.slice(0, 8).map((item, idx) => {
                     const active = idx === safeIndex;
                     return (
@@ -1077,7 +1017,7 @@ export default function DialerPage() {
                         className={`w-full py-2 px-2.5 text-left flex items-center justify-between gap-2 rounded-lg transition-colors cursor-pointer ${
                           active
                             ? "bg-[#1A2027] text-white"
-                            : "hover:bg-white/2 text-slate-300"
+                            : "hover:bg-white/3 text-slate-300"
                         }`}
                       >
                         <div className="truncate">
@@ -1088,7 +1028,7 @@ export default function DialerPage() {
                             {item.name !== "(no name)" ? item.name : ""}
                           </span>
                         </div>
-                        <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                        <span className="text-[11px] text-slate-400 tabular-nums font-mono shrink-0">
                           {item.phone}
                         </span>
                       </button>
@@ -1099,289 +1039,9 @@ export default function DialerPage() {
             </div>
           </div>
         </div>
-      ) : (
-        /* =========================================================
-           MODE 2: 4-PHONE SMS BLITZ (SAFE LAUNCHER ROTATION)
-           ========================================================= */
-        <div className="space-y-4">
-          {/* 4-CELL-PHONE ROTATION POOL & DAILY CAPS */}
-          <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Smartphone className="w-4 h-4 text-[#2DD4BF]" />
-                <span className="text-sm font-semibold text-white">
-                  4-Phone SMS Blitz Pool
-                </span>
-                <span className="text-xs text-slate-400 tabular-nums">
-                  ({totalSimSentToday} / {totalSimCapToday} sent today · Next:{" "}
-                  <strong className="text-[#2DD4BF]">
-                    {activeSimDevice?.label || "Cap Reached"}
-                  </strong>
-                  )
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setAutoRotateSims((v) => !v)}
-                  className={`px-3 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${
-                    autoRotateSims
-                      ? "bg-[#2DD4BF]/15 border-[#2DD4BF]/40 text-[#2DD4BF]"
-                      : "bg-[#0B0D10] border-white/10 text-slate-300"
-                  }`}
-                >
-                  Auto-Rotate SIMs: {autoRotateSims ? "ON" : "OFF"}
-                </button>
-                <button
-                  type="button"
-                  onClick={resetDailySmsCounts}
-                  className="bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-xs text-slate-300 px-3 py-1 rounded-lg cursor-pointer"
-                >
-                  Reset Day
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {smsDevices.map((sim) => {
-                const isCurrent = activeSimDevice?.id === sim.id;
-                const atCap = sim.sentToday >= sim.dailyCap;
-                return (
-                  <div
-                    key={sim.id}
-                    onClick={() => {
-                      setManualSimId(sim.id);
-                      setAutoRotateSims(false);
-                    }}
-                    className={`rounded-xl border p-3 space-y-2 transition-colors cursor-pointer ${
-                      isCurrent
-                        ? "bg-[#161F27] border-[#2DD4BF]/50"
-                        : "bg-[#0B0D10] border-white/8"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <input
-                        type="text"
-                        value={sim.label}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) =>
-                          updateSmsDevice(sim.id, { label: e.target.value })
-                        }
-                        className="bg-transparent text-xs font-semibold text-white outline-none w-full"
-                      />
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full tabular-nums shrink-0 ${
-                          atCap
-                            ? "bg-amber-500/20 text-amber-300"
-                            : isCurrent
-                              ? "bg-[#2DD4BF]/20 text-[#2DD4BF]"
-                              : "bg-white/5 text-slate-400"
-                        }`}
-                      >
-                        {sim.sentToday}/{sim.dailyCap}
-                      </span>
-                    </div>
-
-                    <div
-                      className="flex items-center justify-between text-[11px] text-slate-400"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <label className="flex items-center gap-1.5">
-                        <span>Daily cap</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={100}
-                          value={sim.dailyCap}
-                          onChange={(e) =>
-                            updateSmsDevice(sim.id, {
-                              dailyCap: Math.max(
-                                1,
-                                Number(e.target.value) || 20
-                              ),
-                            })
-                          }
-                          className="w-12 bg-[#11151A] border border-white/10 rounded px-1.5 py-0.5 text-white tabular-nums outline-none"
-                        />
-                      </label>
-
-                      <label className="flex items-center gap-1 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={sim.active}
-                          onChange={(e) =>
-                            updateSmsDevice(sim.id, {
-                              active: e.target.checked,
-                            })
-                          }
-                          className="accent-[#2DD4BF] rounded"
-                        />
-                        <span>Active</span>
-                      </label>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 1-OF-1 PERSONALIZED SMS RUNNER */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Target Card */}
-            <div className="lg:col-span-5 bg-[#11151A] border border-white/8 rounded-2xl p-5 flex flex-col justify-between gap-4">
-              <div className="space-y-3">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#2DD4BF]">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Active SMS Target</span>
-                </span>
-                <div>
-                  <h2 className="text-lg font-bold text-white">
-                    {currentProspect.company}
-                  </h2>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    {currentProspect.name} · {currentProspect.phone}
-                  </p>
-                </div>
-
-                <div className="bg-[#0B0D10] border border-white/7 rounded-xl p-3 space-y-1.5 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Line Status</span>
-                    <span
-                      className={
-                        currentProspect.lineType === "mobile" ||
-                        currentProspect.smsEligible
-                          ? "text-[#2DD4BF] font-semibold"
-                          : "text-amber-300 font-medium"
-                      }
-                    >
-                      {currentProspect.lineType === "mobile" ||
-                      currentProspect.smsEligible
-                        ? `Mobile (${currentProspect.carrier || "SMS Ready"})`
-                        : `${currentProspect.lineType} (Verify before SMS)`}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Assigned SIM</span>
-                    <span className="text-white font-medium">
-                      {activeSimDevice?.label || "None available"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <a
-                  href={smsHref}
-                  className="w-full inline-flex items-center justify-center gap-2 bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 text-[#2DD4BF] font-semibold text-xs py-2.5 rounded-xl transition-colors"
-                >
-                  <span>
-                    Open Pre-Filled SMS ({activeSimDevice?.phoneHint || "SIM"})
-                  </span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-                {waDigits && (
-                  <a
-                    href={waHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full inline-flex items-center justify-center gap-2 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/9 text-slate-200 font-medium text-xs py-2 rounded-xl transition-colors"
-                  >
-                    <span>Send via WhatsApp ($0 Carrier Fee)</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                )}
-              </div>
-            </div>
-
-            {/* Personalized Message Composer */}
-            <div className="lg:col-span-7 bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-white">
-                  1-of-1 Conversational SMS (No Spam Links on Touch #1)
-                </span>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <select
-                    value={smsAngle}
-                    onChange={(e) => {
-                      setSmsAngle(e.target.value as OutreachAngle);
-                      setCustomSmsDraft(null);
-                    }}
-                    className="bg-[#0B0D10] border border-white/10 rounded-lg px-2.5 py-1 text-xs text-[#2DD4BF] font-semibold outline-none cursor-pointer"
-                  >
-                    {ANGLE_OPTIONS.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={handleCycleSmsAngle}
-                    className="inline-flex items-center gap-1 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-xs text-slate-200 px-2.5 py-1 rounded-lg cursor-pointer"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>Cycle Angle</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleShortenSms}
-                    className="inline-flex items-center gap-1 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-xs text-slate-200 px-2.5 py-1 rounded-lg cursor-pointer"
-                  >
-                    <Scissors className="w-3 h-3" />
-                    <span>Shorten</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleCopySms}
-                    className="inline-flex items-center gap-1 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-xs text-slate-200 px-2.5 py-1 rounded-lg cursor-pointer"
-                  >
-                    {copiedSms ? (
-                      <>
-                        <Check className="w-3 h-3 text-[#2DD4BF]" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <textarea
-                rows={5}
-                value={activeSmsText}
-                onChange={(e) => setCustomSmsDraft(e.target.value)}
-                className="w-full bg-[#0B0D10] border border-white/10 rounded-xl p-3.5 text-sm text-white leading-relaxed outline-none focus:border-[#2DD4BF]"
-              />
-
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span className="tabular-nums">
-                  {activeSmsText.length} chars ·{" "}
-                  {Math.max(1, Math.ceil(activeSmsText.length / 160))} SMS
-                  segment
-                </span>
-
-                <button
-                  type="button"
-                  onClick={handleLogSmsAndNext}
-                  className="inline-flex items-center gap-2 bg-white hover:bg-slate-100 text-[#0B0D10] font-bold text-xs px-4 py-2.5 rounded-xl transition-colors cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Log Sent & Next Lead →</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
       )}
+
+      <LeadDetailDrawer />
     </div>
   );
 }

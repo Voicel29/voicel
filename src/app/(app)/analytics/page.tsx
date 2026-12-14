@@ -886,7 +886,7 @@ export default function AnalyticsPage() {
               unit: "",
             },
             {
-              label: "4-Phone SMS Blitz",
+              label: "6-Channel AI Blitz",
               current: todayStats.smsSent,
               target: Math.max(todayStats.smsCap, 1),
               unit: "",
@@ -1006,7 +1006,7 @@ export default function AnalyticsPage() {
 
             <div className="bg-[#0B0D10] border border-white/7 rounded-xl p-3.5 space-y-1.5">
               <div className="text-[11px] text-slate-400 flex items-center justify-between">
-                <span>4-Phone SMS Safe Launcher</span>
+                <span>Direct Mobile SMS Safe Launcher</span>
                 <Smartphone className="w-3.5 h-3.5 text-[#2DD4BF]" />
               </div>
               <div className="text-base font-bold text-white tabular-nums">

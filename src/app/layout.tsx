@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Voicel — Outbound Voice & Multi-Channel Outreach",
   description:
-    "High-speed outbound power dialer, PhoneValidator carrier intelligence, and 4-phone SMS blitz workspace.",
+    "High-speed outbound power dialer, PhoneValidator carrier intelligence, and Direct Mobile SMS blitz workspace.",
   icons: {
     icon: "/voicel-logo.png",
   },

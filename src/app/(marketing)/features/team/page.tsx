@@ -3,151 +3,157 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import {
+  ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   BarChart3,
+  Bot,
+  Building2,
   Check,
-  Download,
+  Copy,
+  Dna,
   Headphones,
-  Layers,
   Mic,
   Pause,
   Play,
   Radio,
-  ShieldCheck,
   Target,
   Users,
 } from "lucide-react";
 
-const FLOOR_REPS = [
+const DEMO_CELLS = [
   {
-    initials: "AL",
-    name: "Arnold Lemuz",
-    lead: "Marcus Vance · Vegas Desert Homes",
-    status: "On a call",
-    live: true,
-    duration: "3m 18s",
+    id: "house",
+    name: "Voicel House View",
+    type: "House Master Cell",
+    accent: "#2DD4BF",
+    offer: "6-Channel AI Blitz + Sub-15s AI Zoe Inbound Booking Cell",
+    leads: 412,
+    booked: 19,
+    cells: 4,
+    zoeMins: "342m",
   },
   {
-    initials: "MR",
-    name: "Marcus Rivera",
-    lead: "Clark County Sellers Queue",
-    status: "Dialing",
-    live: false,
-    duration: "24m",
+    id: "roofing",
+    name: "Silver State Roofing & Solar",
+    type: "Client Cell · $3,500/mo Retainer",
+    accent: "#38BDF8",
+    offer: "Free 15-min drone roof inspection + zero-down storm claim check",
+    leads: 680,
+    booked: 27,
+    cells: 5,
+    zoeMins: "490m",
   },
   {
-    initials: "EV",
-    name: "Elena Vance",
-    lead: "Joshua Miller · Houston Home Buyers",
-    status: "On a call",
-    live: true,
-    duration: "1m 44s",
-  },
-  {
-    initials: "DB",
-    name: "Daniel Brooks",
-    lead: "Texas Roofing & Solar Follow-Up",
-    status: "4-Phone SMS",
-    live: false,
-    duration: "14 sent",
+    id: "medspa",
+    name: "Alamo Luxe MedSpa",
+    type: "Client Cell · $3,000/mo Retainer",
+    accent: "#A78BFA",
+    offer: "$99 VIP New-Patient Skin Assessment + $150 treatment voucher",
+    leads: 530,
+    booked: 34,
+    cells: 3,
+    zoeMins: "285m",
   },
 ];
 
 const TEAM_MODULES = [
   {
     code: "01",
-    eyebrow: "EDITABLE REP QUOTAS",
-    title: "Live daily dial, connect, talk-minute, and meeting pacing.",
-    body: "Set daily and weekly targets across outbound dials, live connects, talk minutes, booked appointments, and 4-Phone SMS touches. Reps see live progress bars advance after every disposition.",
+    eyebrow: "1-CLICK AGENCY CELL SWAP",
+    title: "Click any client—reload the entire OS into their isolated Cell.",
+    body: "Agencies shouldn't juggle twelve browser profiles or risk texting Client A's pitch to Client B's leads. Select any Client Cell in the top bar and Voicel reloads leads, Lead Card files, Offer Nucleus, 6-Channel Blitz queues, rented local lines, and AI Zoe—with a 1-click button back to House View.",
     bullets: [
-      "Editable workspace quotas in two clicks from Analytics",
-      "7-day velocity bar charts toggling Dials/Connects vs. Talk Minutes",
-      "5-stage conversion funnel from imported CSVs to booked deals",
+      "Strict biological workspace isolation across leads, notes & files",
+      "Persistent 'Back to House View' banner whenever inside a Client Cell",
+      "Portfolio rollup tracking client MRR, booked meetings & wallet minutes",
     ],
-    icon: Target,
+    icon: Building2,
   },
   {
     code: "02",
+    eyebrow: "10-SECOND BLUEPRINT CLONING",
+    title: "Turn a winning vertical into a repeatable client onboarding engine.",
+    body: "Once your Roofing, MedSpa, Solar, or Real Estate Cell is booking appointments, clone its entire Blueprint in 10 seconds. Your new client workspace spins up pre-loaded with the vertical's Offer Nucleus, 6-Channel AI Blitz angles, and AI Zoe qualification flow.",
+    bullets: [
+      "Duplicates Offer Nucleus DNA, persuasion angles & Zoe rules in 1 click",
+      "Onboard new retainer clients in minutes instead of days",
+      "Unlimited Client Cells & unlimited rep seats on Agency ($1,997/mo)",
+    ],
+    icon: Copy,
+  },
+  {
+    code: "03",
     eyebrow: "ANSWER-ONLY AUDIO COACHING",
     title: "Review real connected conversations—never scrub dead ringing.",
-    body: "Because Voicel runs record-from-answer-dual on Twilio, every saved clip in your Calls tab starts the moment a human answers. Filter by outcome pill and coach at 1.25x, 1.5x, or 2x speed.",
+    body: "Because Voicel initiates dual-channel recording strictly on live pickup, every saved clip in your Calls log starts the second a human answers. Filter by outcome pill and coach reps or audit AI Zoe transcripts at 1x, 1.5x, or 2x speed.",
     bullets: [
       "Segmented outcome pills (Meeting Booked, Interested, Callback, VM)",
-      "Browser audio scrubber with 1x → 2x speed controls",
-      "$0.00 wasted recording charges on unanswered call attempts",
+      "Turn-by-turn AI Zoe inbound qualification transcripts & fit scores",
+      "$0.00 wasted recording charges on unanswered outbound rings",
     ],
     icon: Mic,
   },
   {
-    code: "03",
-    eyebrow: "SHARED METRO NUMBER POOLS",
-    title: "Group Twilio Caller IDs by market, pod, or agency client.",
-    body: "Organize local-presence numbers by metro (702, 210, 713, 602) and share healthy pools across reps—while daily per-line caps guarantee nobody accidentally hammers a shared Caller ID.",
-    bullets: [
-      "Group filters & instant search across dozens of BYOC lines",
-      "7-day connect-rate leaderboard highlights top-performing area codes",
-      "1-click daily counter reset or pause/resume per individual line",
-    ],
-    icon: Radio,
-  },
-  {
     code: "04",
-    eyebrow: "UNIFIED $0 CACHE & CSV AUDITS",
-    title: "Scrub a market list once across your entire organization.",
-    body: "PhoneValidator v5 results live in your shared Supabase phone_lookup_cache table, so overlapping lists uploaded by different reps resolve at $0. Export filtered call logs to CSV anytime.",
+    eyebrow: "REP QUOTAS & ISOLATED POOLS",
+    title: "Live daily floor pacing with dedicated local area-code pools.",
+    body: "Set daily targets across outbound dials, live connects, talk minutes, and booked appointments while organizing rented local-presence phone numbers per territory or per Client Cell—protected automatically by daily Membrane caps.",
     bullets: [
-      "Workspace-wide E.164 deduplication & permanent line-type badges",
-      "Shared live call scripts & 4 conversational SMS templates",
-      "1-click CSV export of dispositions, notes & client call reports",
+      "Editable daily rep quotas & 5-stage conversion funnel analytics",
+      "Per-client inbound webhook URLs for Facebook Lead Ads & web forms",
+      "1-click filtered CSV exports for weekly client accountability reports",
     ],
-    icon: Layers,
+    icon: Target,
   },
 ];
 
 const ROLES = [
   {
-    role: "Setters & SDRs",
-    tag: "Hourly dial & SMS throughput",
+    role: "Agency Founders & Operators",
+    tag: "Multi-client fulfillment out of 1 login",
     points: [
-      "Work pre-scrubbed Call-Only or Mobile queues with [1]–[4] hotkeys",
-      "Zero manual Caller ID picking—local presence rotates automatically",
-      "Collapsible script drawer & 1-click SMS angle cycling",
+      "Swap between internal House View and unlimited Client Cells in 1 click",
+      "Clone proven vertical Blueprints to launch new retainers in 10 seconds",
+      "AI Zoe included per Cell — clients or wallet cover raw minutes & lines",
     ],
   },
   {
-    role: "Closers & Acquisitions",
-    tag: "High-intent callbacks & deals",
+    role: "Outbound Setters & SDRs",
+    tag: "6-Channel Blitz + Power Dialer speed",
     points: [
-      "Dedicated Call Follow-Up & Interested smart lists on Home dashboard",
-      "2-Line Business Strip with website, Google reviews & prior notes",
-      "Instant answer-only recording playback before dialing a callback",
+      "Select any segmented list and let AI cook SMS, WA, IG, FB, TT & Email",
+      "Power-dial verified queues with [1]–[4] hotkeys & 3s auto-advance",
+      "1-Click Channel Waterfall routes landlines straight into social DM Blitz",
     ],
   },
   {
-    role: "Managers & Agency Owners",
-    tag: "Funnel conversion & BYOC margins",
+    role: "Closers & Account Managers",
+    tag: "Booked calendars & full Lead Cards",
     points: [
-      "Real-time visibility into connect rates, talk time & booked meetings",
-      "0% Voicel carrier minute tax as rep headcount scales to 10 or unlimited",
-      "1-click filtered CSV exports for weekly client reporting",
+      "Wake up to qualified appointments booked overnight by sub-15s AI Zoe",
+      "Open slide-over Lead Cards with socials, touch history & file audits",
+      "Scrub answer-only call recordings at 1.5x speed before key callbacks",
     ],
   },
 ];
 
 export default function FeaturesTeamPage() {
+  const [selectedCellIdx, setSelectedCellIdx] = useState(1);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<"1x" | "1.5x" | "2x">("1.5x");
 
+  const activeDemoCell = DEMO_CELLS[selectedCellIdx] || DEMO_CELLS[0];
+
   return (
-    <div>
+    <div className="bg-[#0B0D10] text-white">
       {/* =========================================================
-          [ 00 ] // SPLIT HERO + MACOS LIVE FLOOR MONITOR
+          [ 00 ] // SPLIT HERO + INTERACTIVE AGENCY CELL SWITCHER
           ========================================================= */}
       <section className="relative overflow-hidden border-b border-white/8 bg-[#0B0D10] px-4 pt-16 pb-16 sm:px-6 sm:pt-24 lg:px-8">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 h-[340px] w-[820px] rounded-full bg-[#2DD4BF]/8 blur-[140px]"
+          className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 h-85 w-205 rounded-full bg-[#2DD4BF]/8 blur-[140px]"
         />
 
         <div className="relative mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
@@ -155,43 +161,44 @@ export default function FeaturesTeamPage() {
             <div className="inline-flex items-center gap-2 border border-white/20 bg-[#11151A] px-3 py-1">
               <span className="h-2 w-2 bg-[#2DD4BF]" />
               <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-white">
-                TEAM &amp; AGENCY OPERATIONS
+                [ 00 ] {"//"} AGENCY CLIENT CELLS &amp; TEAM OPS
               </span>
             </div>
 
             <h1 className="mt-8 font-mono text-4xl font-bold leading-[1.04] tracking-tighter text-white sm:text-6xl">
-              Run an accountable outbound floor{" "}
-              <span className="text-[#2DD4BF]">without seat bloat.</span>
+              Swap client workspaces in{" "}
+              <span className="text-[#2DD4BF]">one click.</span>
             </h1>
 
             <p className="mt-6 max-w-xl text-base leading-relaxed text-slate-400">
-              From a 3-seat Growth desk ($697) to 10-seat Scale ($997) or
-              unlimited-seat Enterprise ($1,997), Voicel aligns every rep around
-              live daily quotas, answer-only recordings, shared Twilio pools,
-              and a unified $0 phone cache.
+              Run an internal sales floor on Growth ($697) or Scale ($997)—or
+              unlock unlimited isolated{" "}
+              <strong className="text-slate-200">Client Cells</strong> on Agency
+              ($1,997) to reload leads, Offer Nucleus, 6-Channel AI Blitz, and
+              AI Zoe per client in one click.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <Link
-                href="/signup?plan=scale"
-                className="inline-flex items-center gap-2 rounded-full bg-[#2DD4BF] px-6 py-3 text-sm font-semibold text-[#0B0D10] transition-transform hover:scale-[1.02]"
+                href="/signup?plan=agency"
+                className="inline-flex items-center gap-2 rounded-full bg-[#2DD4BF] hover:bg-[#26bba8] px-6 py-3 text-sm font-extrabold text-[#0B0D10] transition-transform hover:scale-[1.02]"
               >
-                <span>Launch Your Team</span>
+                <span>Launch Agency OS</span>
                 <ArrowRight className="h-4 w-4" />
               </Link>
               <Link
-                href="/pricing"
+                href="/agency"
                 className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#11151A] px-5 py-3 text-sm font-semibold text-white hover:bg-[#1A2027]"
               >
-                <span>Compare Seat Tiers</span>
+                <span>Preview Live Agency View</span>
                 <ArrowUpRight className="h-4 w-4 text-[#2DD4BF]" />
               </Link>
             </div>
           </div>
 
-          {/* Right macOS Live Monitor & Audio Scrubber Window */}
+          {/* Right Interactive macOS Agency Cell Switcher & Coaching Window */}
           <div className="min-w-0">
-            <div className="overflow-hidden rounded-2xl border border-white/12 bg-[#11151A] p-3 sm:p-6 shadow-2xl">
+            <div className="overflow-hidden rounded-2xl border border-white/12 bg-[#11151A] p-3 sm:p-5 shadow-2xl">
               <div className="overflow-hidden rounded-xl border border-white/10 bg-[#0B0D10]">
                 <div className="flex items-center justify-between border-b border-white/8 bg-[#11151A] px-3.5 py-2.5">
                   <div className="flex gap-1.5">
@@ -200,59 +207,111 @@ export default function FeaturesTeamPage() {
                     <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
                   </div>
                   <p className="font-mono text-[11px] text-slate-400">
-                    Voicel | Floor Monitor &amp; Coaching
+                    Voicel {"//"} 1-Click Living Cell Switcher
                   </p>
-                  <span className="font-mono text-[10px] text-[#2DD4BF]">
-                    4 online
-                  </span>
+                  {selectedCellIdx !== 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCellIdx(0)}
+                      className="inline-flex items-center gap-1 rounded bg-white/10 hover:bg-white/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#2DD4BF] cursor-pointer"
+                    >
+                      <ArrowLeft className="h-2.5 w-2.5" />
+                      <span>House View</span>
+                    </button>
+                  ) : (
+                    <span className="font-mono text-[10px] text-[#2DD4BF]">
+                      House Active
+                    </span>
+                  )}
                 </div>
 
-                <div className="p-4 space-y-3">
-                  <ul className="divide-y divide-white/8 rounded-lg border border-white/8 bg-[#11151A]">
-                    {FLOOR_REPS.map((rep) => (
-                      <li
-                        key={rep.name}
-                        className="flex items-center gap-3 px-3 py-2.5"
-                      >
-                        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white/8 font-mono text-[10px] font-bold text-white">
-                          {rep.initials}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-semibold text-white">
-                            {rep.name}
-                          </p>
-                          <p className="truncate text-[10px] text-slate-400">
-                            {rep.lead}
-                          </p>
-                        </div>
-                        <span
-                          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                            rep.live
-                              ? "bg-[#2DD4BF]/15 text-[#2DD4BF]"
-                              : "border border-white/10 text-slate-400"
+                <div className="p-4 space-y-3.5">
+                  {/* Cell Switcher Tabs */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                    {DEMO_CELLS.map((cell, idx) => {
+                      const active = idx === selectedCellIdx;
+                      return (
+                        <button
+                          key={cell.id}
+                          type="button"
+                          onClick={() => setSelectedCellIdx(idx)}
+                          className={`rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                            active
+                              ? "border-[#2DD4BF]/55 bg-[#1A2027]"
+                              : "border-white/8 bg-[#11151A] hover:border-white/18"
                           }`}
                         >
-                          {rep.live && (
-                            <span className="h-1.5 w-1.5 rounded-full bg-[#2DD4BF] animate-pulse" />
-                          )}
-                          <span>{rep.status}</span>
-                        </span>
-                        <span className="hidden w-12 text-right font-mono text-[10px] tabular-nums text-slate-400 sm:block">
-                          {rep.duration}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="h-2 w-2 rounded-full shrink-0"
+                              style={{ backgroundColor: cell.accent }}
+                            />
+                            <span className="truncate font-mono text-[11px] font-bold text-white">
+                              {cell.name}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 truncate text-[10px] text-slate-400">
+                            {cell.booked} booked · {cell.cells} lines
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Active Isolated Cell Snapshot */}
+                  <div className="rounded-xl border border-white/8 bg-[#11151A] p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-white">
+                          {activeDemoCell.name}
+                        </p>
+                        <p className="text-[10px] text-slate-400">
+                          {activeDemoCell.type}
+                        </p>
+                      </div>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#2DD4BF]/15 px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#2DD4BF]">
+                        <Dna className="h-3 w-3" /> Isolated DNA
+                      </span>
+                    </div>
+
+                    <p className="rounded-lg border border-white/8 bg-[#0B0D10] p-2.5 text-xs text-slate-200">
+                      Nucleus Offer: {activeDemoCell.offer}
+                    </p>
+
+                    <div className="grid grid-cols-4 gap-2 text-center font-mono text-xs">
+                      <div className="rounded-lg bg-[#0B0D10] py-2">
+                        <p className="font-bold text-white">
+                          {activeDemoCell.leads}
+                        </p>
+                        <p className="text-[9px] text-slate-400">LEADS</p>
+                      </div>
+                      <div className="rounded-lg bg-[#0B0D10] py-2">
+                        <p className="font-bold text-[#2DD4BF]">
+                          {activeDemoCell.booked}
+                        </p>
+                        <p className="text-[9px] text-slate-400">BOOKED</p>
+                      </div>
+                      <div className="rounded-lg bg-[#0B0D10] py-2">
+                        <p className="font-bold text-white">
+                          {activeDemoCell.cells}
+                        </p>
+                        <p className="text-[9px] text-slate-400">CELLS</p>
+                      </div>
+                      <div className="rounded-lg bg-[#0B0D10] py-2">
+                        <p className="font-bold text-white">
+                          {activeDemoCell.zoeMins}
+                        </p>
+                        <p className="text-[9px] text-slate-400">ZOE MINS</p>
+                      </div>
+                    </div>
+                  </div>
 
                   {/* Answer-Only Audio Coaching Bar */}
-                  <div
-                    id="coaching"
-                    className="rounded-lg border border-[#2DD4BF]/35 bg-[#11151A] p-3 space-y-2"
-                  >
+                  <div className="rounded-xl border border-[#2DD4BF]/35 bg-[#11151A] p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF]">
                         <Headphones className="h-3.5 w-3.5" />
-                        Answer-Only Recording Review
+                        Answer-Only Call &amp; AI Zoe Audio Review
                       </span>
                       <div className="flex items-center gap-1">
                         {(["1x", "1.5x", "2x"] as const).map((s) => (
@@ -309,24 +368,24 @@ export default function FeaturesTeamPage() {
         <div className="mx-auto grid max-w-6xl divide-y divide-white/8 sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
           {[
             {
+              val: "1-Click",
+              label: "Swap between Agency Client Cells & internal House View.",
+              icon: Building2,
+            },
+            {
+              val: "10 sec",
+              label: "Clone a winning vertical Cell Blueprint for a new client.",
+              icon: Copy,
+            },
+            {
               val: "Unlimited",
-              label: "Enterprise rep seats with 0% carrier minute markup.",
+              label: "Client Cells & rep seats on the $1,997/mo Agency plan.",
               icon: Users,
             },
             {
-              val: "5-Stage",
-              label: "Live conversion funnel from loaded CSV to booked meeting.",
-              icon: BarChart3,
-            },
-            {
-              val: "$0 Cache",
-              label: "Workspace-wide E.164 phone lookup deduplication.",
-              icon: ShieldCheck,
-            },
-            {
-              val: "1-Click",
-              label: "Filtered CSV exports for client & campaign reporting.",
-              icon: Download,
+              val: "< 15s",
+              label: "Dedicated AI Zoe inbound webhook per isolated Client Cell.",
+              icon: Bot,
             },
           ].map((m) => {
             const Icon = m.icon;
@@ -348,7 +407,7 @@ export default function FeaturesTeamPage() {
       </section>
 
       {/* =========================================================
-          [ 01 ] // TEAM MANAGEMENT 2x2 GAP-PX GRID
+          [ 01 ] // AGENCY & TEAM ARCHITECTURE (2x2 GAP-PX GRID)
           ========================================================= */}
       <section
         id="pools"
@@ -356,10 +415,10 @@ export default function FeaturesTeamPage() {
       >
         <div className="mx-auto max-w-6xl">
           <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
-            [ 01 ] // Team &amp; Agency Architecture
+            [ 01 ] {"//"} Agency &amp; Floor Architecture
           </p>
           <h2 className="mt-4 max-w-3xl font-mono text-3xl font-bold tracking-tighter text-white sm:text-5xl">
-            Visibility for managers.{" "}
+            Multi-client isolation for agencies.{" "}
             <span className="text-[#2DD4BF]">Pure speed for reps.</span>
           </h2>
 
@@ -370,7 +429,7 @@ export default function FeaturesTeamPage() {
                 <div key={mod.code} className="bg-[#11151A] p-8 space-y-4">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-[11px] uppercase tracking-widest text-[#2DD4BF]">
-                      [ {mod.code} ] // {mod.eyebrow}
+                      [ {mod.code} ] {"//"} {mod.eyebrow}
                     </span>
                     <span className="grid h-9 w-9 place-items-center rounded-lg border border-white/10 bg-[#0B0D10] text-[#2DD4BF]">
                       <Icon className="h-4 w-4" />
@@ -403,11 +462,11 @@ export default function FeaturesTeamPage() {
       <section className="border-b border-white/8 bg-[#11151A]/45 px-4 py-24 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-6xl">
           <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
-            [ 02 ] // Built for every seat
+            [ 02 ] {"//"} Built For Every Seat
           </p>
           <h2 className="mt-4 font-mono text-3xl font-bold tracking-tighter text-white sm:text-5xl">
             Tailored for every role{" "}
-            <span className="text-[#2DD4BF]">on your floor.</span>
+            <span className="text-[#2DD4BF]">on your desk.</span>
           </h2>
 
           <div className="mt-12 grid gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 lg:grid-cols-3">
@@ -441,29 +500,30 @@ export default function FeaturesTeamPage() {
       <section className="bg-[#0B0D10] px-4 py-24 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-5xl text-center">
           <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
-            [ 03 ] // Start dialing together
+            [ 03 ] {"//"} Deploy Your Floor Or Agency
           </p>
           <h2 className="mt-6 font-mono text-4xl font-bold tracking-tighter text-white sm:text-6xl">
-            Pick your seat tier and{" "}
-            <span className="text-[#2DD4BF]">onboard in 15 minutes.</span>
+            Pick your Cell tier and{" "}
+            <span className="text-[#2DD4BF]">launch in minutes.</span>
           </h2>
           <p className="mx-auto mt-5 max-w-xl text-base leading-relaxed text-slate-400">
-            Growth ($697 · 3 seats), Scale ($997 · 10 seats), and Enterprise
-            ($1,997 · Unlimited seats). Month to month.
+            Growth ($697 · 3 seats), Scale ($997 · 10 seats), and Agency
+            Multi-Cell ($1,997 · Unlimited Client Cells &amp; seats).
           </p>
           <div className="mt-10 flex flex-wrap justify-center gap-3">
             <Link
               href="/pricing"
-              className="inline-flex items-center gap-2 rounded-full bg-[#2DD4BF] px-6 py-3 text-sm font-semibold text-[#0B0D10] transition-transform hover:scale-[1.02]"
+              className="inline-flex items-center gap-2 rounded-full bg-[#2DD4BF] hover:bg-[#26bba8] px-6 py-3 text-sm font-extrabold text-[#0B0D10] transition-transform hover:scale-[1.02]"
             >
-              <span>View Pricing</span>
+              <span>Compare Plans</span>
               <ArrowRight className="h-4 w-4" />
             </Link>
             <Link
-              href="/dashboard"
+              href="/agency"
               className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#11151A] px-6 py-3 text-sm font-semibold text-white hover:bg-[#1A2027]"
             >
-              <span>Open Live Workspace</span>
+              <Radio className="h-4 w-4 text-[#2DD4BF]" />
+              <span>Open Live Agency View</span>
             </Link>
           </div>
         </div>

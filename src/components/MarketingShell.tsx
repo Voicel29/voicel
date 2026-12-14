@@ -45,7 +45,7 @@ const PRODUCT_DIALERS = [
   },
   {
     href: "/product/more#sms",
-    title: "4-Phone SMS Blitz",
+    title: "6-Channel AI Blitz",
     desc: "Human-paced 1-of-1 SIM rotation & QR phone handoff",
     icon: Smartphone,
   },
@@ -103,7 +103,7 @@ const FEATURES_TEAM = [
   {
     href: "/features/team",
     title: "Multi-channel cadences",
-    desc: "Voice, 4-Phone SMS & WhatsApp in one workflow",
+    desc: "Voice, Direct Mobile SMS & WhatsApp in one workflow",
     icon: ListOrdered,
   },
   {
@@ -653,7 +653,7 @@ export default function MarketingShell({
                 onClick={closeAllMenus}
                 className="rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-[#1A2027]"
               >
-                Carrier Verify, CRM &amp; 4-Phone SMS
+                Carrier Verify, CRM &amp; Direct Mobile SMS
               </Link>
               <Link
                 href="/features/speed-and-reputation"
@@ -773,7 +773,7 @@ export default function MarketingShell({
                           href="/product/more#sms"
                           className="hover:text-[#2DD4BF]"
                         >
-                          4-Phone SMS Blitz
+                          6-Channel AI Blitz
                         </Link>
                       </li>
                       <li>

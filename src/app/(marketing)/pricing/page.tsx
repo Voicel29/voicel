@@ -5,13 +5,14 @@ import Link from "next/link";
 import {
   ArrowRight,
   ArrowUpRight,
+  Bot,
   Check,
+  Database,
   Minus,
   Phone,
-  Database,
-  Smartphone,
-  ShieldCheck,
   Radio,
+  ShieldCheck,
+  Wallet,
 } from "lucide-react";
 
 type BillingCycle = "monthly" | "annual";
@@ -33,60 +34,60 @@ const PLANS: PricingPlan[] = [
     id: "growth",
     name: "Growth",
     monthlyPrice: 697,
-    seats: "/ workspace / mo · up to 3 seats",
+    seats: "1 Living Cell · up to 3 rep seats",
     description:
-      "Voicel's browser Power Dialer, BYOC Twilio local-presence rotation, $0 duplicate carrier cache, and 4-Phone SMS Blitz.",
-    ctaLabel: "Start Growth",
+      "Complete outbound & speed-to-lead Cell for solo closers and lean teams: 6-Channel AI Blitz Cooker, Power Dialer, Lead Card Vault, and AI Zoe.",
+    ctaLabel: "Launch Growth Cell",
     ctaHref: "/signup?plan=growth",
     features: [
-      "Up to 3 rep seats included",
-      "Browser Power Dialer + [1]–[4] hotkeys",
-      "Bring Your Own Twilio (up to 15 local lines)",
-      "Per-number daily spam-guard call caps",
-      "PhoneValidator v5 scrub + $0 Supabase cache",
-      "4-Phone SMS Blitz Safe Launcher",
-      "Answer-only dual recording ($0 on no-answers)",
-      "CSV auto-mapper & segmented call logs",
+      "1 Living Workspace Cell + up to 3 rep seats",
+      "6-Channel AI Blitz Cooker (SMS, WA, IG, FB, TikTok, Email)",
+      "Offer Nucleus (1 brain powers Blitz, Dialer & AI Zoe)",
+      "AI Zoe (<15s Speed-to-Lead) included — pay only usage",
+      "Browser Power Dialer + [1]–[4] hotkeys & 3s auto-advance",
+      "Slide-over Lead Cards with socials, touch notes & file vault",
+      "PhoneValidator carrier scrub + $0 duplicate cache forever",
+      "Answer-only dual call recording ($0 on unanswered rings)",
     ],
   },
   {
     id: "scale",
     name: "Scale",
     monthlyPrice: 997,
-    seats: "/ workspace / mo · up to 10 seats",
+    seats: "1 Living Cell · up to 10 rep seats",
     popular: true,
     description:
-      "For active sales floors & acquisition desks running multi-metro calling pools, rep quotas, and AI Zoe speed-to-lead.",
-    ctaLabel: "Start Scale",
+      "For active sales floors & acquisition teams scaling multi-channel outbound volume alongside 24/7 AI Zoe inbound calendar booking.",
+    ctaLabel: "Launch Scale Cell",
     ctaHref: "/signup?plan=scale",
     features: [
-      "Up to 10 rep seats included",
+      "1 Living Workspace Cell + up to 10 rep seats",
       "Everything in Growth, plus:",
-      "Up to 50 Twilio BYOC lines & metro pod groups",
-      "AI Zoe speed-to-lead qualification & callbacks",
-      "Editable daily rep quotas & 5-stage funnel KPIs",
-      "1x–2x answer-only audio coaching scrubber",
-      "Automated 30-day Caller ID rest scheduling",
-      "Priority area-code pool blueprint & support",
+      "Up to 50 rented local-presence cell lines & metro groups",
+      "1-Click Channel Waterfall (Landline/No-Answer → Social DM)",
+      "AI Zoe live calendar booking + missed-call SMS fallback",
+      "6-Channel Membrane daily rate guards & line health pulse",
+      "Editable daily rep quotas, 7-day velocity & funnel analytics",
+      "Priority webhook setup (Meta Lead Ads, Webflow, Zapier)",
     ],
   },
   {
-    id: "enterprise",
-    name: "Enterprise",
+    id: "agency",
+    name: "Agency Multi-Cell",
     monthlyPrice: 1997,
-    seats: "/ workspace / mo · unlimited seats",
+    seats: "Unlimited Client Cells · unlimited seats",
     description:
-      "Unlimited seats and unlimited local Twilio pools for high-volume outbound floors and multi-client lead gen agencies.",
-    ctaLabel: "Launch Enterprise",
-    ctaHref: "/signup?plan=enterprise",
+      "Built for agencies managing multiple client accounts. Swap into any isolated Client Cell in 1 click—or jump right back to House View.",
+    ctaLabel: "Launch Agency OS",
+    ctaHref: "/signup?plan=agency",
     features: [
-      "Unlimited rep seats — zero per-seat tax",
-      "Unlimited Twilio BYOC numbers & client groups",
-      "White-glove Supabase, Twilio & validator setup",
-      "Custom TwiML bridge & webhook status routing",
-      "Multi-market agency workspace isolation",
-      "Custom CSV & external CRM webhook mapping",
-      "Dedicated founder engineering channel",
+      "Unlimited isolated Client Cells + internal House Master Cell",
+      "Unlimited rep seats across your entire agency floor",
+      "1-Click Cell Switcher reloads leads, Nucleus, Blitz & Zoe",
+      "10-Second Cell Blueprint Cloning across client verticals",
+      "Isolated per-client local area-code number pools & webhooks",
+      "Portfolio MRR, booked meetings & per-cell minute telemetry",
+      "White-glove multi-tenant onboarding & direct founder channel",
     ],
   },
 ];
@@ -95,90 +96,90 @@ interface MatrixRow {
   label: string;
   growth: string | boolean;
   scale: string | boolean;
-  enterprise: string | boolean;
+  agency: string | boolean;
 }
 
 const MATRIX_ROWS: MatrixRow[] = [
   {
+    label: "Living Workspace Cells",
+    growth: "1 House Cell",
+    scale: "1 House Cell",
+    agency: "House + Unlimited Clients",
+  },
+  {
     label: "Included rep seats",
     growth: "Up to 3",
     scale: "Up to 10",
-    enterprise: "Unlimited",
+    agency: "Unlimited",
   },
   {
-    label: "Twilio BYOC local-presence lines",
-    growth: "Up to 15",
-    scale: "Up to 50",
-    enterprise: "Unlimited",
-  },
-  {
-    label: "Voicel markup on Twilio minutes",
-    growth: "$0 (0%)",
-    scale: "$0 (0%)",
-    enterprise: "$0 (0%)",
-  },
-  {
-    label: "Answer-only dual call recording",
+    label: "6-Channel AI Blitz Message Cooker",
     growth: true,
     scale: true,
-    enterprise: true,
+    agency: true,
   },
   {
-    label: "PhoneValidator v5 + $0 duplicate cache",
+    label: "Offer Nucleus (Opener / Follow-Up / Closer AI)",
     growth: true,
     scale: true,
-    enterprise: true,
+    agency: true,
   },
   {
-    label: "4-Phone SMS Blitz Safe Launcher",
+    label: "AI Zoe (<15s Inbound Speed-to-Lead)",
+    growth: "Included (Pay usage)",
+    scale: "Included (Pay usage)",
+    agency: "Included per Client Cell",
+  },
+  {
+    label: "Auto-Segmented Lists & Lead Card File Vault",
     growth: true,
     scale: true,
-    enterprise: true,
+    agency: true,
   },
   {
-    label: "AI Zoe speed-to-lead workflows",
+    label: "Rented Local-Presence Cell Pool",
+    growth: "Up to 15 lines",
+    scale: "Up to 50 lines",
+    agency: "Unlimited per Client Cell",
+  },
+  {
+    label: "Carrier Verification + $0 Duplicate Cache",
+    growth: true,
+    scale: true,
+    agency: true,
+  },
+  {
+    label: "1-Click Agency Client View Swap & 10s Blueprint Clone",
     growth: false,
-    scale: true,
-    enterprise: true,
-  },
-  {
-    label: "Editable rep goals & funnel analytics",
-    growth: "Core KPIs",
-    scale: "Full Funnel",
-    enterprise: "Full + Custom",
-  },
-  {
-    label: "White-glove carrier & database setup",
-    growth: false,
-    scale: "Guided Call",
-    enterprise: "Done-With-You",
+    scale: false,
+    agency: true,
   },
 ];
 
 const PRICING_FAQ = [
   {
-    q: "Are Twilio minutes or PhoneValidator lookups marked up?",
-    a: "Never. You drop your own Twilio and PhoneValidator v5 keys into Settings so you pay raw wholesale carrier costs directly (~$0.014/min outbound voice, ~$1.15/mo per local number, and $0.004 per brand-new phone lookup, with $0 forever on cached duplicates).",
+    q: "Is AI Zoe Speed-to-Lead really included in every plan?",
+    a: "Yes. Every Voicel plan—Growth, Scale, and Agency—includes AI Zoe with zero extra AI seat fees. Connect Facebook Lead Ads, website forms, or Zapier webhooks so Zoe calls new inquiries in under 15 seconds to qualify and book appointments. You simply top up your Usage Wallet for the raw minutes used and the local cell numbers you rent.",
   },
   {
-    q: "What is the difference between Growth ($697) and Scale ($997)?",
-    a: "Both share the exact same browser Power Dialer, $0 lookup cache, answer-only recording engine, and 4-Phone SMS Blitz. Scale expands your workspace from 3 seats to 10 seats, increases local Twilio pool groups to 50 lines, and unlocks AI Zoe speed-to-lead qualification plus full team quota analytics.",
+    q: "How does the Minutes & Rented Cells Usage Wallet work?",
+    a: "Your monthly subscription covers the full software OS: 6-Channel AI Blitz Cooker, Offer Nucleus, Power Dialer, Lead Card Vault, and AI Zoe. Variable telephony—rented local area-code phone numbers, outbound voice minutes, AI Zoe talk minutes, and first-time carrier checks—draws transparently from your prepaid Usage Wallet with optional auto-recharge.",
   },
   {
-    q: "Why does answer-only recording save so much on my monthly Twilio bill?",
-    a: "Roughly 75%–85% of cold outbound dials go unanswered or hit busy/disconnected tones. Dialers that record from ring charge you for 20–30 seconds of dead ringing on every attempt. Voicel configures Twilio with record-from-answer-dual so unanswered rings cost $0.00 in recording fees.",
+    q: "How does the $0 duplicate carrier lookup cache save money?",
+    a: "Before texting or dialing an imported list, Voicel identifies Mobile vs. Landline vs. VoIP numbers at $0.004 per brand-new lookup and stores the normalized E.164 result permanently. Whenever overlapping leads or repeat CSVs are uploaded later, cached numbers resolve instantly for $0.000.",
   },
   {
-    q: "How does the $0 duplicate phone lookup cache work across my team?",
-    a: "Every verified phone number is normalized to E.164 (+1XXXXXXXXXX) and saved to your private Supabase phone_lookup_cache table. If any rep on your team re-imports an overlapping market CSV next week or next year, Voicel resolves already-checked numbers from Supabase for $0.",
+    q: "What makes Agency Multi-Cell ($1,997/mo) different from Scale ($997/mo)?",
+    a: "Scale runs one high-volume Cell for an internal sales team (up to 10 seats). Agency Multi-Cell unlocks unlimited isolated Client Cells alongside your internal House View—letting you swap between clients in 1 click, clone winning vertical Blueprints in 10 seconds, and keep every client's leads, Offer Nucleus, Blitz queues, and AI Zoe bookings completely separated.",
   },
   {
-    q: "Can I switch between Growth, Scale, and Enterprise later?",
-    a: "Yes. Upgrading or adjusting tiers takes one click and preserves your entire Supabase prospect database, verified phone cache, call recordings, dispositions, and Twilio BYOC number pool with zero downtime.",
+    q: "Why does answer-only call recording lower monthly voice spend?",
+    a: "Most cold outbound calls go unanswered or hit voicemail. Dialers that record from the first ring bill audio fees on 25 seconds of dead ringing every attempt. Voicel starts dual-channel recording only after a live pickup so unanswered rings incur $0.00 in recording fees.",
   },
   {
-    q: "Is there an annual lock-in or seat contract?",
-    a: "No. Monthly billing is strictly month to month with no long-term lock-in, and you own your Twilio account, phone numbers, and exported CSV data at all times. Optional annual billing saves 15%.",
+    q: "Are there long-term contracts or lock-ins?",
+    a: "No. Monthly plans run month to month with zero annual lock-in, and you can export your segmented leads, notes, call logs, and transcripts anytime. Choosing annual billing saves 15%.",
   },
 ];
 
@@ -193,7 +194,9 @@ function renderMatrixValue(val: string | boolean) {
   if (val === false) {
     return <Minus className="mx-auto h-4 w-4 text-slate-600" />;
   }
-  return <span className="font-mono text-xs font-semibold text-white">{val}</span>;
+  return (
+    <span className="font-mono text-xs font-semibold text-white">{val}</span>
+  );
 }
 
 export default function PricingPage() {
@@ -207,21 +210,21 @@ export default function PricingPage() {
       <section className="relative overflow-hidden border-b border-white/8 bg-[#0B0D10] px-4 pt-20 pb-16 sm:px-6 sm:pt-24 lg:px-8">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 h-[320px] w-[780px] rounded-full bg-[#2DD4BF]/8 blur-[140px]"
+          className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 h-80 w-195 rounded-full bg-[#2DD4BF]/8 blur-[140px]"
         />
 
         <div className="relative mx-auto max-w-5xl text-center">
-          <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-slate-400">
-            [ 00 ] // Pricing
+          <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
+            [ 00 ] {"//"} Pricing
           </p>
           <h1 className="mt-6 font-mono text-5xl font-bold tracking-tighter text-white sm:text-7xl">
-            Flat software pricing.{" "}
-            <span className="text-[#2DD4BF]">Zero carrier tax.</span>
+            Every module included.{" "}
+            <span className="text-[#2DD4BF]">Pay only raw usage.</span>
           </h1>
           <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-slate-400">
-            Every plan is month to month. Bring your own Twilio lines at raw
-            wholesale, cache carrier lookups at $0 forever, and scale seats
-            without per-minute markups.
+            6-Channel AI Blitz Cooker, Offer Nucleus, Power Dialer, Segmented
+            Lead Cards, and sub-15s AI Zoe Speed-to-Lead are included in your
+            plan—you simply cover the minutes and local cells you rent.
           </p>
 
           {/* Monthly / Annual Pill Switch */}
@@ -256,7 +259,7 @@ export default function PricingPage() {
       </section>
 
       {/* =========================================================
-          CALLCLOUD-STYLE GAP-PX 3-TIER PRICING GRID + BYOC STRIP
+          GAP-PX 3-TIER PRICING GRID + USAGE WALLET STRIP
           ========================================================= */}
       <section className="border-b border-white/8 bg-[#0B0D10] px-4 py-20 sm:px-6 lg:px-8">
         <div className="mx-auto grid max-w-6xl gap-px overflow-hidden rounded-t-xl border border-white/12 bg-white/12 lg:grid-cols-3">
@@ -291,8 +294,10 @@ export default function PricingPage() {
                 </div>
 
                 <p className="mt-1.5 font-mono text-[11px] uppercase tracking-wider text-[#2DD4BF]">
-                  {plan.seats.replace("/ workspace / mo · ", "")}
-                  {cycle === "annual" ? " · billed annually" : " · month to month"}
+                  {plan.seats}
+                  {cycle === "annual"
+                    ? " · billed annually"
+                    : " · month to month"}
                 </p>
 
                 <p className="mt-4 text-sm leading-relaxed text-slate-400">
@@ -311,7 +316,7 @@ export default function PricingPage() {
                 <div className="mt-auto pt-8">
                   <Link
                     href={plan.ctaHref}
-                    className={`inline-flex w-full items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-semibold transition-colors ${
+                    className={`inline-flex w-full items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-extrabold transition-colors ${
                       plan.popular
                         ? "bg-[#2DD4BF] text-[#0B0D10] hover:bg-white"
                         : "border border-white/15 bg-[#11151A] text-white hover:bg-[#2DD4BF] hover:text-[#0B0D10] hover:border-transparent"
@@ -326,21 +331,22 @@ export default function PricingPage() {
           })}
         </div>
 
-        {/* Attached Bottom BYOC Pass-Through Bar (Matches CallCloud+ Add-On Band) */}
+        {/* Attached Bottom Usage Wallet Band */}
         <div className="mx-auto flex max-w-6xl flex-col gap-8 rounded-b-xl border-x border-b border-white/12 bg-[#11151A] p-8 lg:flex-row lg:items-center">
           <div className="lg:w-1/4">
-            <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF]">
-              Direct BYOC Economics
+            <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF] flex items-center gap-1.5">
+              <Wallet className="h-3.5 w-3.5" />
+              <span>Usage Wallet Model</span>
             </p>
             <h2 className="mt-2 font-mono text-xs font-bold uppercase tracking-widest text-white">
-              Wholesale Pass-Through
+              Minutes &amp; Rented Cells
             </h2>
             <div className="mt-3 flex items-baseline gap-1.5">
               <span className="font-mono text-4xl font-bold tracking-tighter text-white sm:text-5xl">
-                0%
+                $0
               </span>
               <span className="font-mono text-xs text-slate-400">
-                Voicel markup
+                AI Zoe seat fee
               </span>
             </div>
           </div>
@@ -348,40 +354,43 @@ export default function PricingPage() {
           <div className="grid flex-1 gap-4 sm:grid-cols-3">
             <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-4">
               <div className="flex items-center gap-2 font-mono text-xs font-bold text-white">
-                <Phone className="h-3.5 w-3.5 text-[#2DD4BF]" />
-                <span>Twilio Voice</span>
+                <Bot className="h-3.5 w-3.5 text-[#2DD4BF]" />
+                <span>AI Zoe Speed-to-Lead</span>
               </div>
               <p className="mt-2 font-mono text-lg font-bold text-[#2DD4BF]">
-                ~$0.014 / min
+                Pay Per Minute
               </p>
               <p className="mt-1 text-xs text-slate-400">
-                ~$1.15/mo per local line. $0 audio fee on unanswered rings.
+                Sub-15s inbound qualification &amp; calendar booking billed only
+                when Zoe talks.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-4">
+              <div className="flex items-center gap-2 font-mono text-xs font-bold text-white">
+                <Phone className="h-3.5 w-3.5 text-[#2DD4BF]" />
+                <span>Rented Local Cells</span>
+              </div>
+              <p className="mt-2 font-mono text-lg font-bold text-[#2DD4BF]">
+                Local Area Pools
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                Rent only the local area-code lines you need, with $0 audio fee
+                on unanswered rings.
               </p>
             </div>
 
             <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-4">
               <div className="flex items-center gap-2 font-mono text-xs font-bold text-white">
                 <Database className="h-3.5 w-3.5 text-[#2DD4BF]" />
-                <span>PhoneValidator v5</span>
+                <span>$0 Duplicate Cache</span>
               </div>
               <p className="mt-2 font-mono text-lg font-bold text-[#2DD4BF]">
                 $0.004 / new #
               </p>
               <p className="mt-1 text-xs text-slate-400">
-                $0.00 forever on repeat &amp; cached numbers in Supabase.
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-4">
-              <div className="flex items-center gap-2 font-mono text-xs font-bold text-white">
-                <Smartphone className="h-3.5 w-3.5 text-[#2DD4BF]" />
-                <span>4-Phone SMS Blitz</span>
-              </div>
-              <p className="mt-2 font-mono text-lg font-bold text-[#2DD4BF]">
-                $0 / text fee
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                Rotates 1-of-1 texts across your 4 physical SIM plans.
+                Separate Mobile vs. Landline once — repeat numbers resolve at
+                $0.000 forever.
               </p>
             </div>
           </div>
@@ -396,16 +405,16 @@ export default function PricingPage() {
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div>
               <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
-                [ 01 ] // Compare tiers
+                [ 01 ] {"//"} Compare Cells
               </p>
               <h2 className="mt-4 font-mono text-3xl font-bold tracking-tighter text-white sm:text-5xl">
-                Every seat capability,{" "}
+                Every Cell capability,{" "}
                 <span className="text-[#2DD4BF]">side by side.</span>
               </h2>
             </div>
             <span className="inline-flex items-center gap-2 font-mono text-xs text-slate-400">
               <ShieldCheck className="h-4 w-4 text-[#2DD4BF]" />
-              <span>You own every Twilio number in your pool</span>
+              <span>100% isolated data per workspace Cell</span>
             </span>
           </div>
 
@@ -420,7 +429,7 @@ export default function PricingPage() {
                       Scale ($997)
                     </th>
                     <th className="px-5 py-4 text-center">
-                      Enterprise ($1,997)
+                      Agency ($1,997)
                     </th>
                   </tr>
                 </thead>
@@ -428,7 +437,7 @@ export default function PricingPage() {
                   {MATRIX_ROWS.map((row) => (
                     <tr
                       key={row.label}
-                      className="transition-colors hover:bg-white/[0.02]"
+                      className="transition-colors hover:bg-white/2"
                     >
                       <td className="px-5 py-4 font-medium text-white">
                         {row.label}
@@ -440,7 +449,7 @@ export default function PricingPage() {
                         {renderMatrixValue(row.scale)}
                       </td>
                       <td className="px-5 py-4 text-center">
-                        {renderMatrixValue(row.enterprise)}
+                        {renderMatrixValue(row.agency)}
                       </td>
                     </tr>
                   ))}
@@ -452,26 +461,27 @@ export default function PricingPage() {
       </section>
 
       {/* =========================================================
-          [ 02 ] // 2-COLUMN CALLCLOUD-STYLE FAQ (+ ROTATING ACCORDION)
+          [ 02 ] // 2-COLUMN FAQ (+ ROTATING ACCORDION)
           ========================================================= */}
       <section className="border-b border-white/8 bg-[#0B0D10] px-4 py-24 sm:px-6 lg:px-8">
         <div className="mx-auto grid max-w-6xl gap-12 lg:grid-cols-[1fr_2fr] lg:gap-20">
           <div>
             <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
-              [ 02 ] // FAQ
+              [ 02 ] {"//"} FAQ
             </p>
             <h2 className="mt-5 font-mono text-4xl font-bold tracking-tighter text-white sm:text-5xl">
               FAQ.
             </h2>
             <p className="mt-4 text-sm leading-relaxed text-slate-400">
-              Need a custom multi-market agency pool or volume quote? Email{" "}
+              Deploying 10+ client cells or migrating an existing agency team?
+              Reach out directly at{" "}
               <a
                 href="mailto:arnold@voicel.xyz"
                 className="text-[#2DD4BF] underline-offset-4 hover:underline"
               >
                 arnold@voicel.xyz
-              </a>{" "}
-              directly.
+              </a>
+              .
             </p>
           </div>
 
@@ -499,27 +509,27 @@ export default function PricingPage() {
       </section>
 
       {/* =========================================================
-          [ 03 ] // START DIALING CTA BAND
+          [ 03 ] // FINAL CTA BAND
           ========================================================= */}
       <section className="bg-[#11151A]/60 px-4 py-24 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-5xl text-center">
           <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
-            [ 03 ] // Start dialing
+            [ 03 ] {"//"} Deploy Your Cell
           </p>
           <h2 className="mt-6 font-mono text-4xl font-bold tracking-tighter text-white sm:text-6xl">
-            The zero markup{" "}
-            <span className="text-[#2DD4BF]">outbound dialer.</span>
+            One Offer Brain.{" "}
+            <span className="text-[#2DD4BF]">Six channels &amp; AI Zoe.</span>
           </h2>
           <p className="mx-auto mt-5 max-w-xl text-base leading-relaxed text-slate-400">
-            Pick your workspace seat tier, plug in your Twilio lines, and dial
-            your first verified list in under 15 minutes.
+            Choose Growth, Scale, or Agency Multi-Cell—configure your Offer
+            Nucleus once and launch outbound &amp; sub-15s inbound today.
           </p>
           <div className="mt-10 flex flex-wrap justify-center gap-3">
             <Link
               href="/signup?plan=scale"
-              className="inline-flex items-center gap-2 rounded-full bg-[#2DD4BF] px-6 py-3 text-sm font-semibold text-[#0B0D10] transition-transform hover:scale-[1.02]"
+              className="inline-flex items-center gap-2 rounded-full bg-[#2DD4BF] px-6 py-3 text-sm font-extrabold text-[#0B0D10] transition-transform hover:scale-[1.02]"
             >
-              <span>Start dialing</span>
+              <span>Launch Scale Cell</span>
               <ArrowRight className="h-4 w-4" />
             </Link>
             <Link

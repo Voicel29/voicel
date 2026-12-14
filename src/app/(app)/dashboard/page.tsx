@@ -12,19 +12,29 @@ import {
   Plus,
   ArrowUpRight,
   Users,
-  Smartphone,
   Sparkles,
   Copy,
   Check,
-  Play,
   ShieldCheck,
   PhoneMissed,
   Megaphone,
   ListFilter,
+  Zap,
+  Bot,
+  Dna,
+  Building2,
+  Wallet,
+  FileText,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
+import LeadDetailDrawer from "@/components/LeadDetailDrawer";
 
-type HomeTab = "smart_lists" | "campaigns" | "follow_up" | "missed_calls";
+type HomeTab =
+  | "smart_lists"
+  | "zoe_feed"
+  | "campaigns"
+  | "follow_up"
+  | "missed_calls";
 
 function formatDuration(totalSec: number): string {
   if (!totalSec || totalSec <= 0) return "0m 0s";
@@ -35,40 +45,54 @@ function formatDuration(totalSec: number): string {
   return `${mins}m ${secs}s`;
 }
 
-export default function VoicelHomePage() {
+export default function VoicelDashboardPage() {
   const router = useRouter();
   const {
+    activeCell,
+    activeNucleus,
     prospects,
     calls,
     campaigns,
     poolNumbers,
-    smsDevices,
+    socialGuards,
+    zoeLeads,
+    wallet,
     goals,
     openDialModal,
     setNewCampaignModalOpen,
     setSelectedListFilter,
     setActiveDialerIndex,
-    setDialerMode,
+    setActiveLeadDrawerId,
     showToast,
   } = useVoicel();
 
   const [activeTab, setActiveTab] = useState<HomeTab>("smart_lists");
-  const [showWalkthrough, setShowWalkthrough] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
 
   const stats = useMemo(() => {
     const dialsToday = calls.length;
     const connects = calls.filter((c) => c.category === "Answered").length;
     const talkSec = calls.reduce((sum, c) => sum + (c.durationSec || 0), 0);
-    const meetings = calls.filter(
+    const dialerMeetings = calls.filter(
       (c) => c.outcome === "Meeting booked"
     ).length;
+    const zoeBookings = zoeLeads.filter(
+      (z) => z.status === "Booked Appointment"
+    ).length;
+    const totalBookings = dialerMeetings + zoeBookings;
+
     const connectRate =
       dialsToday > 0 ? ((connects / dialsToday) * 100).toFixed(1) : "0.0";
 
     const mobileReady = prospects.filter(
       (p) => p.lineType === "mobile" || p.smsEligible
     ).length;
+    const socialReady = prospects.filter((p) => {
+      const s = p.socials || {};
+      return Boolean(
+        s.instagram || s.facebook || s.tiktok || s.whatsapp || p.email
+      );
+    }).length;
     const callOnly = prospects.filter(
       (p) =>
         p.lineType === "landline" ||
@@ -76,29 +100,32 @@ export default function VoicelHomePage() {
         p.lineType === "toll_free"
     ).length;
     const unverified = prospects.filter(
-      (p) => p.lineType === "unverified"
+      (p) => p.phone && p.lineType === "unverified" && !p.validatedAt
     ).length;
 
     const activePoolLines = poolNumbers.filter((n) => n.inPool).length;
-    const smsSentToday = smsDevices.reduce((sum, d) => sum + d.sentToday, 0);
-    const smsCapToday = smsDevices
-      .filter((d) => d.active)
-      .reduce((sum, d) => sum + d.dailyCap, 0);
+    const blitzTouchesToday = socialGuards.reduce(
+      (sum, g) => sum + g.sentToday,
+      0
+    );
+    const blitzCapToday = socialGuards.reduce((sum, g) => sum + g.dailyCap, 0);
 
     return {
       dialsToday,
       connects,
       talkSec,
-      meetings,
+      totalBookings,
+      zoeBookings,
       connectRate,
       mobileReady,
+      socialReady,
       callOnly,
       unverified,
       activePoolLines,
-      smsSentToday,
-      smsCapToday,
+      blitzTouchesToday,
+      blitzCapToday,
     };
-  }, [calls, prospects, poolNumbers, smsDevices]);
+  }, [calls, zoeLeads, prospects, poolNumbers, socialGuards]);
 
   const followUpProspects = useMemo(
     () =>
@@ -122,56 +149,57 @@ export default function VoicelHomePage() {
   const smartLists = useMemo(
     () => [
       {
-        id: "all-valid",
-        title: "All Reachable Prospects",
-        subtitle: "Valid mobile, landline & VoIP leads ready for Power Dialer",
+        id: "blitz-multi",
+        title: "6-Channel AI Blitz Ready",
+        subtitle:
+          "Segmented leads with Instagram, Facebook, TikTok, WhatsApp, SMS or Email ready for AI Message Cooker",
+        count: Math.max(stats.socialReady, stats.mobileReady),
+        badge: "6-Channel AI Blitz",
+        actionLabel: "Open Blitz Studio",
+        onClick: () => {
+          setSelectedListFilter("All");
+          router.push("/blitz");
+        },
+      },
+      {
+        id: "all-voice",
+        title: "Power Dialer Voice Queue",
+        subtitle:
+          "Reachable mobile, landline & VoIP lines paired with local-presence Caller ID rotation",
         count: prospects.filter(
-          (p) => p.lineType !== "invalid" && p.status !== "Do not call"
+          (p) =>
+            p.phone &&
+            p.lineType !== "invalid" &&
+            p.status !== "Do not call"
         ).length,
         badge: "Power Dialer",
         actionLabel: "Launch Dialer",
         onClick: () => {
           setSelectedListFilter("All");
           setActiveDialerIndex(0);
-          setDialerMode("voice");
           router.push("/dialer");
         },
       },
       {
-        id: "sms-mobile",
-        title: "Verified Mobile · SMS Blitz",
-        subtitle: `Confirmed mobile lines routed for your 4-Phone Safe Launcher (${stats.smsSentToday}/${stats.smsCapToday} sent today)`,
-        count: stats.mobileReady,
-        badge: "4-Phone SMS",
-        actionLabel: "Open SMS Blitz",
+        id: "zoe-speed",
+        title: "AI Zoe Inbound Speed-to-Lead",
+        subtitle:
+          "Facebook Lead Ads & web form inquiries dialed in <15s to qualify and book appointments",
+        count: zoeLeads.length,
+        badge: "AI Zoe <15s",
+        actionLabel: "Open AI Zoe Hub",
         onClick: () => {
-          setSelectedListFilter("All");
-          setActiveDialerIndex(0);
-          setDialerMode("sms");
-          router.push("/dialer");
-        },
-      },
-      {
-        id: "call-only",
-        title: "Call-Only Lines (Landline & VoIP)",
-        subtitle: "Zero wasted SMS sends — dial straight with local-presence rotation",
-        count: stats.callOnly,
-        badge: "Twilio BYOC",
-        actionLabel: "Dial Queue",
-        onClick: () => {
-          setSelectedListFilter("All");
-          setActiveDialerIndex(0);
-          setDialerMode("voice");
-          router.push("/dialer");
+          router.push("/zoe");
         },
       },
       {
         id: "unverified",
-        title: "Unverified Numbers Queue",
-        subtitle: "Run PhoneValidator ($0.004/new lookup, $0 on cached duplicates)",
+        title: "Unverified Carrier Queue",
+        subtitle:
+          "Run PhoneValidator ($0.004/new lookup · $0.000 forever on cached repeats) to separate Mobile vs Landline",
         count: stats.unverified,
-        badge: "Carrier Check",
-        actionLabel: "Verify in CRM",
+        badge: "$0 Cache Guard",
+        actionLabel: "Verify in Prospects",
         onClick: () => {
           router.push("/prospects");
         },
@@ -181,82 +209,97 @@ export default function VoicelHomePage() {
       prospects,
       router,
       setActiveDialerIndex,
-      setDialerMode,
       setSelectedListFilter,
-      stats.callOnly,
       stats.mobileReady,
-      stats.smsCapToday,
-      stats.smsSentToday,
+      stats.socialReady,
       stats.unverified,
+      zoeLeads.length,
     ]
   );
 
-  function handleCopyReferral() {
+  const handleCopyReferral = () => {
     const link = "https://voicel.xyz/?ref=arnold";
     navigator.clipboard?.writeText(link);
     setCopiedRef(true);
     showToast("Copied referral link to clipboard");
     window.setTimeout(() => setCopiedRef(false), 1800);
-  }
+  };
 
   return (
     <div className="space-y-5">
-      {/* HEADER */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* TOP CELL COMMAND HEADER */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-white">
-            Welcome back, {goals.repName}
+          <div className="flex items-center gap-2">
+            <span
+              className="w-2.5 h-2.5 rounded-full"
+              style={{ backgroundColor: activeCell.accentHex }}
+            />
+            <span className="text-[11px] font-bold uppercase tracking-widest text-[#2DD4BF]">
+              {activeCell.type === "house"
+                ? "House Master Cell"
+                : `Client Cell · ${activeCell.niche}`}
+            </span>
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-white mt-0.5">
+            {activeCell.type === "house"
+              ? `Welcome back, ${goals.repName}`
+              : activeCell.name}
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            {stats.activePoolLines} active Twilio local-presence lines ·{" "}
-            {prospects.length} prospects loaded · answer-only recording enabled
+            {stats.activePoolLines} rented local cell lines ·{" "}
+            {prospects.length} segmented leads · Nucleus synced to{" "}
+            <span className="text-slate-200 font-medium">
+              {activeNucleus.businessName}
+            </span>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => openDialModal("")}
-            className="inline-flex items-center gap-1.5 bg-[#11151A] hover:bg-[#1A2027] border border-white/10 text-slate-200 text-xs font-semibold px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
+          <Link
+            href="/nucleus"
+            className="inline-flex items-center gap-1.5 bg-[#11151A] hover:bg-[#1A2027] border border-white/10 text-slate-200 text-xs font-semibold px-3.5 py-2 rounded-xl transition-colors"
           >
-            <Phone className="w-3.5 h-3.5 text-[#2DD4BF]" />
-            <span>Dial a number</span>
-          </button>
+            <Dna className="w-3.5 h-3.5 text-[#2DD4BF]" />
+            <span>Offer Nucleus</span>
+          </Link>
 
-          <button
-            type="button"
-            onClick={() => setNewCampaignModalOpen(true)}
-            className="inline-flex items-center gap-1.5 bg-[#11151A] hover:bg-[#1A2027] border border-white/10 text-slate-200 text-xs font-semibold px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
+          <Link
+            href="/blitz"
+            className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] text-xs font-extrabold px-4 py-2 rounded-xl transition-colors shadow-sm"
           >
-            <Plus className="w-3.5 h-3.5 text-[#2DD4BF]" />
-            <span>New campaign</span>
-          </button>
+            <Zap className="w-3.5 h-3.5" />
+            <span>6-Channel AI Blitz</span>
+          </Link>
 
           <Link
             href="/dialer"
             className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-100 text-[#0B0D10] text-xs font-bold px-4 py-2 rounded-xl transition-colors"
           >
-            <span>Start Power Dialer</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
+            <Phone className="w-3.5 h-3.5" />
+            <span>Power Dialer</span>
           </Link>
         </div>
       </div>
 
-      {/* KPI STAT CARDS */}
+      {/* 4 PRIMARY KPI CARDS */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-1">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Dials Today</span>
+            <span>Outbound Velocity</span>
             <PhoneCall className="w-3.5 h-3.5 text-[#2DD4BF]" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-white tabular-nums">
+            <span className="text-2xl font-extrabold text-white tabular-nums font-mono">
               {stats.dialsToday}
             </span>
-            <span className="text-[11px] text-slate-400 tabular-nums">
-              +{stats.smsSentToday} SMS
+            <span className="text-[11px] text-[#2DD4BF] font-semibold tabular-nums">
+              +{stats.blitzTouchesToday} Blitz touches
             </span>
           </div>
+          <p className="text-[11px] text-slate-400">
+            Goal: {goals.dailyDialsGoal} daily dials
+          </p>
         </div>
 
         <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-1">
@@ -265,47 +308,76 @@ export default function VoicelHomePage() {
             <CheckCircle2 className="w-3.5 h-3.5 text-[#2DD4BF]" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-white tabular-nums">
+            <span className="text-2xl font-extrabold text-white tabular-nums font-mono">
               {stats.connects}
             </span>
             <span className="text-xs font-semibold text-[#2DD4BF] tabular-nums">
-              {stats.connectRate}% rate
+              {stats.connectRate}% pickup
             </span>
           </div>
+          <p className="text-[11px] text-slate-400">
+            Talk time: {formatDuration(stats.talkSec)}
+          </p>
         </div>
 
         <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-1">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Talk Time</span>
-            <Clock className="w-3.5 h-3.5 text-[#2DD4BF]" />
-          </div>
-          <div className="text-2xl font-bold text-white tabular-nums">
-            {formatDuration(stats.talkSec)}
-          </div>
-        </div>
-
-        <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-1">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Meetings Booked</span>
+            <span>Appointments Booked</span>
             <CalendarCheck className="w-3.5 h-3.5 text-[#2DD4BF]" />
           </div>
-          <div className="text-2xl font-bold text-white tabular-nums">
-            {stats.meetings}
+          <div className="flex items-baseline gap-2">
+            <span className="text-2xl font-extrabold text-white tabular-nums font-mono">
+              {stats.totalBookings}
+            </span>
+            <span className="text-[11px] text-emerald-300 font-semibold">
+              ({stats.zoeBookings} by AI Zoe)
+            </span>
           </div>
+          <p className="text-[11px] text-slate-400 truncate">
+            {activeNucleus.bookingLink}
+          </p>
         </div>
+
+        <Link
+          href="/zoe"
+          className="bg-[#11151A] hover:bg-[#161B22] border border-[#2DD4BF]/30 rounded-2xl p-4 space-y-1 transition-colors"
+        >
+          <div className="flex items-center justify-between text-xs text-[#2DD4BF] font-semibold">
+            <span>Minutes &amp; Cells Wallet</span>
+            <Wallet className="w-3.5 h-3.5" />
+          </div>
+          <div className="flex items-baseline justify-between">
+            <span className="text-2xl font-extrabold text-white tabular-nums font-mono">
+              ${wallet.balanceUsd.toFixed(2)}
+            </span>
+            <span className="text-[10px] px-2 py-0.5 rounded bg-[#2DD4BF]/15 text-[#2DD4BF] font-bold">
+              AI Zoe Included
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-400">
+            {poolNumbers.length} rented lines · {wallet.minutesUsedThisMonth}m
+            used
+          </p>
+        </Link>
       </div>
 
-      {/* MAIN GRID: Workspace Tabs (8 cols) + Quick Actions & Referral (4 cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      {/* MAIN WORKSPACE GRID */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* LEFT 8 COLS: FOLDER TABS */}
         <div className="lg:col-span-8 space-y-4">
-          {/* Folder-style Workspace Tabs */}
           <div className="border-b border-white/8 flex items-end gap-1 overflow-x-auto no-scrollbar">
             {[
               {
                 id: "smart_lists" as const,
-                label: "Smart lists",
+                label: "Smart Lists",
                 icon: ListFilter,
                 count: smartLists.length,
+              },
+              {
+                id: "zoe_feed" as const,
+                label: "AI Zoe (<15s)",
+                icon: Bot,
+                count: zoeLeads.length,
               },
               {
                 id: "campaigns" as const,
@@ -315,13 +387,13 @@ export default function VoicelHomePage() {
               },
               {
                 id: "follow_up" as const,
-                label: "Call follow-up",
+                label: "Follow-Ups",
                 icon: Users,
                 count: followUpProspects.length,
               },
               {
                 id: "missed_calls" as const,
-                label: "Missed calls",
+                label: "Missed / VM",
                 icon: PhoneMissed,
                 count: missedCalls.length,
               },
@@ -341,7 +413,7 @@ export default function VoicelHomePage() {
                 >
                   <Icon className="w-3.5 h-3.5 text-[#2DD4BF]" />
                   <span>{tab.label}</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/5 text-slate-300 tabular-nums">
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/6 text-slate-300 tabular-nums">
                     {tab.count}
                   </span>
                 </button>
@@ -349,7 +421,6 @@ export default function VoicelHomePage() {
             })}
           </div>
 
-          {/* TAB CONTENT */}
           <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5">
             {activeTab === "smart_lists" && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -363,7 +434,7 @@ export default function VoicelHomePage() {
                         <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#2DD4BF]/15 text-[#2DD4BF]">
                           {list.badge}
                         </span>
-                        <span className="text-sm font-bold text-white tabular-nums">
+                        <span className="text-sm font-extrabold font-mono text-white tabular-nums">
                           {list.count}
                         </span>
                       </div>
@@ -388,6 +459,69 @@ export default function VoicelHomePage() {
               </div>
             )}
 
+            {activeTab === "zoe_feed" && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white">
+                    Recent AI Zoe Inbound Speed-to-Lead Calls
+                  </span>
+                  <Link
+                    href="/zoe"
+                    className="text-xs font-semibold text-[#2DD4BF] hover:underline"
+                  >
+                    Open Full Zoe Hub →
+                  </Link>
+                </div>
+
+                {zoeLeads.length === 0 ? (
+                  <div className="py-8 text-center space-y-2">
+                    <p className="text-xs text-slate-400">
+                      No inbound form inquiries captured in {activeCell.name}{" "}
+                      yet.
+                    </p>
+                    <Link
+                      href="/zoe"
+                      className="inline-flex items-center gap-1.5 bg-[#2DD4BF] text-[#0B0D10] font-bold text-xs px-4 py-2 rounded-xl"
+                    >
+                      <Bot className="w-3.5 h-3.5" />
+                      <span>Simulate Form Lead in AI Zoe</span>
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-white/6">
+                    {zoeLeads.map((z) => (
+                      <div
+                        key={z.id}
+                        className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                      >
+                        <div>
+                          <p className="font-bold text-white">
+                            {z.name} ·{" "}
+                            <span className="text-slate-400 font-normal">
+                              {z.company}
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            {z.source} · Rang in{" "}
+                            <span className="text-[#2DD4BF] font-mono font-bold">
+                              {z.responseTimeSec}s
+                            </span>{" "}
+                            {z.appointmentSlot ? `· ${z.appointmentSlot}` : ""}
+                          </p>
+                        </div>
+                        <Link
+                          href="/zoe"
+                          className="px-3 py-1.5 rounded-lg bg-[#0B0D10] border border-white/10 text-xs font-semibold text-[#2DD4BF]"
+                        >
+                          {z.status}
+                        </Link>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {activeTab === "campaigns" && (
               <div>
                 {campaigns.length === 0 ? (
@@ -397,11 +531,12 @@ export default function VoicelHomePage() {
                     </div>
                     <div className="space-y-1">
                       <h3 className="text-sm font-bold text-white">
-                        Launch your first Voicel campaign
+                        Launch a campaign in {activeCell.name}
                       </h3>
                       <p className="text-xs text-slate-400 max-w-md mx-auto">
-                        Combine Twilio local-presence calling, AI screener
-                        bypass, and 4-Phone SMS follow-ups in one campaign.
+                        Combine local-presence voice calling, voicemail drops,
+                        and 6-Channel AI Blitz outreach out of one Offer
+                        Nucleus.
                       </p>
                     </div>
                     <div className="flex items-center justify-center gap-2 pt-1">
@@ -413,14 +548,13 @@ export default function VoicelHomePage() {
                         <Plus className="w-3.5 h-3.5" />
                         <span>New campaign</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowWalkthrough((v) => !v)}
-                        className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-slate-200 text-xs font-semibold px-3.5 py-2 rounded-xl cursor-pointer"
+                      <Link
+                        href="/blitz"
+                        className="inline-flex items-center gap-1.5 bg-[#2DD4BF]/15 border border-[#2DD4BF]/35 text-[#2DD4BF] text-xs font-bold px-4 py-2 rounded-xl"
                       >
-                        <Play className="w-3.5 h-3.5 text-[#2DD4BF]" />
-                        <span>Quick walkthrough</span>
-                      </button>
+                        <Zap className="w-3.5 h-3.5" />
+                        <span>Quick Blitz</span>
+                      </Link>
                     </div>
                   </div>
                 ) : (
@@ -436,16 +570,24 @@ export default function VoicelHomePage() {
                           </div>
                           <div className="text-xs text-slate-400 mt-0.5">
                             Pool: {camp.callerGroup} · {camp.leadsCount} leads ·
-                            Channel: {camp.channel.toUpperCase()}
+                            Mode: {camp.channel.toUpperCase()}
                           </div>
                         </div>
-                        <Link
-                          href="/dialer"
-                          className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-100 text-[#0B0D10] text-xs font-bold px-3.5 py-1.5 rounded-xl"
-                        >
-                          <span>Run Queue</span>
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        </Link>
+                        <div className="flex items-center gap-2">
+                          <Link
+                            href="/blitz"
+                            className="px-3 py-1.5 rounded-xl bg-[#2DD4BF]/15 text-[#2DD4BF] text-xs font-bold"
+                          >
+                            AI Blitz
+                          </Link>
+                          <Link
+                            href="/dialer"
+                            className="inline-flex items-center gap-1 bg-white hover:bg-slate-100 text-[#0B0D10] text-xs font-bold px-3.5 py-1.5 rounded-xl"
+                          >
+                            <span>Dial Queue</span>
+                            <ArrowUpRight className="w-3.5 h-3.5" />
+                          </Link>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -461,9 +603,8 @@ export default function VoicelHomePage() {
                       No pending callbacks right now
                     </p>
                     <p className="text-xs text-slate-400">
-                      Leads tagged as &ldquo;Call back&rdquo; or
-                      &ldquo;Interested&rdquo; in the Power Dialer appear here
-                      automatically.
+                      Leads dispositioned as &ldquo;Call back&rdquo; or
+                      &ldquo;Interested&rdquo; populate here automatically.
                     </p>
                   </div>
                 ) : (
@@ -478,17 +619,27 @@ export default function VoicelHomePage() {
                             {p.company} — {p.name}
                           </div>
                           <div className="text-[11px] text-slate-400 tabular-nums">
-                            {p.phone} · {p.lastCallOutcome}
+                            {p.phone} · Next: {p.nextStep}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => openDialModal(p.phone)}
-                          className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-white text-xs font-semibold px-3 py-1.5 rounded-xl cursor-pointer"
-                        >
-                          <Phone className="w-3 h-3 text-[#2DD4BF]" />
-                          <span>Call back</span>
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setActiveLeadDrawerId(p.id)}
+                            className="inline-flex items-center gap-1 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-slate-200 text-xs font-semibold px-2.5 py-1.5 rounded-xl cursor-pointer"
+                          >
+                            <FileText className="w-3 h-3 text-[#2DD4BF]" />
+                            <span>Card</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openDialModal(p.phone)}
+                            className="inline-flex items-center gap-1.5 bg-[#2DD4BF] text-[#0B0D10] text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer"
+                          >
+                            <Phone className="w-3 h-3" />
+                            <span>Call</span>
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -500,7 +651,7 @@ export default function VoicelHomePage() {
               <div>
                 {missedCalls.length === 0 ? (
                   <div className="py-10 text-center text-xs text-slate-400">
-                    No unanswered calls logged yet.
+                    No unanswered calls logged in this Cell yet.
                   </div>
                 ) : (
                   <div className="divide-y divide-white/6">
@@ -517,14 +668,24 @@ export default function VoicelHomePage() {
                             {c.phone} · {c.outcome}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => openDialModal(c.phone)}
-                          className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-white text-xs font-semibold px-3 py-1.5 rounded-xl cursor-pointer"
-                        >
-                          <Phone className="w-3 h-3 text-[#2DD4BF]" />
-                          <span>Redial</span>
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          {c.prospectId && (
+                            <Link
+                              href={`/blitz?leadId=${c.prospectId}&channel=instagram`}
+                              className="px-2.5 py-1.5 rounded-xl bg-[#2DD4BF]/15 text-[#2DD4BF] text-xs font-bold"
+                            >
+                              Drop to Blitz
+                            </Link>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openDialModal(c.phone)}
+                            className="inline-flex items-center gap-1 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-white text-xs font-semibold px-3 py-1.5 rounded-xl cursor-pointer"
+                          >
+                            <Phone className="w-3 h-3 text-[#2DD4BF]" />
+                            <span>Redial</span>
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -532,85 +693,72 @@ export default function VoicelHomePage() {
               </div>
             )}
           </div>
-
-          {/* Optional Walkthrough Card */}
-          {showWalkthrough && (
-            <div className="bg-[#11151A] border border-[#2DD4BF]/35 rounded-2xl p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-white">
-                  3-Step Voicel Launch Flow
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowWalkthrough(false)}
-                  className="text-xs text-slate-400 hover:text-white cursor-pointer"
-                >
-                  Hide
-                </button>
-              </div>
-              <ol className="space-y-2 text-xs text-slate-300 list-decimal list-inside">
-                <li>
-                  Import a CSV in{" "}
-                  <Link href="/prospects" className="text-[#2DD4BF] underline">
-                    Prospects
-                  </Link>{" "}
-                  and run Batch Verify ($0.004/new line, $0 cached) to split
-                  Mobile vs. Call-Only leads.
-                </li>
-                <li>
-                  Connect your Twilio local-presence lines and per-number daily
-                  caps in{" "}
-                  <Link href="/settings" className="text-[#2DD4BF] underline">
-                    Settings
-                  </Link>
-                  .
-                </li>
-                <li>
-                  Run your outbound block in{" "}
-                  <Link href="/dialer" className="text-[#2DD4BF] underline">
-                    Power Dialer
-                  </Link>{" "}
-                  or switch to 4-Phone SMS Blitz for verified cell lines.
-                </li>
-              </ol>
-            </div>
-          )}
         </div>
 
-        {/* RIGHT SIDEBAR: Channel Health + Referral Card */}
+        {/* RIGHT 4 COLS: NUCLEUS SNAPSHOT + MEMBRANE HEALTH + AGENCY SHORTCUT */}
         <div className="lg:col-span-4 space-y-4">
-          <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-3.5">
+          {/* Active Offer Nucleus Card */}
+          <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-[#2DD4BF] flex items-center gap-1.5">
+                <Dna className="w-3.5 h-3.5" />
+                Active Cell Nucleus
+              </span>
+              <Link
+                href="/nucleus"
+                className="text-xs font-semibold text-slate-300 hover:text-white"
+              >
+                Edit DNA →
+              </Link>
+            </div>
+            <p className="text-sm font-bold text-white">
+              {activeNucleus.businessName}
+            </p>
+            <p className="text-xs text-slate-300 bg-[#0B0D10] border border-white/8 rounded-xl p-3 leading-relaxed">
+              {activeNucleus.coreOffer}
+            </p>
+            <div className="flex items-center justify-between text-[11px] text-slate-400">
+              <span>Tone: {activeNucleus.brandTone}</span>
+              <Link
+                href="/agency"
+                className="inline-flex items-center gap-1 text-[#2DD4BF] font-semibold hover:underline"
+              >
+                <Building2 className="w-3 h-3" />
+                <span>Swap Cell</span>
+              </Link>
+            </div>
+          </div>
+
+          {/* Cell Membrane & Rate Health */}
+          <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-white flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-[#2DD4BF]" />
-                <span>Outbound Readiness</span>
+                <span>Cell Membrane Health</span>
               </h2>
               <Link
                 href="/settings"
                 className="text-xs font-semibold text-[#2DD4BF] hover:underline"
               >
-                Configure →
+                Pool →
               </Link>
             </div>
 
-            <div className="space-y-2.5 text-xs">
+            <div className="space-y-2 text-xs">
               <div className="bg-[#0B0D10] border border-white/7 rounded-xl p-3 flex items-center justify-between">
-                <span className="text-slate-400">Twilio Local Pool</span>
+                <span className="text-slate-400">Rented Local Lines</span>
                 <span className="font-bold text-[#2DD4BF] tabular-nums">
-                  {stats.activePoolLines} Active Lines
+                  {stats.activePoolLines} Healthy
                 </span>
               </div>
               <div className="bg-[#0B0D10] border border-white/7 rounded-xl p-3 flex items-center justify-between">
-                <span className="text-slate-400 flex items-center gap-1.5">
-                  <Smartphone className="w-3.5 h-3.5 text-[#2DD4BF]" />
-                  <span>4-Phone SMS Blitz</span>
-                </span>
-                <span className="font-bold text-white tabular-nums">
-                  {stats.smsSentToday} / {stats.smsCapToday} today
+                <span className="text-slate-400">6-Channel Blitz Guard</span>
+                <span className="font-bold text-white tabular-nums font-mono">
+                  {stats.blitzTouchesToday} / {stats.blitzCapToday} today
                 </span>
               </div>
               <div className="bg-[#0B0D10] border border-white/7 rounded-xl p-3 flex items-center justify-between">
-                <span className="text-slate-400">Unverified Numbers</span>
+                <span className="text-slate-400">Unverified Carrier Lines</span>
                 <span className="font-bold text-white tabular-nums">
                   {stats.unverified} pending
                 </span>
@@ -618,19 +766,18 @@ export default function VoicelHomePage() {
             </div>
           </div>
 
-          {/* Give a month, get a month referral card */}
+          {/* Referral Card */}
           <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-3">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#2DD4BF]/15 text-[#2DD4BF] text-[11px] font-bold">
               <Sparkles className="w-3 h-3" />
-              <span>Partner Perk</span>
+              <span>Partner Credit</span>
             </div>
             <h3 className="text-sm font-bold text-white">
-              Give a month, get a month
+              Give a month, get $100 wallet credit
             </h3>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Share Voicel with another sales rep or agency owner. When they
-              activate a workspace, both accounts receive a free month of
-              validation credits.
+              Refer another agency or sales team to Voicel. Both workspaces
+              receive $100 in AI Zoe minutes &amp; rented cell line credits.
             </p>
             <button
               type="button"
@@ -640,7 +787,7 @@ export default function VoicelHomePage() {
               {copiedRef ? (
                 <>
                   <Check className="w-3.5 h-3.5" />
-                  <span>Link Copied</span>
+                  <span>Referral Link Copied</span>
                 </>
               ) : (
                 <>
@@ -652,6 +799,8 @@ export default function VoicelHomePage() {
           </div>
         </div>
       </div>
+
+      <LeadDetailDrawer />
     </div>
   );
 }

@@ -6,18 +6,18 @@ import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   ArrowUpRight,
+  Bot,
   Building2,
+  CalendarCheck,
   Check,
-  Database,
+  Clock,
+  Dna,
   Download,
   ExternalLink,
-  FileSpreadsheet,
   Filter,
   Gauge,
   Globe,
   Hash,
-  ListTodo,
-  Mail,
   Phone,
   PhoneIncoming,
   PhoneOff,
@@ -30,119 +30,140 @@ import {
   Sparkles,
   Target,
   Voicemail,
-  X,
+  Wallet,
   Zap,
 } from "lucide-react";
 
-const HERO_LINES = [
+const OUTBOUND_HERO_LINES = [
   {
     id: 1,
     name: "Marcus Vance",
-    sub: "Owner · Vegas Desert Home Buyers (702 Match)",
-    state: "Live Match",
-    timer: "0:03",
-    active: true,
+    sub: "Vegas Desert Home Buyers · Local 702 Cell Match",
+    state: "Live Call",
+    timer: "1:42",
   },
   {
     id: 2,
     name: "Elena Rostova",
-    sub: "Managing Partner · Silver State Roofing",
-    state: "Queued",
-    timer: "0:08",
-    active: false,
+    sub: "Silver State Roofing · Landline → IG Waterfall Ready",
+    state: "Up Next",
+    timer: "0:00",
   },
   {
     id: 3,
     name: "Joshua Miller",
-    sub: "Acquisitions · We Buy Houses Houston LLC",
+    sub: "Houston Off-Market Group · Local 713 Cell Match",
     state: "Queued",
-    timer: "0:08",
-    active: false,
+    timer: "0:00",
   },
   {
     id: 4,
     name: "Daniel Brooks",
-    sub: "Founder · Alamo Metro Restoration",
+    sub: "Alamo Metro Restoration · Local 210 Cell Match",
     state: "Queued",
-    timer: "0:07",
-    active: false,
+    timer: "0:00",
+  },
+];
+
+const ZOE_HERO_LEADS = [
+  {
+    id: 1,
+    name: "Ryan Castellanos · Meta Lead Ad",
+    sub: "Apex Storm Roofing TX · Qualified $8k/mo spend",
+    speed: "Rang in 11s",
+    slot: "Booked Thu · 2:00 PM",
+  },
+  {
+    id: 2,
+    name: "Camila Reyes · Website Form",
+    sub: "Alamo Luxe MedSpa Cell · Confirmed VIP Assessment",
+    speed: "Rang in 9s",
+    slot: "Booked Fri · 3:30 PM",
+  },
+  {
+    id: 3,
+    name: "Vanessa Cho · Pricing Inquiry",
+    sub: "Glow Bar Aesthetics · Requested SMS calendar link",
+    speed: "Rang in 10s",
+    slot: "Callback Thu · 11:30 AM",
   },
 ];
 
 const ALSO_INCLUDED = [
   {
-    icon: PhoneIncoming,
-    title: "Inbound callbacks",
-    body: "When a prospect calls your local Twilio line back, it routes cleanly to your rep number or lands directly in your callback queue.",
+    icon: Dna,
+    title: "Offer Nucleus voice sync",
+    body: "Both your live Power Dialer script drawer and AI Zoe's qualification prompt pull automatically from your Cell's central Offer Nucleus.",
   },
   {
-    icon: Target,
-    title: "Daily goals & talk time",
-    body: "Editable daily dial, connect, talk-minute, and booked-meeting quotas tracked live across Today and 7-day Analytics.",
+    icon: Zap,
+    title: "1-Click Channel Waterfall",
+    body: "When a prospect doesn't answer or turns out to be an office landline, 1 click drops them into AI Blitz for IG, WhatsApp, SMS, or Email.",
   },
   {
     icon: Gauge,
-    title: "Answer-only recording",
-    body: "Every outbound call runs record-from-answer-dual so unanswered rings and busy signals cost $0.00 in Twilio recording fees.",
+    title: "Answer-only dual recording",
+    body: "Outbound calls start dual-channel recording strictly on live pickup so unanswered rings and busy signals incur $0.00 in recording fees.",
   },
   {
     icon: ExternalLink,
     title: "2-Line Business Strip",
-    body: "Company website, Google Maps rating/reviews, street address, and collapsible opening hours right above the call bar.",
+    body: "Company website, Google rating, street address, opening hours, and 1-click access to the full Lead Card file vault right above the call bar.",
   },
   {
-    icon: Filter,
-    title: "Smart line-type filters",
-    body: "Filter queues by Mobile (SMS-Ready), Landline/VoIP (Call-Only), Industry tag, or prior disposition in one click.",
+    icon: PhoneIncoming,
+    title: "Missed-call SMS fallback",
+    body: "If an inbound form lead can't pick up AI Zoe's sub-15s call, Zoe automatically texts your booking calendar link and logs a callback.",
   },
   {
     icon: Building2,
-    title: "Metro pool groups",
-    body: "Organize Twilio BYOC numbers by city or client pod (702, 210, 713, 602) with automatic 3-digit area-code matching.",
+    title: "Isolated local area pools",
+    body: "Rent local area-code cell lines per territory or per Agency Client Cell (702, 210, 713, 305) with automatic 3-digit Caller ID matching.",
+  },
+  {
+    icon: Target,
+    title: "Daily goals & talk telemetry",
+    body: "Track outbound dials, live pickup rates, talk minutes, and combined rep + AI Zoe booked appointments in real time.",
   },
   {
     icon: Share2,
-    title: "1x–2x audio scrubber",
-    body: "Review real connected conversations inside the browser at 1.25x, 1.5x, or 2x speed without scrubbing through dead ringing.",
+    title: "Transcripts & audio scrubber",
+    body: "Review turn-by-turn AI Zoe qualification transcripts alongside 1.25x–2x browser audio playback for every connected call.",
   },
   {
     icon: Hash,
-    title: "Floating Quick Dial",
-    body: "Dial any number on the fly from the top navbar modal—with full DTMF keypad tones and automatic local Caller ID matching.",
-  },
-  {
-    icon: Globe,
-    title: "$0 duplicate lookup cache",
-    body: "Every verified E.164 number is stored permanently in your private Supabase table so re-imports never double-bill.",
+    title: "Floating Precision Keypad",
+    body: "Dial any number on the fly from the top navbar with full DTMF tones during IVR menus and automatic local-presence matching.",
   },
 ];
 
-const DIALER_FAQ = [
+const VOICE_FAQ = [
   {
-    q: "How is Voicel's BYOC Power Dialer different from legacy SaaS dialers?",
-    a: "Most dialers lock your phone numbers inside a proprietary carrier bundle and mark up voice minutes 2x–4x. Voicel connects directly to your own Twilio account so you own every Caller ID, pay raw wholesale (~$0.014/min), and keep unanswered call recording costs at $0.00.",
+    q: "How do the Power Dialer and AI Zoe work together inside one Cell?",
+    a: "Your team uses the browser Power Dialer to attack segmented outbound lists during calling blocks—with local area-code matching, [1]–[4] hotkeys, and 3-second auto-advance—while AI Zoe runs 24/7 in the background catching inbound Facebook Lead Ads, website forms, and missed calls in under 15 seconds to qualify and book your calendar.",
   },
   {
-    q: "How does local-presence Caller ID matching work?",
-    a: "Before placing a call, Voicel extracts the prospect's 3-digit area code and selects the healthiest matching Twilio number in your pool that still has daily call capacity remaining. If no exact metro line exists, it picks your least-used healthy fallback line.",
+    q: "Is AI Zoe an extra monthly add-on?",
+    a: "No. AI Zoe Speed-to-Lead is included in every Voicel plan (Growth, Scale, and Agency Multi-Cell) with zero per-seat AI voice surcharge. You simply top up your Minutes & Rented Cells Usage Wallet for the raw talk minutes used and the local cell numbers you rent.",
   },
   {
-    q: "What happens when one of my Twilio numbers hits its daily call cap?",
-    a: "Voicel automatically sets that number to Resting for the remainder of the day and rotates outbound calls across your remaining healthy lines so no single Caller ID gets hammered into Spam Likely flags.",
+    q: "How does local-presence Caller ID rotation protect my pickup rates?",
+    a: "Before placing a call, Voicel checks the prospect's 3-digit area code and selects a healthy matching local line from your Cell pool that hasn't hit its daily dial cap. Once a line reaches its daily cap, Voicel rests it automatically until midnight so no number gets burned into Spam Likely.",
   },
   {
-    q: "Do I need desk phones or SIP softphone installs?",
-    a: "No. Voicel runs right inside Chrome on macOS or Windows. Drop in your Twilio credentials in Settings, upload a CSV, and start dialing.",
+    q: "What happens if an outbound call goes unanswered or hits a landline?",
+    a: "First, answer-only recording ensures unanswered rings cost $0.00 in audio recording fees. Second, right from the disposition bar, you can click the 1-Click Channel Waterfall to drop that exact prospect into the 6-Channel AI Blitz Studio with an AI-cooked Instagram DM, WhatsApp message, SMS, or Email.",
   },
   {
-    q: "What does it cost?",
-    a: "Growth is $697/mo (up to 3 seats), Scale is $997/mo (up to 10 seats + AI Zoe workflows), and Enterprise is $1,997/mo (unlimited seats). Every plan is month to month with 0% Voicel carrier markup.",
+    q: "Can agencies isolate phone numbers and AI Zoe webhooks per client?",
+    a: "Yes. On the Agency Multi-Cell plan ($1,997/mo), every client gets an isolated Living Cell with its own dedicated inbound webhook URL, rented local number pool, Offer Nucleus, and AI Zoe booking calendar.",
   },
 ];
 
 export default function ProductDialersPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
+  const [heroMode, setHeroMode] = useState<"dialer" | "zoe">("dialer");
   const [selectedLine, setSelectedLine] = useState(0);
 
   function handleDemoSubmit(e: React.FormEvent) {
@@ -155,36 +176,37 @@ export default function ProductDialersPage() {
   }
 
   return (
-    <div>
+    <div className="bg-[#0B0D10] text-white">
       {/* =========================================================
-          SPLIT CALLCLOUD-STYLE PRODUCT HERO
+          [ 00 ] // SPLIT PRODUCT HERO: POWER DIALER + AI ZOE (<15s)
           ========================================================= */}
-      <section className="relative overflow-hidden border-b border-white/8 bg-[#0B0D10] px-4 pt-16 pb-16 sm:px-6 sm:pt-24 lg:px-8">
+      <section className="relative overflow-hidden border-b border-white/8 px-4 pt-16 pb-16 sm:px-6 sm:pt-24 lg:px-8">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 h-[340px] w-[820px] rounded-full bg-[#2DD4BF]/8 blur-[140px]"
+          className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 h-85 w-205 rounded-full bg-[#2DD4BF]/10 blur-[140px]"
         />
 
         <div className="relative mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
           {/* Left Copy */}
           <div className="min-w-0">
-            <div className="inline-flex items-center gap-2 border border-white/20 bg-[#11151A] px-3 py-1">
+            <div className="inline-flex items-center gap-2 border border-white/15 bg-[#11151A] px-3 py-1">
               <span className="h-2 w-2 bg-[#2DD4BF]" />
               <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-white">
-                VOICEL POWER DIALER &amp; BYOC
+                [ 00 ] {"//"} POWER DIALER + AI ZOE (&lt;15s)
               </span>
             </div>
 
-            <h1 className="mt-8 font-mono text-4xl font-bold leading-[1.04] tracking-tighter text-white sm:text-6xl">
-              The browser Power Dialer with{" "}
-              <span className="text-[#2DD4BF]">zero</span> carrier markup.
+            <h1 className="mt-7 font-mono text-4xl font-bold leading-[1.04] tracking-tighter text-white sm:text-6xl">
+              High-velocity outbound meets{" "}
+              <span className="text-[#2DD4BF]">sub-15s AI voice.</span>
             </h1>
 
             <p className="mt-6 max-w-xl text-base leading-relaxed text-slate-400">
-              Dial verified queues directly from Chrome using your own Twilio
-              local-presence pool. Auto-match area codes, enforce daily spam
-              caps, log outcomes with [1]–[4] hotkeys, and pay $0.00 on
-              unanswered call recordings.
+              Power-dial verified lists from Chrome with local-presence Caller
+              ID matching and answer-only recording—while{" "}
+              <strong className="text-slate-200">AI Zoe</strong> dials inbound
+              Facebook &amp; website inquiries in under 15 seconds to qualify
+              and book your calendar.
             </p>
 
             <form
@@ -195,128 +217,204 @@ export default function ProductDialersPage() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="Your work email here"
+                placeholder="Enter work email..."
                 className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-slate-500"
               />
               <button
                 type="submit"
-                className="inline-flex shrink-0 items-center justify-center rounded-full bg-[#2DD4BF] px-5 py-3 text-sm font-semibold text-[#0B0D10] transition-transform hover:scale-[1.02] cursor-pointer"
+                className="inline-flex shrink-0 items-center justify-center rounded-full bg-[#2DD4BF] hover:bg-[#26bba8] px-5 py-3 text-xs font-extrabold text-[#0B0D10] transition-transform hover:scale-[1.02] cursor-pointer"
               >
-                Start Dialing
+                Launch Voice Cell
               </button>
             </form>
 
-            <Link
-              href="/dashboard"
-              className="mt-4 inline-flex items-center gap-1 pl-5 text-sm text-slate-400 underline-offset-4 hover:text-white hover:underline"
-            >
-              <span>Or test the live dialer workspace</span>
-              <ArrowUpRight className="h-3.5 w-3.5 text-[#2DD4BF]" />
-            </Link>
+            <div className="mt-4 flex flex-wrap items-center gap-4 pl-2 text-xs text-slate-400">
+              <Link
+                href="/dialer"
+                className="inline-flex items-center gap-1 font-semibold text-[#2DD4BF] hover:underline"
+              >
+                <span>Test Live Power Dialer</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+              <span>·</span>
+              <Link
+                href="/zoe"
+                className="inline-flex items-center gap-1 font-semibold text-slate-300 hover:text-white hover:underline"
+              >
+                <span>Preview AI Zoe Hub</span>
+                <ArrowUpRight className="h-3.5 w-3.5 text-[#2DD4BF]" />
+              </Link>
+            </div>
           </div>
 
-          {/* Right macOS Dialer Window */}
+          {/* Right Interactive macOS Dual-Voice Window */}
           <div className="min-w-0">
-            <div className="relative w-full overflow-hidden rounded-2xl border border-white/12 bg-[#11151A] p-3 sm:p-6 shadow-2xl">
+            <div className="relative w-full overflow-hidden rounded-2xl border border-white/12 bg-[#11151A] p-3 sm:p-5 shadow-2xl">
               <div className="overflow-hidden rounded-xl border border-white/10 bg-[#0B0D10]">
-                <div className="flex items-center gap-3 border-b border-white/8 bg-[#11151A] px-3.5 py-2.5">
+                {/* Window Header */}
+                <div className="flex items-center justify-between gap-3 border-b border-white/8 bg-[#11151A] px-3.5 py-2.5">
                   <div className="flex gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
                     <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
                     <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
                   </div>
-                  <p className="flex-1 truncate text-center font-mono text-[11px] text-slate-400">
-                    Voicel | Dialing · Southwest Sellers
-                  </p>
-                  <span className="w-8" />
+
+                  <div className="inline-flex rounded-lg border border-white/10 bg-[#0B0D10] p-0.5 text-[11px] font-mono">
+                    <button
+                      type="button"
+                      onClick={() => setHeroMode("dialer")}
+                      className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${
+                        heroMode === "dialer"
+                          ? "bg-[#2DD4BF] text-[#0B0D10]"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      Power Dialer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHeroMode("zoe")}
+                      className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${
+                        heroMode === "zoe"
+                          ? "bg-[#2DD4BF] text-[#0B0D10]"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      AI Zoe (&lt;15s)
+                    </button>
+                  </div>
                 </div>
 
-                <div className="p-4">
-                  <div className="grid grid-cols-3 gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSelectedLine((p) => (p + 1) % HERO_LINES.length)
-                      }
-                      className="inline-flex items-center justify-center gap-1.5 rounded-md bg-white px-2 py-2 text-[11px] font-semibold text-[#0B0D10] hover:bg-[#2DD4BF] cursor-pointer"
-                    >
-                      <Phone className="h-3.5 w-3.5" />
-                      <span>Call / Next</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSelectedLine((p) => (p + 1) % HERO_LINES.length)
-                      }
-                      className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-[#11151A] px-2 py-2 text-[11px] text-slate-200 hover:bg-[#1A2027] cursor-pointer"
-                    >
-                      <Voicemail className="h-3.5 w-3.5 text-[#2DD4BF]" />
-                      <span>VM Drop</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSelectedLine((p) => (p + 1) % HERO_LINES.length)
-                      }
-                      className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-[#11151A] px-2 py-2 text-[11px] text-slate-200 hover:bg-[#1A2027] cursor-pointer"
-                    >
-                      <PhoneOff className="h-3.5 w-3.5 text-slate-400" />
-                      <span>Skip</span>
-                    </button>
-                  </div>
+                {heroMode === "dialer" ? (
+                  <div className="p-4 space-y-3">
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedLine(
+                            (p) => (p + 1) % OUTBOUND_HERO_LINES.length
+                          )
+                        }
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-white px-2 py-2 text-[11px] font-bold text-[#0B0D10] hover:bg-[#2DD4BF] cursor-pointer"
+                      >
+                        <Phone className="h-3.5 w-3.5" />
+                        <span>Call / Next</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedLine(
+                            (p) => (p + 1) % OUTBOUND_HERO_LINES.length
+                          )
+                        }
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-[#11151A] px-2 py-2 text-[11px] text-slate-200 hover:bg-[#1A2027] cursor-pointer"
+                      >
+                        <Voicemail className="h-3.5 w-3.5 text-[#2DD4BF]" />
+                        <span>VM Drop</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHeroMode("zoe")}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-[#11151A] px-2 py-2 text-[11px] text-slate-200 hover:bg-[#1A2027] cursor-pointer"
+                      >
+                        <PhoneOff className="h-3.5 w-3.5 text-slate-400" />
+                        <span>View AI Zoe</span>
+                      </button>
+                    </div>
 
-                  <div className="mt-4 flex items-center justify-between gap-3">
-                    <p className="font-mono text-[9px] uppercase tracking-wider text-slate-400">
-                      Local Presence · Auto-Matched
-                    </p>
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2DD4BF]/45 bg-[#2DD4BF]/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#2DD4BF]">
-                      <span className="h-2 w-2 rounded-full bg-[#2DD4BF] animate-pulse" />
-                      $0.00 ring recording
-                    </span>
-                  </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                        Local Cell Pool · Area Auto-Matched
+                      </p>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2DD4BF]/45 bg-[#2DD4BF]/12 px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#2DD4BF]">
+                        <span className="h-2 w-2 rounded-full bg-[#2DD4BF] animate-pulse" />
+                        $0.00 ring audio
+                      </span>
+                    </div>
 
-                  <ul className="mt-2.5 space-y-1.5">
-                    {HERO_LINES.map((row, idx) => {
-                      const active = idx === selectedLine;
-                      return (
+                    <ul className="space-y-1.5">
+                      {OUTBOUND_HERO_LINES.map((row, idx) => {
+                        const active = idx === selectedLine;
+                        return (
+                          <li
+                            key={row.id}
+                            onClick={() => setSelectedLine(idx)}
+                            className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 cursor-pointer transition-colors ${
+                              active
+                                ? "border-[#2DD4BF]/60 bg-[#2DD4BF]/10"
+                                : "border-white/8 bg-[#11151A]"
+                            }`}
+                          >
+                            <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-white/8 font-mono text-[10px] font-bold text-white">
+                              {row.id}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-bold text-white">
+                                {row.name}
+                              </p>
+                              <p className="truncate text-[10px] text-slate-400">
+                                {row.sub}
+                              </p>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <p
+                                className={`text-[10px] font-bold ${
+                                  active ? "text-[#2DD4BF]" : "text-slate-400"
+                                }`}
+                              >
+                                {active ? "Connected" : row.state}
+                              </p>
+                              <p className="font-mono text-[10px] tabular-nums text-slate-500">
+                                {active ? "1:42" : row.timer}
+                              </p>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : (
+                  <div className="p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                        <Bot className="h-3.5 w-3.5" />
+                        Inbound Receptor Active · Meta &amp; Webhooks
+                      </span>
+                      <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+                        $0 Plan Seat Fee
+                      </span>
+                    </div>
+
+                    <ul className="space-y-2">
+                      {ZOE_HERO_LEADS.map((lead) => (
                         <li
-                          key={row.id}
-                          onClick={() => setSelectedLine(idx)}
-                          className={`flex items-center gap-3 rounded-lg border px-3 py-2 cursor-pointer ${
-                            active
-                              ? "border-[#2DD4BF]/60 bg-[#2DD4BF]/10"
-                              : "border-white/8 bg-[#11151A]"
-                          }`}
+                          key={lead.id}
+                          className="rounded-xl border border-white/8 bg-[#11151A] p-3 space-y-1.5"
                         >
-                          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-white/8 font-mono text-[9px] font-bold text-white">
-                            {row.id}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-semibold text-white">
-                              {row.name}
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-bold text-white truncate">
+                              {lead.name}
                             </p>
-                            <p className="truncate text-[10px] text-slate-400">
-                              {row.sub}
-                            </p>
+                            <span className="font-mono text-[10px] font-bold text-emerald-300 shrink-0">
+                              ⚡ {lead.speed}
+                            </span>
                           </div>
-                          <div className="shrink-0 text-right">
-                            <p
-                              className={`text-[10px] font-semibold ${
-                                active ? "text-[#2DD4BF]" : "text-slate-400"
-                              }`}
-                            >
-                              {active ? "Connected" : row.state}
-                            </p>
-                            <p className="font-mono text-[10px] tabular-nums text-slate-500">
-                              {row.timer}
-                            </p>
+                          <p className="text-[11px] text-slate-400 truncate">
+                            {lead.sub}
+                          </p>
+                          <div className="flex items-center justify-between pt-1 text-[10px]">
+                            <span className="rounded bg-[#2DD4BF]/15 px-2 py-0.5 font-bold text-[#2DD4BF]">
+                              {lead.slot}
+                            </span>
+                            <span className="font-mono text-slate-400">
+                              Synced to Calendar
+                            </span>
                           </div>
-                          <X className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                         </li>
-                      );
-                    })}
-                  </ul>
-                </div>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -330,10 +428,10 @@ export default function ProductDialersPage() {
         <div className="mx-auto grid max-w-6xl divide-y divide-white/8 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
           <div className="px-2 py-10 sm:px-8">
             <div className="font-mono text-5xl font-bold tracking-tighter text-[#2DD4BF] sm:text-6xl">
-              ~$0.014
+              &lt; 15 sec
             </div>
             <p className="mt-2 font-mono text-[11px] uppercase tracking-widest text-slate-400">
-              Per outbound minute direct to Twilio. Zero Voicel markup.
+              AI Zoe inbound speed-to-lead from form submit to live ring.
             </p>
           </div>
           <div className="px-2 py-10 sm:px-8">
@@ -341,7 +439,7 @@ export default function ProductDialersPage() {
               $0.00
             </div>
             <p className="mt-2 font-mono text-[11px] uppercase tracking-widest text-slate-400">
-              Recording cost on unanswered rings &amp; busy signals.
+              Audio recording fee on unanswered outbound rings &amp; busy lines.
             </p>
           </div>
           <div className="px-2 py-10 sm:px-8">
@@ -356,38 +454,42 @@ export default function ProductDialersPage() {
       </section>
 
       {/* =========================================================
-          3-CARD ARCHITECTURE BAND
+          [ 01 ] // 3-CARD VOICE CELL ARCHITECTURE
           ========================================================= */}
       <section className="border-b border-white/8 bg-[#0B0D10] px-4 py-24 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-6xl">
           <div className="mx-auto max-w-3xl text-center">
-            <h2 className="font-mono text-3xl font-bold tracking-tighter text-white sm:text-5xl">
-              Stop paying carrier taxes on{" "}
-              <span className="text-[#2DD4BF]">every dial block.</span>
+            <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
+              [ 01 ] {"//"} Unified Voice Architecture
+            </p>
+            <h2 className="mt-4 font-mono text-3xl font-bold tracking-tighter text-white sm:text-5xl">
+              Outbound attack by day.{" "}
+              <span className="text-[#2DD4BF]">AI Zoe intake 24/7.</span>
             </h2>
-            <p className="mt-6 text-base leading-relaxed text-slate-400">
-              Legacy dialers charge triple on voice minutes and record 25
-              seconds of dead ringing on every unanswered attempt. Voicel gives
-              you pure browser speed on top of your own wholesale Twilio pipes.
+            <p className="mt-5 text-base leading-relaxed text-slate-400">
+              Most sales teams buy one dialer for cold outbound and pay a
+              separate agency $1,500/mo for an inbound speed-to-lead voice bot.
+              Voicel runs both off your Cell&apos;s single Offer Nucleus and
+              Usage Wallet.
             </p>
           </div>
 
-          <div className="mt-16 grid gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 md:grid-cols-3">
+          <div className="mt-14 grid gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 md:grid-cols-3">
             {[
               {
                 icon: Radio,
-                title: "Direct BYOC ownership",
-                body: "Connect your own Twilio SID in Settings. You own every local Caller ID permanently with zero porting hostage fees.",
+                title: "Browser Power Dialer",
+                body: "Minimalist 2-Line Business Strip, [1]–[4] disposition hotkeys, 3s auto-advance, and live Offer Nucleus scripts tucked cleanly in drawers.",
               },
               {
-                icon: ShieldCheck,
-                title: "Record-from-answer TwiML",
-                body: "Dual-channel recording starts strictly on live pickup. Unanswered calls never add a cent of recording overhead.",
+                icon: Bot,
+                title: "AI Zoe Speed-to-Lead",
+                body: "Catches Facebook Lead Ads, website forms, and Zapier webhooks in seconds—qualifying budget/timeline and booking your calendar.",
               },
               {
-                icon: Zap,
-                title: "Zero screen clutter",
-                body: "Our 2-Line Business Strip keeps company, rating, website, and hours clear while scripts and DTMF stay tucked in clean drawers.",
+                icon: Wallet,
+                title: "Minutes & Cells Wallet",
+                body: "AI Zoe is included in every plan. Rent local area-code cell lines and pay strictly for raw talk minutes with zero seat bloat.",
               },
             ].map((card) => {
               const Icon = card.icon;
@@ -410,29 +512,31 @@ export default function ProductDialersPage() {
       </section>
 
       {/* =========================================================
-          ALTERNATING CALLCLOUD FEATURE ROWS: LOAD -> NUMBERS -> LOG -> REVIEW
+          [ 02 ] // ALTERNATING ROWS: AI ZOE -> LOCAL POOLS -> WRAP & WATERFALL
           ========================================================= */}
       <section className="border-b border-white/8 bg-[#11151A]/40 px-4 py-20 sm:px-6 sm:py-28 lg:px-8">
         <div className="mx-auto max-w-6xl space-y-24">
-          {/* ROW 1: LOAD */}
+          {/* ROW 1: AI ZOE SPEED-TO-LEAD */}
           <div className="grid items-center gap-12 lg:grid-cols-2 lg:gap-16">
             <div className="space-y-5">
               <p className="font-mono text-[11px] font-bold uppercase tracking-[0.25em] text-[#2DD4BF]">
-                Load
+                [ 02.A ] {"//"} Inbound Speed-to-Lead
               </p>
               <h3 className="font-mono text-3xl font-bold tracking-tighter text-white sm:text-4xl">
-                CSV in. Clean call queues out.
+                Form submitted at 9:04:00. Phone ringing at 9:04:11.
               </h3>
               <p className="text-base leading-relaxed text-slate-400">
-                Drop any raw lead sheet into Prospects. Voicel auto-maps columns,
-                normalizes phone numbers to E.164, runs $0-cached carrier
-                verification, and skips bad numbers before your first ring.
+                Waiting even 15 minutes to call a Facebook or website inquiry
+                slashes contact rates by over 70%. Each Voicel Cell exposes a
+                dedicated webhook endpoint that dispatches AI Zoe immediately—so
+                prospects are qualified and booked while still holding their
+                phone.
               </p>
               <ul className="space-y-3 text-sm text-slate-200">
                 {[
-                  "RFC-4180 CSV auto-mapper for company, phone, website & reviews",
-                  "Splits Mobile (SMS-Ready) vs. Landline & VoIP (Call-Only)",
-                  "Invalid & DNC numbers quarantined automatically",
+                  "Direct webhook intake for Meta Lead Ads, Webflow, Typeform & Zapier",
+                  "Qualifies leads using your Cell's Offer Nucleus & books your calendar",
+                  "Included in Growth, Scale & Agency — pay only raw minutes & rented lines",
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-3">
                     <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#2DD4BF]/15 text-[#2DD4BF]">
@@ -452,94 +556,76 @@ export default function ProductDialersPage() {
                   <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
                 </div>
                 <p className="flex-1 text-center font-mono text-[11px] text-slate-400">
-                  Voicel | Campaigns · Queue Prep
+                  Voicel {"//"} AI Zoe Live Qualification
                 </p>
                 <span className="w-8" />
               </div>
+
               <div className="p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm font-bold text-white">
-                      Clark County Sellers
+                      Ryan Castellanos · Apex Storm Roofing
                     </p>
                     <p className="text-[11px] text-slate-400">
-                      3 sources · 1,420 prospects · Verified
+                      Source: Facebook Lead Ad · Fit Score 96/100
                     </p>
                   </div>
-                  <span className="rounded-full bg-white px-3 py-1.5 text-[11px] font-semibold text-[#0B0D10]">
-                    Start dialing
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[10px] font-bold text-emerald-300">
+                    <Clock className="h-3 w-3" /> 11s Ring
                   </span>
                 </div>
-                <ul className="divide-y divide-white/8 rounded-lg border border-white/8 bg-[#0B0D10]">
-                  <li className="flex items-center gap-3 px-3 py-2.5">
-                    <FileSpreadsheet className="h-4 w-4 text-[#2DD4BF] shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-semibold text-white">
-                        Vegas_Sellers_Dec.csv
-                      </p>
-                      <p className="text-[10px] text-slate-400">
-                        980 rows · 964 valid numbers
-                      </p>
-                    </div>
-                    <span className="rounded-full bg-[#2DD4BF]/15 px-2 py-0.5 text-[10px] font-semibold text-[#2DD4BF]">
-                      Verified
+
+                <div className="space-y-2 rounded-lg border border-white/8 bg-[#0B0D10] p-3 text-xs">
+                  <div className="rounded-lg border border-[#2DD4BF]/25 bg-[#0E191B] p-2.5 text-slate-100">
+                    <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-[#2DD4BF] block">
+                      Zoe AI
                     </span>
-                  </li>
-                  <li className="flex items-center gap-3 px-3 py-2.5">
-                    <Database className="h-4 w-4 text-[#2DD4BF] shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-semibold text-white">
-                        Supabase $0 Lookup Cache
-                      </p>
-                      <p className="text-[10px] text-slate-400">
-                        412 repeat numbers resolved at $0.00
-                      </p>
-                    </div>
-                    <span className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-slate-300">
-                      Cached
+                    Hey Ryan! You just tapped our roofing speed-to-lead form a
+                    few seconds ago—do tomorrow at 2:00 PM or 4:30 PM CST work
+                    to map your Cell?
+                  </div>
+                  <div className="rounded-lg border border-white/8 bg-[#11151A] p-2.5 text-slate-300">
+                    <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
+                      Lead
                     </span>
-                  </li>
-                  <li className="flex items-center gap-3 px-3 py-2.5">
-                    <ListTodo className="h-4 w-4 text-[#2DD4BF] shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-semibold text-white">
-                        Callbacks Due Today
-                      </p>
-                      <p className="text-[10px] text-slate-400">
-                        28 high-intent follow-ups queued first
-                      </p>
-                    </div>
-                    <span className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-slate-300">
-                      Ready
-                    </span>
-                  </li>
-                </ul>
+                    Whoa that was fast—2:00 PM CST tomorrow works great.
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs">
+                  <span className="flex items-center gap-1.5 font-bold text-white">
+                    <CalendarCheck className="h-4 w-4 text-emerald-400" />
+                    Appointment Locked: Tomorrow · 2:00 PM CST
+                  </span>
+                  <span className="font-mono text-[11px] text-emerald-300">
+                    Calendar + SMS Sent
+                  </span>
+                </div>
               </div>
             </div>
           </div>
 
-          {/* ROW 2: NUMBERS */}
-          <div
-            id="byoc"
-            className="grid items-center gap-12 lg:grid-cols-2 lg:gap-16"
-          >
+          {/* ROW 2: RENTED LOCAL NUMBER POOLS */}
+          <div className="grid items-center gap-12 lg:grid-cols-2 lg:gap-16">
             <div className="lg:order-2 space-y-5">
               <p className="font-mono text-[11px] font-bold uppercase tracking-[0.25em] text-[#2DD4BF]">
-                Numbers
+                [ 02.B ] {"//"} Rented Local Cell Pools
               </p>
               <h3 className="font-mono text-3xl font-bold tracking-tighter text-white sm:text-4xl">
-                Clean Caller IDs, kept clean.
+                Local Caller IDs, kept clean by the Cell Membrane.
               </h3>
               <p className="text-base leading-relaxed text-slate-400">
-                Every workspace gets automatic local area-code rotation, hard
-                daily call caps per Twilio line, and 7-day pickup telemetry so
-                aging numbers rest before carriers ever flag them.
+                Rent local area-code lines right inside your Cell workspace.
+                Voicel matches your prospect&apos;s 3-digit area code
+                automatically, enforces daily per-line call caps, and rests
+                lines before carriers ever flag them as spam.
               </p>
               <ul className="space-y-3 text-sm text-slate-200">
                 {[
-                  "Matches 3-digit prospect area codes automatically",
-                  "Daily per-number caps keep call volume flat across your pool",
-                  "Capped lines auto-rest until midnight reset",
+                  "Automatic 3-digit local-presence area code matching",
+                  "Hard daily call caps per line keep volume safely distributed",
+                  "Isolated per-client number pools on Agency Multi-Cell",
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-3">
                     <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#2DD4BF]/15 text-[#2DD4BF]">
@@ -559,7 +645,7 @@ export default function ProductDialersPage() {
                   <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
                 </div>
                 <p className="flex-1 text-center font-mono text-[11px] text-slate-400">
-                  Voicel | Twilio BYOC Pool
+                  Voicel {"//"} Rented Cell Pool &amp; Membrane Guard
                 </p>
                 <span className="w-8" />
               </div>
@@ -567,14 +653,14 @@ export default function ProductDialersPage() {
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm font-bold text-white">
-                      Caller ID Pool
+                      Active Local Presence Pool
                     </p>
                     <p className="text-[11px] text-slate-400">
-                      Local match on · 40 dials/day cap
+                      Area match on · 40 dials/day cap per line
                     </p>
                   </div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2DD4BF]/45 bg-[#2DD4BF]/12 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[#2DD4BF]">
-                    <ShieldCheck className="h-3 w-3" /> Spam Guard On
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2DD4BF]/45 bg-[#2DD4BF]/12 px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#2DD4BF]">
+                    <ShieldCheck className="h-3 w-3" /> Membrane Active
                   </span>
                 </div>
 
@@ -582,16 +668,16 @@ export default function ProductDialersPage() {
                   {[
                     {
                       num: "(702) 800-5963",
-                      sub: "Las Vegas · 18 of 40 dials today",
-                      pct: "45%",
-                      status: "Active",
+                      sub: "Las Vegas · 14 of 40 dials today",
+                      pct: "35%",
+                      status: "Healthy",
                       active: true,
                     },
                     {
                       num: "(210) 904-1182",
-                      sub: "San Antonio · 12 of 40 dials today",
-                      pct: "30%",
-                      status: "Active",
+                      sub: "San Antonio · 11 of 40 dials today",
+                      pct: "28%",
+                      status: "Healthy",
                       active: true,
                     },
                     {
@@ -608,7 +694,7 @@ export default function ProductDialersPage() {
                           <Shuffle className="h-3.5 w-3.5" />
                         </span>
                         <div className="min-w-0 flex-1">
-                          <p className="font-mono text-xs font-semibold text-white">
+                          <p className="font-mono text-xs font-bold text-white">
                             {line.num}
                           </p>
                           <p className="text-[10px] text-slate-400">
@@ -616,7 +702,7 @@ export default function ProductDialersPage() {
                           </p>
                         </div>
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                             line.active
                               ? "bg-[#2DD4BF]/15 text-[#2DD4BF]"
                               : "border border-white/10 text-slate-400"
@@ -642,25 +728,26 @@ export default function ProductDialersPage() {
             </div>
           </div>
 
-          {/* ROW 3: LOG & REVIEW */}
+          {/* ROW 3: LOG, AUDIO & 1-CLICK CHANNEL WATERFALL */}
           <div className="grid items-center gap-12 lg:grid-cols-2 lg:gap-16">
             <div className="space-y-5">
               <p className="font-mono text-[11px] font-bold uppercase tracking-[0.25em] text-[#2DD4BF]">
-                Log &amp; Review
+                [ 02.C ] {"//"} Wrap-Up &amp; 6-Channel Waterfall
               </p>
               <h3 className="font-mono text-3xl font-bold tracking-tighter text-white sm:text-4xl">
-                One click logged. Answer-only audio saved.
+                One hotkey logged. Zero dead leads left behind.
               </h3>
               <p className="text-base leading-relaxed text-slate-400">
-                Press [1]–[4] to tag the disposition, save timestamped notes,
-                and auto-advance into the next call. Every live answer records
-                crisp dual-channel audio ready for 1.5x–2x playback.
+                Tap [1]–[4] to log the outcome, save notes directly onto the
+                Lead Card, and trigger a 3-second auto-advance into your next
+                call—or drop unanswered calls and landlines straight into the
+                6-Channel AI Blitz Studio in one click.
               </p>
               <ul className="space-y-3 text-sm text-slate-200">
                 {[
                   "Hotkeys [1] Booked, [2] VM & Next, [3] No Answer, [4] Callback",
-                  "Answer-only recording scrubber inside Calls tab",
-                  "Instant handoff to 4-Phone SMS Blitz for mobile leads",
+                  "Answer-only dual recording scrubber inside Calls & Lead Cards",
+                  "1-click drop into AI-cooked IG DM, WhatsApp, SMS, FB, TikTok or Email",
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-3">
                     <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#2DD4BF]/15 text-[#2DD4BF]">
@@ -680,7 +767,7 @@ export default function ProductDialersPage() {
                   <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
                 </div>
                 <p className="flex-1 text-center font-mono text-[11px] text-slate-400">
-                  Voicel | Wrap-Up &amp; Audio
+                  Voicel {"//"} Disposition &amp; Waterfall
                 </p>
                 <span className="w-8" />
               </div>
@@ -695,22 +782,22 @@ export default function ProductDialersPage() {
                         Marcus Vance · Vegas Desert Homes
                       </p>
                       <p className="text-[10px] text-slate-400">
-                        Connected · 3m 18s · Dual Audio
+                        Connected · 3m 04s · Answer-Only Dual Audio
                       </p>
                     </div>
                   </div>
-                  <span className="rounded-full bg-[#2DD4BF]/15 px-2.5 py-0.5 text-[10px] font-semibold text-[#2DD4BF]">
-                    Meeting Booked
+                  <span className="rounded-full bg-[#2DD4BF]/15 px-2.5 py-0.5 text-[10px] font-bold text-[#2DD4BF]">
+                    Meeting Booked [1]
                   </span>
                 </div>
 
                 <div className="rounded-lg border border-[#2DD4BF]/35 bg-[#2DD4BF]/8 p-2.5 text-xs text-slate-200">
                   <p className="flex items-center gap-1 font-mono text-[9px] font-bold uppercase tracking-wider text-[#2DD4BF]">
-                    <Sparkles className="h-3 w-3" /> Call Note
+                    <Sparkles className="h-3 w-3" /> Synced to Lead Card Vault
                   </p>
                   <p className="mt-1">
-                    Walkthrough booked Thursday 2:00 PM CST. Sending confirmation
-                    via Phone 1 SIM.
+                    Walkthrough booked Thursday 2:00 PM. Ad funnel audit PDF
+                    attached to card.
                   </p>
                 </div>
 
@@ -723,23 +810,23 @@ export default function ProductDialersPage() {
                   </span>
                   <div className="flex-1">
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                      <div className="h-full w-1/3 rounded-full bg-[#2DD4BF]" />
+                      <div className="h-full w-2/5 rounded-full bg-[#2DD4BF]" />
                     </div>
                   </div>
                   <span className="font-mono text-[10px] tabular-nums text-slate-400">
-                    3:18
+                    3:04
                   </span>
                   <Download className="h-3.5 w-3.5 text-slate-400" />
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 pt-1">
-                  <span className="inline-flex items-center justify-center gap-1.5 rounded-md bg-white px-2 py-2 text-[11px] font-semibold text-[#0B0D10]">
+                  <span className="inline-flex items-center justify-center gap-1.5 rounded-md bg-white px-2 py-2 text-[11px] font-bold text-[#0B0D10]">
                     <RefreshCw className="h-3.5 w-3.5" />
-                    Hang up + Next (3s)
+                    Auto-Dial Next (3s)
                   </span>
-                  <span className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-[#0B0D10] px-2 py-2 text-[11px] text-slate-300">
-                    <Mail className="h-3.5 w-3.5 text-[#2DD4BF]" />
-                    Send Follow-Up
+                  <span className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-[#0B0D10] px-2 py-2 text-[11px] font-semibold text-[#2DD4BF]">
+                    <Filter className="h-3.5 w-3.5" />
+                    Drop to 6-Ch Blitz
                   </span>
                 </div>
               </div>
@@ -749,12 +836,12 @@ export default function ProductDialersPage() {
       </section>
 
       {/* =========================================================
-          [ 09 ] // ALSO IN EVERY WORKSPACE (3x3 GAP-PX GRID)
+          [ 03 ] // ALSO IN EVERY CELL (3x3 GAP-PX GRID)
           ========================================================= */}
       <section className="border-b border-white/8 bg-[#0B0D10] px-4 py-24 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-6xl">
           <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
-            [ 04 ] // Also in every seat
+            [ 03 ] {"//"} Built Into Every Voice Cell
           </p>
           <h2 className="mt-4 font-mono text-3xl font-bold tracking-tighter text-white sm:text-5xl">
             The details you appreciate{" "}
@@ -781,19 +868,19 @@ export default function ProductDialersPage() {
       </section>
 
       {/* =========================================================
-          [ 05 ] // FAQ (+ ROTATING DETAILS ACCORDION)
+          [ 04 ] // FAQ (+ ROTATING ACCORDION)
           ========================================================= */}
       <section className="border-b border-white/8 bg-[#11151A]/45 px-4 py-24 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-3xl">
           <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
-            [ 05 ] // FAQ
+            [ 04 ] {"//"} FAQ
           </p>
           <h2 className="mt-4 font-mono text-3xl font-bold tracking-tighter text-white sm:text-5xl">
-            FAQ.
+            Voice &amp; AI Zoe FAQ.
           </h2>
 
           <div className="mt-12 divide-y divide-white/10 border-y border-white/10">
-            {DIALER_FAQ.map((item) => (
+            {VOICE_FAQ.map((item) => (
               <details
                 key={item.q}
                 className="group py-6 [&_summary::-webkit-details-marker]:hidden"
@@ -814,34 +901,37 @@ export default function ProductDialersPage() {
       </section>
 
       {/* =========================================================
-          [ 06 ] // START DIALING CTA
+          [ 05 ] // NEXT MODULE CTA -> 6-CHANNEL AI BLITZ & LEAD CARDS
           ========================================================= */}
       <section className="bg-[#0B0D10] px-4 py-24 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-5xl text-center">
           <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
-            [ 06 ] // Start dialing
+            [ 05 ] {"//"} Pair Voice With Multi-Channel Blitz
           </p>
           <h2 className="mt-6 font-mono text-4xl font-bold tracking-tighter text-white sm:text-6xl">
-            Pair the dialer with{" "}
-            <span className="text-[#2DD4BF]">$0-cache verify &amp; SMS.</span>
+            Pair voice with{" "}
+            <span className="text-[#2DD4BF]">
+              6-Channel AI Blitz &amp; Lead Cards.
+            </span>
           </h2>
           <p className="mx-auto mt-5 max-w-xl text-base leading-relaxed text-slate-400">
-            Explore how Voicel scrubs mobile vs. landline numbers once and
-            rotates 1-of-1 texts across 4 SIMs.
+            See how Voicel auto-segments lists by social handle &amp; carrier
+            line and cooks platform-native messages across SMS, WhatsApp, IG,
+            FB, TikTok &amp; Email.
           </p>
           <div className="mt-10 flex flex-wrap justify-center gap-3">
             <Link
               href="/signup"
-              className="inline-flex items-center gap-2 rounded-full bg-[#2DD4BF] px-6 py-3 text-sm font-semibold text-[#0B0D10] transition-transform hover:scale-[1.02]"
+              className="inline-flex items-center gap-2 rounded-full bg-[#2DD4BF] hover:bg-[#26bba8] px-6 py-3 text-sm font-extrabold text-[#0B0D10] transition-transform hover:scale-[1.02]"
             >
-              <span>Start dialing</span>
+              <span>Launch Your Cell</span>
               <ArrowRight className="h-4 w-4" />
             </Link>
             <Link
               href="/product/more"
-              className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#11151A] px-6 py-3 text-sm font-semibold text-white hover:bg-[#1A2027]"
+              className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#11151A] hover:bg-[#1A2027] px-6 py-3 text-sm font-semibold text-white"
             >
-              <span>Explore CRM &amp; 4-Phone SMS</span>
+              <span>Explore 6-Channel AI Blitz →</span>
             </Link>
           </div>
         </div>

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Home,
@@ -12,22 +13,33 @@ import {
   Settings,
   Phone,
   Plus,
-  Compass,
   X,
   Sparkles,
   HelpCircle,
   Mic,
   Check,
   Delete,
+  Zap,
+  Bot,
+  Dna,
+  Building2,
+  ChevronDown,
+  ArrowLeft,
+  Wallet,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
+import ThemeToggle from "@/components/ThemeToggle";
 import type { CallOutcome } from "@/lib/types";
 import { formatUsPhone } from "@/lib/supabase";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Home", icon: Home },
   { href: "/prospects", label: "Prospects", icon: Users },
-  { href: "/dialer", label: "Power Dialer", icon: Radio },
+  { href: "/blitz", label: "AI Blitz", icon: Zap, badge: "6-CH" },
+  { href: "/dialer", label: "Dialer", icon: Radio },
+  { href: "/zoe", label: "AI Zoe", icon: Bot, badge: "<15s" },
+  { href: "/nucleus", label: "Nucleus", icon: Dna },
+  { href: "/agency", label: "Agency", icon: Building2 },
   { href: "/calls", label: "Calls", icon: PhoneCall },
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
   { href: "/settings", label: "Settings", icon: Settings },
@@ -53,6 +65,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
 
   const {
+    clientCells,
+    activeCell,
+    switchCell,
+    wallet,
     poolNumbers,
     goals,
     bannerVisible,
@@ -72,9 +88,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   } = useVoicel();
 
   const [logoFailed, setLogoFailed] = useState(false);
+  const [cellMenuOpen, setCellMenuOpen] = useState(false);
 
-  // Floating Dial Modal state
-  const [dialInput, setDialInput] = useState("");
+  // Floating Dial Modal state (derived cleanly without setState-in-effect)
+  const [dialOverride, setDialOverride] = useState<string | null>(null);
+  const dialInput = dialOverride !== null ? dialOverride : dialModalNumber;
+
   const [selectedFromId, setSelectedFromId] = useState("");
   const [callActive, setCallActive] = useState(false);
   const [callSeconds, setCallSeconds] = useState(0);
@@ -90,17 +109,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   // New Campaign modal state
   const [campName, setCampName] = useState("");
   const [campChannel, setCampChannel] = useState<"voice" | "sms" | "multi">(
-    "voice"
+    "multi"
   );
   const [campGroup, setCampGroup] = useState("Southwest Local");
   const [campVmDrop, setCampVmDrop] = useState(true);
   const [campScreener, setCampScreener] = useState(true);
-
-  useEffect(() => {
-    if (dialModalOpen) {
-      setDialInput(dialModalNumber || "");
-    }
-  }, [dialModalOpen, dialModalNumber]);
 
   useEffect(() => {
     if (!callActive) return;
@@ -114,6 +127,18 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     dialInput,
     selectedFromId || undefined
   );
+
+  const handleOpenDialModal = (prefill = "") => {
+    setDialOverride(null);
+    openDialModal(prefill);
+  };
+
+  const handleCloseDialModal = () => {
+    setCallActive(false);
+    setCallSeconds(0);
+    setDialOverride(null);
+    closeDialModal();
+  };
 
   const handleStartQuickCall = async () => {
     if (!dialInput.trim()) return;
@@ -136,15 +161,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       outcome,
       durationSec: callSeconds,
     });
-    setCallActive(false);
-    setCallSeconds(0);
-    closeDialModal();
+    handleCloseDialModal();
   };
 
   const handleCreateCampaignSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     createCampaign({
-      name: campName || "Q1 Local Outreach",
+      name: campName || "Q1 Multi-Channel Blitz",
       channel: campChannel,
       callerGroup: campGroup,
       voicemailDrop: campVmDrop,
@@ -152,7 +175,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     });
     setCampName("");
     setNewCampaignModalOpen(false);
-    router.push("/dialer");
+    router.push(campChannel === "sms" ? "/blitz" : "/dialer");
   };
 
   const formatDuration = (sec: number) => {
@@ -161,22 +184,59 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     return `${m}:${String(s).padStart(2, "0")}`;
   };
 
+  const isClientView = activeCell.type === "client";
+
   return (
     <div className="min-h-screen bg-[#0B0D10] text-[#E2E8F0] flex flex-col selection:bg-[#2DD4BF]/25 selection:text-[#2DD4BF]">
+      {/* CLIENT CELL ISOLATION STRIP (Appears whenever viewing an Agency Client) */}
+      {isClientView && (
+        <div
+          className="w-full px-4 lg:px-6 py-2 border-b border-white/8 flex flex-wrap items-center justify-between gap-3 text-xs"
+          style={{
+            background: `linear-gradient(90deg, ${activeCell.accentHex}1F 0%, rgba(11,13,16,0.96) 65%)`,
+          }}
+        >
+          <div className="flex items-center gap-2.5">
+            <span
+              className="w-2.5 h-2.5 rounded-full animate-pulse"
+              style={{ backgroundColor: activeCell.accentHex }}
+            />
+            <span className="font-semibold text-white">
+              Client Cell Active: {activeCell.name}
+            </span>
+            <span className="text-slate-400 hidden sm:inline">
+              · {activeCell.niche} · Isolated Leads, Offer Nucleus, Blitz & AI
+              Zoe
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => switchCell("house")}
+            className="inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold px-3 py-1 rounded-lg transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-[#2DD4BF]" />
+            <span>Back to House View</span>
+          </button>
+        </div>
+      )}
+
       {/* TOP NAVIGATION BAR */}
-      <header className="sticky top-0 z-40 h-14 bg-[#0B0D10]/95 backdrop-blur-md border-b border-white/7 px-4 lg:px-6 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-5 overflow-x-auto no-scrollbar">
+      <header className="sticky top-0 z-40 h-14 bg-[#0B0D10]/95 backdrop-blur-md border-b border-white/7 px-4 lg:px-6 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 overflow-x-auto no-scrollbar">
           {/* Voicel Brand Mark */}
           <Link
             href="/dashboard"
-            className="flex items-center gap-2.5 shrink-0 group focus:outline-none"
+            className="flex items-center gap-2 shrink-0 group focus:outline-none"
           >
             {!logoFailed ? (
-              <img
+              <Image
                 src="/voicel-logo.png"
                 alt="Voicel"
+                width={30}
+                height={30}
                 onError={() => setLogoFailed(true)}
-                className="h-8 w-8 object-contain"
+                className="h-7 w-7 object-contain"
               />
             ) : (
               <svg
@@ -184,15 +244,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 className="h-7 w-7 text-[#2DD4BF]"
                 fill="none"
               >
-                <path
-                  d="M4 10L20 34L36 10L20 26L4 10Z"
-                  fill="currentColor"
-                />
-                <path
-                  d="M12 13L23 6L17 15L20 18L29 13L20 22L12 13Z"
-                  fill="currentColor"
-                  opacity="0.88"
-                />
+                <path d="M4 10L20 34L36 10L20 26L4 10Z" fill="currentColor" />
               </svg>
             )}
             <span className="text-sm font-bold tracking-[0.16em] text-white uppercase hidden sm:inline">
@@ -200,27 +252,111 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </span>
           </Link>
 
+          {/* 1-CLICK CELL SWITCHER (House vs Agency Clients) */}
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setCellMenuOpen((prev) => !prev)}
+              className="flex items-center gap-2 bg-[#11151A] hover:bg-[#1A2027] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white transition-colors cursor-pointer"
+            >
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: activeCell.accentHex }}
+              />
+              <span className="max-w-[130px] truncate">{activeCell.name}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            </button>
+
+            {cellMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setCellMenuOpen(false)}
+                />
+                <div className="absolute left-0 mt-2 z-50 w-72 bg-[#11151A] border border-white/12 rounded-2xl p-2 shadow-2xl space-y-1">
+                  <div className="px-2.5 py-1.5 flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Swap Living Cell Workspace
+                    </span>
+                    <Link
+                      href="/agency"
+                      onClick={() => setCellMenuOpen(false)}
+                      className="text-[11px] font-semibold text-[#2DD4BF] hover:underline"
+                    >
+                      Manage Agency →
+                    </Link>
+                  </div>
+
+                  {clientCells.map((cell) => {
+                    const selected = cell.id === activeCell.id;
+                    return (
+                      <button
+                        key={cell.id}
+                        type="button"
+                        onClick={() => {
+                          switchCell(cell.id);
+                          setCellMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer ${
+                          selected
+                            ? "bg-[#1A2027] text-white font-semibold"
+                            : "text-slate-300 hover:bg-white/4"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: cell.accentHex }}
+                          />
+                          <div className="truncate">
+                            <p className="truncate text-white">{cell.name}</p>
+                            <p className="text-[10px] text-slate-400 truncate">
+                              {cell.type === "house"
+                                ? "House Master Cell"
+                                : `${cell.niche} · ${cell.bookedMeetings} booked`}
+                            </p>
+                          </div>
+                        </div>
+                        {selected && (
+                          <Check className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+
           {/* Primary Navigation Links */}
-          <nav className="flex items-center gap-1">
+          <nav className="flex items-center gap-0.5">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive =
-                item.href === "/dashboard"
-                  ? pathname === "/dashboard"
-                  : pathname.startsWith(item.href);
+                pathname === item.href ||
+                (item.href !== "/dashboard" && pathname.startsWith(item.href));
 
               return (
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-[13px] transition-colors whitespace-nowrap ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12.5px] transition-colors whitespace-nowrap ${
                     isActive
                       ? "bg-[#1A2027] text-white font-semibold"
                       : "text-slate-400 hover:text-slate-200 hover:bg-white/3"
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon
+                    className={`w-3.5 h-3.5 ${
+                      isActive ? "text-[#2DD4BF]" : ""
+                    }`}
+                  />
                   <span>{item.label}</span>
+                  {item.badge && (
+                    <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#2DD4BF]/15 text-[#2DD4BF]">
+                      {item.badge}
+                    </span>
+                  )}
                 </Link>
               );
             })}
@@ -228,52 +364,62 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         {/* Right Controls */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <Link
+            href="/zoe"
+            title="Minutes & Rented Cells Usage Wallet"
+            className="hidden xl:flex items-center gap-1.5 bg-[#11151A] hover:bg-[#1A2027] border border-white/9 px-2.5 py-1.5 rounded-lg text-xs text-slate-200 transition-colors"
+          >
+            <Wallet className="w-3.5 h-3.5 text-[#2DD4BF]" />
+            <span className="font-mono font-semibold text-white">
+              ${wallet.balanceUsd.toFixed(2)}
+            </span>
+          </Link>
+
+          <ThemeToggle />
+
           <button
             type="button"
-            onClick={() => openDialModal("")}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-[13px] text-slate-300 hover:text-white hover:bg-white/4 transition-colors cursor-pointer"
+            onClick={() => handleOpenDialModal("")}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-white/4 transition-colors cursor-pointer"
           >
             <Phone className="w-3.5 h-3.5 text-slate-400" />
-            <span className="hidden md:inline">Dial a number</span>
+            <span className="hidden 2xl:inline">Dial</span>
           </button>
 
           <button
             type="button"
             onClick={() => setNewCampaignModalOpen(true)}
-            className="flex items-center gap-1.5 bg-white hover:bg-slate-100 text-[#0B0D10] font-semibold text-[13px] px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer shadow-sm"
+            className="flex items-center gap-1.5 bg-white hover:bg-slate-100 text-[#0B0D10] font-semibold text-xs px-3 py-1.5 rounded-lg transition-colors cursor-pointer shadow-sm"
           >
             <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-            <span>New campaign</span>
+            <span className="hidden sm:inline">New campaign</span>
           </button>
-
-          <div className="hidden xl:flex items-center gap-2 pl-2 border-l border-white/8 text-[13px] text-slate-300">
-            <Compass className="w-4 h-4 text-slate-400" />
-            <span>{goals.repName}</span>
-          </div>
         </div>
       </header>
 
       {/* FEATURE ANNOUNCEMENT BANNER */}
       {bannerVisible && (
-        <div className="max-w-[1400px] w-full mx-auto px-4 lg:px-8 pt-4">
-          <div className="bg-[#11151A] border border-white/8 border-l-[3px] border-l-[#2DD4BF] rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <p className="text-[13px] leading-relaxed text-slate-300">
+        <div className="max-w-[1440px] w-full mx-auto px-4 lg:px-8 pt-4">
+          <div className="bg-[#11151A] border border-white/8 border-l-[3px] border-l-[#2DD4BF] rounded-xl px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <p className="text-xs leading-relaxed text-slate-300">
               <strong className="text-white font-semibold">
-                New: Voicel now gets you past AI call screeners, and can leave
-                your voicemails for you.
+                Voicel Living Cell OS:
               </strong>{" "}
-              When a screener picks up, we play your message and put the person
-              through to you if they answer. On campaigns with voicemail drops
-              turned on, we also leave your voicemail at the beep.
+              One Offer Nucleus now cooks platform-native messages across{" "}
+              <span className="text-[#2DD4BF] font-medium">
+                SMS, WhatsApp, IG, FB, TikTok & Email
+              </span>{" "}
+              while <strong className="text-white">AI Zoe</strong> dials inbound
+              Facebook & web form leads in under 15 seconds.
             </p>
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setRecorderOpen(true)}
-                className="bg-white hover:bg-slate-100 text-[#0B0D10] font-semibold text-xs px-3.5 py-2 rounded-lg transition-colors cursor-pointer"
+                className="bg-white hover:bg-slate-100 text-[#0B0D10] font-semibold text-xs px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
               >
-                Record now
+                Voicemail Drop
               </button>
               <button
                 type="button"
@@ -289,7 +435,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* MAIN PAGE CONTENT */}
-      <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 lg:px-8 py-6">
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 lg:px-8 py-6">
         {children}
       </main>
 
@@ -301,7 +447,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           className="flex items-center gap-1.5 bg-[#11151A] hover:bg-[#1A2027] border border-white/12 text-white text-xs font-medium px-3.5 py-2 rounded-full shadow-lg transition-colors cursor-pointer"
         >
           <Sparkles className="w-3.5 h-3.5 text-[#2DD4BF]" />
-          <span>Ask</span>
+          <span>Cell Guard</span>
         </button>
         <button
           type="button"
@@ -318,7 +464,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <div className="fixed bottom-16 right-4 z-40 w-80 bg-[#11151A] border border-white/12 rounded-2xl p-4 shadow-2xl space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-[#2DD4BF] uppercase tracking-wider">
-              Voicel Engine Guardrails
+              Voicel Cell Membrane Guards
             </span>
             <button
               type="button"
@@ -331,18 +477,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <ul className="space-y-2 text-xs text-slate-300 leading-relaxed">
             <li>
               <strong className="text-white">$0 Duplicate Cache:</strong>{" "}
-              PhoneValidator checks Supabase first so verified numbers are never
+              PhoneValidator checks Supabase first so verified leads are never
               billed twice.
             </li>
             <li>
-              <strong className="text-white">Record-From-Answer:</strong> Twilio
-              calls only start recording on pickup, saving ~15% on unanswered
-              rings.
+              <strong className="text-white">6-Channel AI Blitz:</strong>{" "}
+              Cooks fresh Opener, Follow-Up & Closer copy tailored per channel
+              from your active Cell Nucleus.
             </li>
             <li>
-              <strong className="text-white">4-Phone SMS Blitz:</strong>{" "}
-              Round-robins 20 texts/day per SIM to keep carrier reputation
-              clean.
+              <strong className="text-white">AI Zoe Speed-to-Lead:</strong>{" "}
+              Included in plan — only raw minutes (${wallet.zoeRatePerMinUsd}/m)
+              and rented cells (${wallet.rentedCellRatePerMoUsd}/mo) draw from
+              wallet.
             </li>
           </ul>
         </div>
@@ -363,7 +510,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-semibold text-white">
-                  Precision Dialer
+                  Precision Dialer · {activeCell.name}
                 </h3>
                 <p className="text-[11px] text-slate-400">
                   Local presence caller ID rotation active
@@ -371,20 +518,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setCallActive(false);
-                  closeDialModal();
-                }}
+                onClick={handleCloseDialModal}
                 className="text-slate-400 hover:text-white p-1 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Caller ID Selector */}
             <div>
               <label className="text-[11px] text-slate-400 block mb-1">
-                Dialing from (Twilio BYOC Pool)
+                Dialing from (Rented Cell Pool)
               </label>
               <select
                 value={selectedFromId}
@@ -402,19 +545,18 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               </select>
             </div>
 
-            {/* Number Display */}
             <div className="bg-[#0B0D10] border border-white/8 rounded-xl px-3.5 py-3 flex items-center justify-between">
               <input
                 type="tel"
                 value={dialInput}
-                onChange={(e) => setDialInput(e.target.value)}
+                onChange={(e) => setDialOverride(e.target.value)}
                 placeholder="(702) 555-0199"
                 className="bg-transparent text-lg font-semibold text-white tracking-wide outline-none w-full tabular-nums"
               />
               {dialInput && (
                 <button
                   type="button"
-                  onClick={() => setDialInput((prev) => prev.slice(0, -1))}
+                  onClick={() => setDialOverride(dialInput.slice(0, -1))}
                   className="text-slate-400 hover:text-white pl-2 cursor-pointer"
                 >
                   <Delete className="w-4 h-4" />
@@ -471,7 +613,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                     <button
                       key={k.digit}
                       type="button"
-                      onClick={() => setDialInput((prev) => prev + k.digit)}
+                      onClick={() => setDialOverride(dialInput + k.digit)}
                       className="bg-[#0B0D10] hover:bg-[#1A2027] border border-white/7 rounded-xl py-2.5 flex flex-col items-center justify-center transition-colors cursor-pointer"
                     >
                       <span className="text-sm font-semibold text-white tabular-nums">
@@ -508,7 +650,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold text-white">
-                Create New Campaign
+                Launch Campaign · {activeCell.name}
               </h3>
               <button
                 type="button"
@@ -527,7 +669,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 type="text"
                 value={campName}
                 onChange={(e) => setCampName(e.target.value)}
-                placeholder="e.g. Texas Cash Buyers Power Dial"
+                placeholder="e.g. Southwest Multi-Channel Blitz"
                 className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3.5 py-2 text-sm text-white outline-none focus:border-[#2DD4BF]"
                 required
               />
@@ -536,7 +678,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs text-slate-400 block mb-1.5">
-                  Outreach Mode
+                  Outreach Engine
                 </label>
                 <select
                   value={campChannel}
@@ -547,9 +689,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                   }
                   className="w-full bg-[#0B0D10] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
                 >
+                  <option value="multi">Voice + 6-Channel AI Blitz</option>
+                  <option value="sms">6-Channel AI Blitz Studio</option>
                   <option value="voice">Power Dialer (Twilio)</option>
-                  <option value="sms">4-Phone SMS Blitz</option>
-                  <option value="multi">Voice + SMS Multi-Touch</option>
                 </select>
               </div>
 
