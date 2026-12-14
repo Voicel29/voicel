@@ -1,26 +1,114 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+:root,
+html[data-theme="dark"] {
+  --bg-obsidian: #0b0d10;
+  --bg-surface: #11151a;
+  --bg-elevated: #1a2027;
+  --accent-mint: #2dd4bf;
+  --text-primary: #e2e8f0;
+  --text-muted: #94a3b8;
+  color-scheme: dark;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: #0b0d10;
+  color: #e2e8f0;
+  font-family:
+    var(--font-geist-sans),
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Optional Light Mode when toggled from the top bar */
+html[data-theme="light"] {
+  color-scheme: light;
+}
+
+html[data-theme="light"],
+html[data-theme="light"] body {
+  background-color: #faf9f6 !important;
+  color: #0b0d10 !important;
+}
+
+html[data-theme="light"] :not(.voicel-keep-dark) > .bg-\[\#0B0D10\],
+html[data-theme="light"] section.bg-\[\#0B0D10\],
+html[data-theme="light"] div.bg-\[\#0B0D10\]:not(.voicel-keep-dark),
+html[data-theme="light"] footer.bg-\[\#080A0D\] {
+  background-color: #faf9f6 !important;
+}
+
+html[data-theme="light"] header.bg-\[\#0B0D10\]\/90 {
+  background-color: rgba(250, 249, 246, 0.92) !important;
+}
+
+html[data-theme="light"] .bg-\[\#11151A\],
+html[data-theme="light"] .bg-\[\#11151A\]\/50,
+html[data-theme="light"] .bg-\[\#11151A\]\/45,
+html[data-theme="light"] .bg-\[\#11151A\]\/60,
+html[data-theme="light"] .bg-\[\#0E1217\] {
+  background-color: #ffffff !important;
+}
+
+html[data-theme="light"] .bg-\[\#11151A\] .bg-\[\#0B0D10\]:not(.voicel-keep-dark) {
+  background-color: #f2f1ec !important;
+}
+
+html[data-theme="light"] .bg-\[\#1A2027\],
+html[data-theme="light"] .bg-\[\#161B22\],
+html[data-theme="light"] .bg-\[\#161F27\] {
+  background-color: #eae8e1 !important;
+}
+
+html[data-theme="light"] .bg-white.text-\[\#0B0D10\] {
+  background-color: #0b0d10 !important;
+  color: #faf9f6 !important;
+}
+
+html[data-theme="light"] .text-white:not(.voicel-keep-dark *):not([class*="bg-rose-"]):not([class*="bg-red-"]) {
+  color: #0b0d10 !important;
+}
+
+html[data-theme="light"] .text-\[\#E2E8F0\]:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-slate-100:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-slate-200:not(.voicel-keep-dark *) {
+  color: #1e293b !important;
+}
+
+html[data-theme="light"] .text-slate-300:not(.voicel-keep-dark *),
+html[data-theme="light"] [class*="text-white/"]:not(.voicel-keep-dark *) {
+  color: #334155 !important;
+}
+
+html[data-theme="light"] .text-slate-400:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-slate-500:not(.voicel-keep-dark *) {
+  color: #64748b !important;
+}
+
+html[data-theme="light"] .text-\[\#2DD4BF\]:not(.voicel-keep-dark *) {
+  color: #0d9488 !important;
+}
+
+html[data-theme="light"] [class*="border-white/"]:not(.voicel-keep-dark *) {
+  border-color: #e2e0d8 !important;
+}
+
+html[data-theme="light"] [class*="divide-white/"] > :not([hidden]) ~ :not([hidden]) {
+  border-color: #e2e0d8 !important;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
