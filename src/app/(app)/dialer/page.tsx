@@ -1,1047 +1,1174 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Phone,
   PhoneOff,
-  MessageSquare,
-  ChevronDown,
+  Mic,
+  MicOff,
+  Hash,
+  Voicemail,
+  Zap,
+  FileText,
   ChevronLeft,
   ChevronRight,
-  Globe,
-  MapPin,
-  Star,
-  Clock,
-  FileText,
-  Hash,
-  Sliders,
-  Pause,
-  Delete,
-  Mail,
-  Zap,
-  AtSign,
-  Dna,
-  FolderOpen,
+  Sparkles,
+  ShieldCheck,
+  Headphones,
+  MessageSquare,
+  Send,
+  Loader2,
+  CheckCircle2,
+  Radio,
+  SkipForward,
+  BrainCircuit,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
-import LeadDetailDrawer from "@/components/LeadDetailDrawer";
-import type { CallOutcome, Prospect, BlitzChannel } from "@/lib/types";
-import { formatUsPhone } from "@/lib/supabase";
+import { getBrowserSupabase } from "@/lib/supabase";
+import type { CallOutcome, Prospect } from "@/lib/types";
 
-const KEYPAD_KEYS = [
-  { digit: "1", sub: "" },
-  { digit: "2", sub: "ABC" },
-  { digit: "3", sub: "DEF" },
-  { digit: "4", sub: "GHI" },
-  { digit: "5", sub: "JKL" },
-  { digit: "6", sub: "MNO" },
-  { digit: "7", sub: "PQRS" },
-  { digit: "8", sub: "TUV" },
-  { digit: "9", sub: "WXYZ" },
-  { digit: "*", sub: "" },
-  { digit: "0", sub: "+" },
-  { digit: "#", sub: "" },
-];
+type SoftphoneMode = "checking" | "webrtc_ready" | "rest_fallback";
+type CallPhase = "idle" | "connecting" | "ringing" | "in_call" | "ended";
 
-const QUICK_OUTCOMES: {
-  key: string;
+interface MinimalTwilioCall {
+  disconnect: () => void;
+  mute: (shouldMute?: boolean) => void;
+  sendDigits: (digits: string) => void;
+  accept?: () => void;
+  reject?: () => void;
+  parameters?: Record<string, string>;
+  on: (event: string, handler: (...args: unknown[]) => void) => void;
+}
+
+interface MinimalTwilioDevice {
+  register: () => Promise<void>;
+  destroy: () => void;
+  connect: (options?: {
+    params?: Record<string, string>;
+  }) => Promise<MinimalTwilioCall>;
+  updateToken: (token: string) => void;
+  on: (event: string, handler: (...args: unknown[]) => void) => void;
+}
+
+const QUICK_DISPOSITIONS: Array<{
+  keyHint: string;
   outcome: CallOutcome;
   label: string;
-  accent: string;
-}[] = [
+  toneClass: string;
+}> = [
   {
-    key: "1",
+    keyHint: "1",
     outcome: "Meeting booked",
-    label: "Meeting booked",
-    accent:
-      "bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border-[#2DD4BF]/40 text-[#2DD4BF]",
+    label: "Meeting Booked",
+    toneClass:
+      "bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border-[#2DD4BF]/45 text-[#2DD4BF]",
   },
   {
-    key: "2",
+    keyHint: "2",
+    outcome: "Interested",
+    label: "Interested / Follow-Up",
+    toneClass:
+      "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300",
+  },
+  {
+    keyHint: "3",
     outcome: "Left message",
-    label: "VM & Next",
-    accent: "bg-[#1A2027] hover:bg-[#232B35] border-white/10 text-slate-100",
+    label: "Left Voicemail",
+    toneClass:
+      "bg-sky-500/15 hover:bg-sky-500/25 border-sky-500/40 text-sky-300",
   },
   {
-    key: "3",
+    keyHint: "4",
     outcome: "No answer",
-    label: "No answer",
-    accent: "bg-[#1A2027] hover:bg-[#232B35] border-white/10 text-slate-200",
-  },
-  {
-    key: "4",
-    outcome: "Call back",
-    label: "Call back",
-    accent:
-      "bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30 text-amber-300",
+    label: "No Answer",
+    toneClass:
+      "bg-white/6 hover:bg-white/12 border-white/12 text-slate-200",
   },
 ];
 
 const SECONDARY_OUTCOMES: CallOutcome[] = [
-  "Interested",
+  "Call back",
   "Not interested",
-  "Wrong person",
   "AI Screener",
+  "Wrong person",
   "Do not call",
 ];
 
-export default function DialerPage() {
-  const router = useRouter();
+const DTMF_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
 
+function formatClock(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+export default function PowerDialerPage() {
+  const router = useRouter();
   const {
-    activeCell,
-    activeNucleus,
     prospects,
     poolNumbers,
+    activeCell,
+    activeNucleus,
     goals,
     activeDialerIndex,
     setActiveDialerIndex,
     selectedListFilter,
     setSelectedListFilter,
-    setActiveLeadDrawerId,
     pickOutboundNumber,
-    updatePoolNumber,
-    resetDailyPoolCounts,
     placeOutboundCall,
     logCallDisposition,
-    updateProspect,
+    setActiveLeadDrawerId,
+    addProspectNote,
     showToast,
   } = useVoicel();
 
-  // Queue filter
-  const [lineQueueFilter, setLineQueueFilter] = useState<
-    "all" | "mobile" | "call_only"
-  >("all");
+  const deviceRef = useRef<MinimalTwilioDevice | null>(null);
+  const activeCallRef = useRef<MinimalTwilioCall | null>(null);
+  const incomingCallRef = useRef<MinimalTwilioCall | null>(null);
 
-  // Collapsible drawers (closed by default for uncluttered CallCloud feel)
-  const [hoursOpen, setHoursOpen] = useState(false);
-  const [scriptOpen, setScriptOpen] = useState(false);
-  const [keypadOpen, setKeypadOpen] = useState(false);
-  const [poolOpen, setPoolOpen] = useState(false);
+  const [softphoneMode, setSoftphoneMode] =
+    useState<SoftphoneMode>("checking");
+  const [webrtcIdentity, setWebrtcIdentity] = useState<string>("");
+  const [callPhase, setCallPhase] = useState<CallPhase>("idle");
+  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [showKeypad, setShowKeypad] = useState<boolean>(false);
+  const [dtmfSent, setDtmfSent] = useState<string>("");
+  const [elapsedSec, setElapsedSec] = useState<number>(0);
+  const [preferredLineId, setPreferredLineId] = useState<string>("auto");
+  const [activeFromNumber, setActiveFromNumber] = useState<string>("");
+  const [callNotes, setCallNotes] = useState<string>("");
+  const [autoAdvance, setAutoAdvance] = useState<boolean>(true);
+  const [incomingCaller, setIncomingCaller] = useState<string | null>(null);
 
-  // Active call & Power Auto-Advance state
-  const [selectedFromId, setSelectedFromId] = useState<string>("");
-  const [isCalling, setIsCalling] = useState(false);
-  const [callSeconds, setCallSeconds] = useState(0);
-  const [activeFromDisplay, setActiveFromDisplay] = useState("");
-  const [keypadOverride, setKeypadOverride] = useState<string | null>(null);
-  const [dtmfTrail, setDtmfTrail] = useState("");
-  const [callNotes, setCallNotes] = useState("");
-  const [autoAdvance, setAutoAdvance] = useState(true);
-  const [countdown, setCountdown] = useState<number | null>(null);
+  // Direct Twilio SMS quick-dispatch drawer inside Dialer
+  const [showSmsBox, setShowSmsBox] = useState<boolean>(false);
+  const [smsDraft, setSmsDraft] = useState<string>("");
+  const [isSendingSms, setIsSendingSms] = useState<boolean>(false);
 
-  const listNames = useMemo(() => {
-    const names = new Set<string>();
+  // Available list segments
+  const listOptions = useMemo(() => {
+    const names = new Set<string>(["All"]);
     for (const p of prospects) {
-      if (p.listName?.trim()) names.add(p.listName.trim());
+      if (p.listName) names.add(p.listName);
     }
-    return ["All", ...Array.from(names)];
+    return Array.from(names);
   }, [prospects]);
 
-  const queue = useMemo(() => {
+  // Dialable queue
+  const dialQueue = useMemo(() => {
     return prospects.filter((p) => {
       if (!p.phone) return false;
-      if (p.lineType === "invalid" || p.status === "Do not call") return false;
+      if (p.status === "Do not call" || p.status === "Bad number") return false;
+      if (p.lineType === "invalid") return false;
       if (
         selectedListFilter !== "All" &&
         p.listName !== selectedListFilter
       ) {
         return false;
       }
-      if (lineQueueFilter === "mobile") {
-        return p.lineType === "mobile" || p.smsEligible;
-      }
-      if (lineQueueFilter === "call_only") {
-        return (
-          p.lineType === "landline" ||
-          p.lineType === "voip" ||
-          p.lineType === "toll_free"
-        );
-      }
       return true;
     });
-  }, [prospects, selectedListFilter, lineQueueFilter]);
+  }, [prospects, selectedListFilter]);
 
-  const safeIndex =
-    queue.length === 0
-      ? 0
-      : Math.min(Math.max(0, activeDialerIndex), queue.length - 1);
+  const safeIdx =
+    dialQueue.length > 0 ? activeDialerIndex % dialQueue.length : 0;
+  const currentLead: Prospect | null = dialQueue[safeIdx] || null;
 
-  const currentProspect: Prospect | null = queue[safeIndex] || null;
+  const matchedOutboundLine = useMemo(() => {
+    if (!currentLead) return poolNumbers[0] || null;
+    if (preferredLineId !== "auto") {
+      return (
+        poolNumbers.find((n) => n.id === preferredLineId) ||
+        pickOutboundNumber(currentLead.phone)
+      );
+    }
+    return pickOutboundNumber(currentLead.phone);
+  }, [currentLead, preferredLineId, poolNumbers, pickOutboundNumber]);
 
-  // Reset per-lead overrides cleanly on lead change (no useEffect setState!)
-  const [trackedLeadId, setTrackedLeadId] = useState<string | null>(
-    currentProspect?.id || null
-  );
-  if (trackedLeadId !== (currentProspect?.id || null)) {
-    setTrackedLeadId(currentProspect?.id || null);
-    setKeypadOverride(null);
-    setCallNotes("");
-    setDtmfTrail("");
-    setHoursOpen(false);
-  }
+  // Initialize Twilio Browser WebRTC Device on mount
+  useEffect(() => {
+    let unmounted = false;
 
-  const keypadNumber =
-    keypadOverride !== null ? keypadOverride : currentProspect?.phone || "";
+    const bootSoftphone = async () => {
+      try {
+        const headers: Record<string, string> = {};
+        const sb = getBrowserSupabase();
+        if (sb) {
+          const { data } = await sb.auth.getSession();
+          if (data?.session?.access_token) {
+            headers.Authorization = `Bearer ${data.session.access_token}`;
+          }
+        }
+
+        const res = await fetch("/api/twilio/token", { headers });
+        const data = await res.json().catch(() => ({}));
+
+        if (unmounted) return;
+
+        if (!res.ok || !data.configured || !data.token) {
+          setSoftphoneMode("rest_fallback");
+          return;
+        }
+
+        const sdk = await import("@twilio/voice-sdk");
+        if (unmounted) return;
+
+        const device = new sdk.Device(String(data.token), {
+          codecPreferences: [sdk.Call.Codec.Opus, sdk.Call.Codec.PCMU],
+          logLevel: 1,
+        }) as unknown as MinimalTwilioDevice;
+
+        device.on("registered", () => {
+          if (!unmounted) {
+            setSoftphoneMode("webrtc_ready");
+            setWebrtcIdentity(String(data.identity || "voicel_rep"));
+          }
+        });
+
+        device.on("error", () => {
+          if (!unmounted) {
+            setSoftphoneMode("rest_fallback");
+          }
+        });
+
+        device.on("incoming", (rawIncoming: unknown) => {
+          const inc = rawIncoming as MinimalTwilioCall;
+          incomingCallRef.current = inc;
+          const fromCaller = inc.parameters?.From || "Inbound Caller";
+          if (!unmounted) {
+            setIncomingCaller(fromCaller);
+          }
+          inc.on("disconnect", () => {
+            incomingCallRef.current = null;
+            if (!unmounted) {
+              setIncomingCaller(null);
+              setCallPhase("idle");
+            }
+          });
+        });
+
+        await device.register();
+        deviceRef.current = device;
+      } catch {
+        if (!unmounted) {
+          setSoftphoneMode("rest_fallback");
+        }
+      }
+    };
+
+    void bootSoftphone();
+
+    return () => {
+      unmounted = true;
+      try {
+        activeCallRef.current?.disconnect();
+        deviceRef.current?.destroy();
+      } catch {
+        // Ignore cleanup errors
+      }
+      activeCallRef.current = null;
+      deviceRef.current = null;
+    };
+  }, []);
 
   // Live call duration timer
   useEffect(() => {
-    if (!isCalling) return;
-    const timer = window.setInterval(() => {
-      setCallSeconds((s) => s + 1);
+    if (callPhase !== "in_call" && callPhase !== "ringing") return;
+    const timer = setInterval(() => {
+      setElapsedSec((s) => s + 1);
     }, 1000);
-    return () => window.clearInterval(timer);
-  }, [isCalling]);
+    return () => clearInterval(timer);
+  }, [callPhase]);
 
-  const matchedOutboundLine = useMemo(
-    () =>
-      pickOutboundNumber(
-        keypadNumber || currentProspect?.phone || "",
-        selectedFromId || undefined
-      ),
-    [pickOutboundNumber, keypadNumber, currentProspect?.phone, selectedFromId]
+  const handleStartCall = useCallback(async () => {
+    if (!currentLead) return;
+    const chosenLine = matchedOutboundLine;
+    const fromDisplay = chosenLine?.phone || "(702) 800-5963";
+    const fromE164 = chosenLine?.e164 || "+17028005963";
+
+    setActiveFromNumber(fromDisplay);
+    setElapsedSec(0);
+    setIsMuted(false);
+    setDtmfSent("");
+    setCallPhase("connecting");
+
+    // Branch A: Live Browser WebRTC Headset Softphone
+    if (softphoneMode === "webrtc_ready" && deviceRef.current) {
+      try {
+        const call = await deviceRef.current.connect({
+          params: {
+            To: currentLead.phone,
+            callerId: fromE164,
+            workspaceId: activeCell.id,
+            prospectId: currentLead.id,
+            leadName: currentLead.name,
+            company: currentLead.company,
+          },
+        });
+
+        activeCallRef.current = call;
+        setCallPhase("ringing");
+
+        call.on("accept", () => {
+          setCallPhase("in_call");
+        });
+
+        call.on("ringing", () => {
+          setCallPhase("ringing");
+        });
+
+        call.on("disconnect", () => {
+          activeCallRef.current = null;
+          setCallPhase("ended");
+        });
+
+        call.on("cancel", () => {
+          activeCallRef.current = null;
+          setCallPhase("ended");
+        });
+
+        call.on("error", () => {
+          activeCallRef.current = null;
+          setCallPhase("ended");
+        });
+
+        showToast(
+          `Headset dialing ${currentLead.name} from local cell ${fromDisplay}`
+        );
+        return;
+      } catch {
+        // Fall through smoothly to REST / Preview call
+      }
+    }
+
+    // Branch B: Server REST / Preview Fallback
+    const res = await placeOutboundCall({
+      toPhone: currentLead.phone,
+      fromNumber: fromE164,
+    });
+
+    setActiveFromNumber(res.fromNumber);
+    setCallPhase("in_call");
+    showToast(
+      res.mode === "twilio"
+        ? `Twilio dialing ${currentLead.name} via ${res.fromNumber}`
+        : `Dialer session active with ${currentLead.name} (${res.fromNumber})`
+    );
+  }, [
+    currentLead,
+    matchedOutboundLine,
+    softphoneMode,
+    activeCell.id,
+    placeOutboundCall,
+    showToast,
+  ]);
+
+  const handleHangup = useCallback(() => {
+    try {
+      activeCallRef.current?.disconnect();
+    } catch {
+      // Ignore
+    }
+    activeCallRef.current = null;
+    setCallPhase((prev) => (prev === "idle" ? "idle" : "ended"));
+  }, []);
+
+  const handleToggleMute = () => {
+    const next = !isMuted;
+    setIsMuted(next);
+    if (activeCallRef.current) {
+      try {
+        activeCallRef.current.mute(next);
+      } catch {
+        // Ignore
+      }
+    }
+  };
+
+  const handleSendDigit = (digit: string) => {
+    setDtmfSent((prev) => `${prev}${digit}`);
+    if (activeCallRef.current) {
+      try {
+        activeCallRef.current.sendDigits(digit);
+      } catch {
+        // Ignore
+      }
+    }
+  };
+
+  const advanceToNextLead = useCallback(() => {
+    setCallPhase("idle");
+    setElapsedSec(0);
+    setCallNotes("");
+    setDtmfSent("");
+    setIsMuted(false);
+    if (dialQueue.length > 1) {
+      setActiveDialerIndex((activeDialerIndex + 1) % dialQueue.length);
+    }
+  }, [dialQueue.length, activeDialerIndex, setActiveDialerIndex]);
+
+  const handleRecordOutcome = useCallback(
+    (outcome: CallOutcome) => {
+      if (!currentLead) return;
+      if (activeCallRef.current) {
+        try {
+          activeCallRef.current.disconnect();
+        } catch {
+          // Ignore
+        }
+        activeCallRef.current = null;
+      }
+
+      const fromUsed =
+        activeFromNumber || matchedOutboundLine?.phone || "(702) 800-5963";
+
+      logCallDisposition({
+        prospectId: currentLead.id,
+        phone: currentLead.phone,
+        prospectName: currentLead.name,
+        company: currentLead.company,
+        fromNumber: fromUsed,
+        outcome,
+        durationSec: elapsedSec,
+        notes: callNotes.trim(),
+      });
+
+      if (callNotes.trim()) {
+        addProspectNote(currentLead.id, callNotes.trim(), "VOICE");
+      }
+
+      if (autoAdvance) {
+        advanceToNextLead();
+      } else {
+        setCallPhase("idle");
+        setElapsedSec(0);
+        setCallNotes("");
+      }
+    },
+    [
+      currentLead,
+      activeFromNumber,
+      matchedOutboundLine,
+      logCallDisposition,
+      elapsedSec,
+      callNotes,
+      addProspectNote,
+      autoAdvance,
+      advanceToNextLead,
+    ]
   );
 
-  async function handleStartCall(overridePhone?: string) {
-    const target = (
-      overridePhone ||
-      keypadNumber ||
-      currentProspect?.phone ||
-      ""
-    ).trim();
-    if (!target) {
-      showToast("Select or enter a valid phone number first");
-      return;
-    }
-    setCountdown(null);
-    const res = await placeOutboundCall({
-      toPhone: target,
-      fromNumber: matchedOutboundLine?.e164,
-    });
-    setActiveFromDisplay(
-      res.fromNumber || matchedOutboundLine?.phone || "(702) 800-5963"
+  const handleVoicemailDrop = () => {
+    if (!currentLead) return;
+    showToast(
+      `Dropped pre-recorded voicemail for ${currentLead.name} & advancing queue`
     );
-    setCallSeconds(0);
-    setDtmfTrail("");
-    setIsCalling(true);
-  }
+    handleRecordOutcome("Left message");
+  };
 
-  // 3-second Power Dialer auto-advance countdown
-  useEffect(() => {
-    if (countdown === null) return;
-    const delayMs = countdown <= 0 ? 50 : 1000;
-    const timer = window.setTimeout(() => {
-      if (countdown <= 0) {
-        setCountdown(null);
-        if (queue.length > 1) {
-          const nextIdx = (safeIndex + 1) % queue.length;
-          setActiveDialerIndex(nextIdx);
-          const nextLead = queue[nextIdx];
-          if (nextLead?.phone) {
-            void handleStartCall(nextLead.phone);
-          }
-        }
-      } else {
-        setCountdown((c) => (c !== null ? c - 1 : null));
-      }
-    }, delayMs);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [countdown]);
-
-  // Keyboard [1]-[4] disposition shortcuts (active whenever user isn't typing in an input)
+  // Keyboard shortcuts [1]-[4] when not typing inside textarea/input
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (!currentProspect) return;
-      const hit = QUICK_OUTCOMES.find((q) => q.key === e.key);
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === "textarea" || tag === "input" || tag === "select") return;
+      if (!currentLead) return;
+
+      const hit = QUICK_DISPOSITIONS.find((d) => d.keyHint === e.key);
       if (hit) {
         e.preventDefault();
-        handleDisposition(hit.outcome);
+        handleRecordOutcome(hit.outcome);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentProspect, callSeconds, callNotes, autoAdvance, safeIndex]);
+  }, [currentLead, handleRecordOutcome]);
 
-  // Live Script cooked directly from the active Cell's Offer Nucleus
-  const nucleusScript = useMemo(() => {
+  const handleAcceptIncoming = () => {
+    if (!incomingCallRef.current?.accept) return;
+    incomingCallRef.current.accept();
+    activeCallRef.current = incomingCallRef.current;
+    setIncomingCaller(null);
+    setElapsedSec(0);
+    setCallPhase("in_call");
+  };
+
+  const handleRejectIncoming = () => {
+    incomingCallRef.current?.reject?.();
+    incomingCallRef.current = null;
+    setIncomingCaller(null);
+  };
+
+  const openQuickSmsDrawer = () => {
+    if (!currentLead) return;
     const first =
-      currentProspect?.name && currentProspect.name !== "(no name)"
-        ? currentProspect.name.split(/[\s_]+/)[0]
+      currentLead.name && currentLead.name !== "(no name)"
+        ? currentLead.name.split(/\s+/)[0]
         : "there";
-    const company = currentProspect?.company || "your team";
     const repFirst = goals.repName.split(" ")[0] || "Arnold";
-
-    return {
-      opener: `Hey ${first}, ${repFirst} here with ${activeNucleus.businessName} — caught ${company} locally and had a quick 20-second question. Did I catch you at an okay moment?`,
-      pitch: `Most ${activeNucleus.niche.toLowerCase()} teams lose high-intent deals to ${activeNucleus.painPointSolved.toLowerCase()}. We ${activeNucleus.coreOffer.toLowerCase()} — and we're seeing ${activeNucleus.proofPoint}.`,
-      close: activeNucleus.ctaQuestion,
-    };
-  }, [activeNucleus, currentProspect, goals.repName]);
-
-  const stepLead = (delta: number) => {
-    if (queue.length === 0) return;
-    setCountdown(null);
-    const next = (safeIndex + delta + queue.length) % queue.length;
-    setActiveDialerIndex(next);
+    if (!smsDraft.trim()) {
+      setSmsDraft(
+        `Hey ${first} — ${repFirst} with ${activeNucleus.businessName}. Just tried giving ${currentLead.company} a quick ring on this local line. ${activeNucleus.ctaQuestion}`
+      );
+    }
+    setShowSmsBox((v) => !v);
   };
 
-  function handleEndCallOnly() {
-    setIsCalling(false);
-  }
+  const handleSendDirectTwilioSms = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentLead || !smsDraft.trim()) return;
 
-  function handleDisposition(outcome: CallOutcome) {
-    const targetPhone = keypadNumber || currentProspect?.phone || "";
-    logCallDisposition({
-      prospectId: currentProspect?.id || null,
-      phone: targetPhone,
-      prospectName: currentProspect?.name || formatUsPhone(targetPhone),
-      company: currentProspect?.company || "Outbound Call",
-      fromNumber:
-        activeFromDisplay || matchedOutboundLine?.phone || "(702) 800-5963",
-      outcome,
-      durationSec: callSeconds,
-      notes: callNotes.trim(),
-    });
-
-    setIsCalling(false);
-    setCallSeconds(0);
-    setCallNotes("");
-
-    if (queue.length > 1) {
-      if (autoAdvance) {
-        setCountdown(3);
-      } else {
-        stepLead(1);
+    setIsSendingSms(true);
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      const sb = getBrowserSupabase();
+      if (sb) {
+        const { data } = await sb.auth.getSession();
+        if (data?.session?.access_token) {
+          headers.Authorization = `Bearer ${data.session.access_token}`;
+        }
       }
-    }
-  }
 
-  function handleKeypadPress(digit: string) {
-    if (isCalling) {
-      setDtmfTrail((prev) => prev + digit);
-    } else {
-      setKeypadOverride(keypadNumber + digit);
-    }
-  }
+      const res = await fetch("/api/twilio/sms", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          to: currentLead.phone,
+          body: smsDraft.trim(),
+          from: matchedOutboundLine?.e164,
+          workspaceId: activeCell.id,
+          prospectId: currentLead.id,
+          author: goals.repName,
+        }),
+      });
 
-  const handleDropToBlitz = (channel: BlitzChannel) => {
-    if (!currentProspect) return;
-    router.push(`/blitz?leadId=${currentProspect.id}&channel=${channel}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "Unable to send SMS");
+        return;
+      }
+
+      addProspectNote(currentLead.id, smsDraft.trim(), "SMS");
+      showToast(
+        data.mode === "twilio"
+          ? `Sent live Twilio SMS to ${currentLead.name} from ${data.from}`
+          : `Logged SMS follow-up for ${currentLead.name}`
+      );
+      setSmsDraft("");
+      setShowSmsBox(false);
+    } finally {
+      setIsSendingSms(false);
+    }
   };
 
-  const formatTimer = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${m}:${String(s).padStart(2, "0")}`;
-  };
+  const firstName =
+    currentLead?.name && currentLead.name !== "(no name)"
+      ? currentLead.name.split(/\s+/)[0]
+      : "there";
 
   return (
-    <div className="space-y-5">
-      {/* TOP CONTROL BAR */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#11151A] border border-white/8 rounded-2xl px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0B0D10] border border-white/8 text-xs font-bold text-white">
-            <span
-              className="w-2 h-2 rounded-full"
-              style={{ backgroundColor: activeCell.accentHex }}
-            />
-            <span>Power Dialer · {activeCell.name}</span>
+    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
+      {/* =========================================================
+          INCOMING CALL BANNER (WHEN A PROSPECT CALLS BACK A RENTED LINE)
+          ========================================================= */}
+      {incomingCaller && (
+        <div className="bg-[#2DD4BF]/15 border border-[#2DD4BF] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 animate-pulse">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#2DD4BF] text-[#0B0D10] flex items-center justify-center">
+              <Phone className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xs font-mono font-bold uppercase text-[#2DD4BF]">
+                Live Inbound Callback Ringing Headset
+              </p>
+              <p className="text-sm font-bold text-white">{incomingCaller}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleRejectIncoming}
+              className="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-xs font-bold cursor-pointer"
+            >
+              Decline
+            </button>
+            <button
+              type="button"
+              onClick={handleAcceptIncoming}
+              className="px-4 py-2 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] text-xs font-extrabold cursor-pointer"
+            >
+              Answer in Headset
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================
+          TOP HEADER BAR + WEBRTC HEADSET STATUS + LIST FILTER
+          ========================================================= */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[#11151A] border border-white/8 rounded-2xl p-5">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#2DD4BF]/15 border border-[#2DD4BF]/35 text-[#2DD4BF] font-mono text-[10px] font-bold uppercase tracking-wider">
+              <Headphones className="w-3 h-3" />
+              Browser WebRTC Power Dialer
+            </span>
+
+            {softphoneMode === "webrtc_ready" ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[10px] font-bold">
+                <Radio className="w-3 h-3" />
+                Headset Live ({webrtcIdentity})
+              </span>
+            ) : softphoneMode === "checking" ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/6 border border-white/10 text-slate-300 font-mono text-[10px]">
+                <Loader2 className="w-3 h-3 animate-spin text-[#2DD4BF]" />
+                Initializing Softphone...
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 font-mono text-[10px]">
+                Server Bridge / Preview Mode · Answer-Only Dual Recording
+              </span>
+            )}
           </div>
 
-          {/* List Segment Selector */}
+          <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+            Local-Presence Power Dialer · {activeCell.name}
+          </h1>
+          <p className="text-xs text-slate-400">
+            Answer-only dual recording ($0 on unanswered rings) · Keyboard{" "}
+            <span className="font-mono text-slate-200">[1]–[4]</span> instant
+            dispositions ·{" "}
+            <Link
+              href="/settings"
+              className="text-[#2DD4BF] hover:underline font-semibold"
+            >
+              Rent Local Area-Code Cells →
+            </Link>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
           <select
             value={selectedListFilter}
             onChange={(e) => {
               setSelectedListFilter(e.target.value);
               setActiveDialerIndex(0);
             }}
-            className="bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-[#2DD4BF] cursor-pointer"
+            className="bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF]"
           >
-            {listNames.map((name) => (
-              <option key={name} value={name}>
-                List: {name}
+            {listOptions.map((list) => (
+              <option key={list} value={list}>
+                {list === "All"
+                  ? `All Dialable Leads (${dialQueue.length})`
+                  : `Segment: ${list}`}
               </option>
             ))}
           </select>
 
-          {/* Line-Type Queue Filter */}
           <select
-            value={lineQueueFilter}
-            onChange={(e) => {
-              setLineQueueFilter(
-                e.target.value as "all" | "mobile" | "call_only"
-              );
-              setActiveDialerIndex(0);
-            }}
-            className="bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-1.5 text-xs text-slate-200 outline-none focus:border-[#2DD4BF] cursor-pointer"
+            value={preferredLineId}
+            onChange={(e) => setPreferredLineId(e.target.value)}
+            className="bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF]"
           >
-            <option value="all">All Valid Numbers</option>
-            <option value="call_only">Call-Only (Landline / VoIP)</option>
-            <option value="mobile">Mobile Numbers Only</option>
+            <option value="auto">Auto Local-Presence Caller ID</option>
+            {poolNumbers.map((n) => (
+              <option key={n.id} value={n.id}>
+                {n.phone} ({n.dialsToday}/{n.dailyCap} today)
+              </option>
+            ))}
           </select>
-        </div>
 
-        {/* Right Controls: Drawer Toggles + Auto-Advance + Stepper */}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setScriptOpen((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-              scriptOpen
-                ? "bg-[#2DD4BF]/15 border-[#2DD4BF]/40 text-[#2DD4BF]"
-                : "bg-[#0B0D10] border-white/8 text-slate-300 hover:text-white"
-            }`}
-          >
-            <Dna className="w-3.5 h-3.5 text-[#2DD4BF]" />
-            <span>Nucleus Script</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setKeypadOpen((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-              keypadOpen
-                ? "bg-[#2DD4BF]/15 border-[#2DD4BF]/40 text-[#2DD4BF]"
-                : "bg-[#0B0D10] border-white/8 text-slate-300 hover:text-white"
-            }`}
-          >
-            <Hash className="w-3.5 h-3.5" />
-            <span>Keypad</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setPoolOpen((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-              poolOpen
-                ? "bg-[#2DD4BF]/15 border-[#2DD4BF]/40 text-[#2DD4BF]"
-                : "bg-[#0B0D10] border-white/8 text-slate-300 hover:text-white"
-            }`}
-          >
-            <Sliders className="w-3.5 h-3.5" />
-            <span>Cell Pool ({poolNumbers.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAutoAdvance((v) => !v)}
-            className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-              autoAdvance
-                ? "bg-[#2DD4BF]/10 border-[#2DD4BF]/35 text-[#2DD4BF]"
-                : "bg-[#0B0D10] border-white/8 text-slate-400"
-            }`}
-          >
-            Auto-Dial: {autoAdvance ? "3s" : "Off"}
-          </button>
-
-          <div className="inline-flex items-center gap-1 bg-[#0B0D10] border border-white/8 rounded-xl px-2 py-1 ml-auto lg:ml-1">
-            <button
-              type="button"
-              onClick={() => stepLead(-1)}
-              disabled={queue.length <= 1}
-              className="p-1 text-slate-300 hover:text-white disabled:opacity-35 cursor-pointer"
-              aria-label="Previous prospect"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span className="text-xs font-bold text-white px-1.5 tabular-nums font-mono">
-              {queue.length === 0
-                ? "0 / 0"
-                : `${safeIndex + 1} / ${queue.length}`}
-            </span>
-            <button
-              type="button"
-              onClick={() => stepLead(1)}
-              disabled={queue.length <= 1}
-              className="p-1 text-slate-300 hover:text-white disabled:opacity-35 cursor-pointer"
-              aria-label="Next prospect"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
+          <label className="inline-flex items-center gap-2 bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoAdvance}
+              onChange={(e) => setAutoAdvance(e.target.checked)}
+              className="accent-[#2DD4BF] w-3.5 h-3.5"
+            />
+            <span>Auto-Next</span>
+          </label>
         </div>
       </div>
 
-      {/* 3-SECOND AUTO-ADVANCE COUNTDOWN BANNER */}
-      {countdown !== null && (
-        <div className="bg-[#2DD4BF]/10 border border-[#2DD4BF]/40 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#2DD4BF] tabular-nums">
-            <span className="w-2 h-2 rounded-full bg-[#2DD4BF] animate-ping" />
-            <span>
-              Power Dialer advancing &amp; dialing next prospect in {countdown}
-              s...
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setCountdown(null)}
-            className="inline-flex items-center gap-1 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/12 text-white text-xs font-semibold px-3 py-1 rounded-lg cursor-pointer"
+      {/* =========================================================
+          MAIN 12-COL SOFTPHONE + LIVE NUCLEUS SCRIPT WORKBENCH
+          ========================================================= */}
+      {!currentLead ? (
+        <div className="bg-[#11151A] border border-white/8 rounded-2xl p-14 text-center space-y-3">
+          <p className="text-base font-bold text-white">
+            No dialable leads in this segment
+          </p>
+          <p className="text-xs text-slate-400 max-w-md mx-auto">
+            Import a CSV or switch your segment filter above to load numbers
+            into your Power Dialer queue.
+          </p>
+          <Link
+            href="/prospects"
+            className="inline-flex items-center gap-1.5 bg-[#2DD4BF] text-[#0B0D10] font-bold text-xs px-4 py-2 rounded-xl"
           >
-            <Pause className="w-3 h-3" />
-            <span>Pause</span>
-          </button>
-        </div>
-      )}
-
-      {/* EMPTY QUEUE GUARD */}
-      {!currentProspect ? (
-        <div className="bg-[#11151A] border border-white/8 rounded-2xl p-12 text-center space-y-3">
-          <p className="text-sm font-semibold text-white">
-            No callable prospects in this segment
-          </p>
-          <p className="text-xs text-slate-400">
-            Adjust your filter above, switch to{" "}
-            <Link href="/blitz" className="text-[#2DD4BF] hover:underline">
-              6-Channel AI Blitz
-            </Link>
-            , or import leads in{" "}
-            <Link href="/prospects" className="text-[#2DD4BF] hover:underline">
-              Prospects
-            </Link>
-            .
-          </p>
+            Go to Prospects →
+          </Link>
         </div>
       ) : (
-        <div className="space-y-4">
-          {/* MINIMALIST 2-LINE BUSINESS STRIP */}
-          <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-3.5 relative">
-            {/* LINE 1: Business + Contact + Carrier Badge + Caller ID + Call Action */}
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="space-y-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h1 className="text-xl font-bold tracking-tight text-white truncate">
-                    {currentProspect.company || currentProspect.name}
-                  </h1>
-                  {currentProspect.name &&
-                    currentProspect.name !== "(no name)" && (
-                      <span className="text-xs text-slate-400 font-medium">
-                        · {currentProspect.name}
-                      </span>
-                    )}
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold border ${
-                      currentProspect.lineType === "mobile" ||
-                      currentProspect.smsEligible
-                        ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-300"
-                        : "bg-amber-500/10 border-amber-500/35 text-amber-300"
-                    }`}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* LEFT 7 COLS: SOFTPHONE CONSOLE + KEYPAD + DISPOSITIONS */}
+          <div className="lg:col-span-7 space-y-5">
+            <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 sm:p-6 space-y-5">
+              {/* Lead Identity Strip */}
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-white/8">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono text-xs font-bold text-[#2DD4BF]">
+                      #{safeIdx + 1} / {dialQueue.length}
+                    </span>
+                    <h2 className="text-xl font-bold text-white">
+                      {currentLead.name}
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full bg-white/6 border border-white/10 font-mono text-[10px] uppercase text-slate-300">
+                      {currentLead.lineType}
+                      {currentLead.carrier ? ` · ${currentLead.carrier}` : ""}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    {currentLead.company} ·{" "}
+                    <span className="font-mono text-white font-semibold">
+                      {currentLead.phone}
+                    </span>{" "}
+                    {currentLead.address ? `· ${currentLead.address}` : ""}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveLeadDrawerId(currentLead.id)}
+                    className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/12 text-white text-xs font-semibold px-3 py-2 rounded-xl cursor-pointer"
                   >
-                    {currentProspect.lineType === "mobile" ||
-                    currentProspect.smsEligible
-                      ? "Mobile · Voice + SMS"
-                      : currentProspect.lineType === "unverified"
-                        ? "Unverified Line"
-                        : `${currentProspect.lineType.toUpperCase()} · Call + Social DM`}
-                  </span>
+                    <FileText className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                    <span>Lead Card &amp; Vault</span>
+                  </button>
+
+                  <div className="inline-flex items-center rounded-xl border border-white/10 bg-[#0B0D10] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveDialerIndex(
+                          (safeIdx - 1 + dialQueue.length) % dialQueue.length
+                        )
+                      }
+                      className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                      title="Previous lead"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveDialerIndex((safeIdx + 1) % dialQueue.length)
+                      }
+                      className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                      title="Next lead"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                <select
-                  value={selectedFromId}
-                  onChange={(e) => setSelectedFromId(e.target.value)}
-                  aria-label="Outbound rented cell line"
-                  className="bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-200 outline-none focus:border-[#2DD4BF] cursor-pointer tabular-nums"
-                >
-                  <option value="">
-                    From:{" "}
-                    {matchedOutboundLine?.phone || "(702) 800-5963"} (Local
-                    Match)
-                  </option>
-                  {poolNumbers.map((n) => (
-                    <option key={n.id} value={n.id}>
-                      From: {n.phone} ({n.dialsToday}/{n.dailyCap} today)
-                    </option>
-                  ))}
-                </select>
-
-                <div className="bg-[#0B0D10] border border-white/8 rounded-xl px-3.5 py-2 text-sm font-bold text-white tabular-nums font-mono">
-                  {currentProspect.phone}
-                </div>
-
-                {isCalling ? (
-                  <button
-                    type="button"
-                    onClick={handleEndCallOnly}
-                    className="inline-flex items-center gap-2 bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition-colors cursor-pointer tabular-nums shadow-sm"
-                  >
-                    <PhoneOff className="w-3.5 h-3.5" />
-                    <span>End Call · {formatTimer(callSeconds)}</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleStartCall(currentProspect.phone)}
-                    className="inline-flex items-center gap-2 bg-white hover:bg-slate-100 text-[#0B0D10] font-extrabold text-xs px-4 py-2.5 rounded-xl transition-colors cursor-pointer shadow-sm"
-                  >
-                    <Phone className="w-3.5 h-3.5" />
-                    <span>Call Lead</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* LINE 2: Website + Address + Rating + Lead Card Vault + Opening Hours */}
-            <div className="pt-2.5 border-t border-white/6 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-300">
-              {currentProspect.website ? (
-                <a
-                  href={`https://${currentProspect.website.replace(/^https?:\/\//i, "")}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-[#2DD4BF] hover:underline font-medium"
-                >
-                  <Globe className="w-3.5 h-3.5" />
-                  <span>{currentProspect.website}</span>
-                </a>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-slate-500">
-                  <Globe className="w-3.5 h-3.5" />
-                  <span>No website</span>
-                </span>
-              )}
-
-              {currentProspect.address && (
-                <span className="inline-flex items-center gap-1.5 text-slate-300">
-                  <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                  <span>{currentProspect.address}</span>
-                </span>
-              )}
-
-              <span className="inline-flex items-center gap-1 text-slate-200 tabular-nums">
-                <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
-                <strong className="font-semibold">
-                  {currentProspect.rating || "4.8"}
-                </strong>
-                <span className="text-slate-400">
-                  ({currentProspect.reviewCount || 0} reviews)
-                </span>
-              </span>
-
-              <div className="ml-auto flex items-center gap-2">
-                {/* Open Full Lead Card (Socials, Notes & Files) */}
-                <button
-                  type="button"
-                  onClick={() => setActiveLeadDrawerId(currentProspect.id)}
-                  className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 rounded-lg px-2.5 py-1 text-xs font-semibold text-[#2DD4BF] cursor-pointer"
-                >
-                  <FolderOpen className="w-3.5 h-3.5" />
-                  <span>
-                    Lead Card ({(currentProspect.attachments || []).length}{" "}
-                    files)
-                  </span>
-                </button>
-
-                {/* Opening Hours Dropdown */}
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setHoursOpen((v) => !v)}
-                    className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 rounded-lg px-2.5 py-1 text-xs text-slate-200 transition-colors cursor-pointer"
-                  >
-                    <Clock className="w-3.5 h-3.5 text-[#2DD4BF]" />
-                    <span>Hours</span>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
-                        hoursOpen ? "rotate-180" : ""
+              {/* Active Softphone Telemetry Box */}
+              <div className="bg-[#0B0D10] border border-white/10 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full ${
+                        callPhase === "in_call"
+                          ? "bg-[#2DD4BF] animate-ping"
+                          : callPhase === "ringing" ||
+                              callPhase === "connecting"
+                            ? "bg-amber-400 animate-pulse"
+                            : "bg-slate-600"
                       }`}
                     />
-                  </button>
-
-                  {hoursOpen && (
-                    <div className="absolute right-0 mt-2 z-20 w-64 bg-[#0B0D10] border border-white/12 rounded-xl p-3 shadow-2xl space-y-1.5">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF]">
-                        Business Hours
-                      </div>
-                      {(currentProspect.openingHours &&
-                      currentProspect.openingHours.length > 0
-                        ? currentProspect.openingHours
-                        : ["Mon–Fri: 8:00 AM – 6:00 PM", "Sat–Sun: Closed"]
-                      ).map((line, i) => (
-                        <div key={i} className="text-xs text-slate-300">
-                          {line}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* COLLAPSIBLE DRAWERS: Nucleus Script / Precision Keypad / Rented Cell Pool */}
-          {(scriptOpen || keypadOpen || poolOpen) && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              {scriptOpen && (
-                <div className="lg:col-span-6 bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-[#2DD4BF] flex items-center gap-1.5">
-                      <FileText className="w-3.5 h-3.5" />
-                      Live Offer Nucleus Script ({activeNucleus.businessName})
+                    <span className="font-mono text-xs font-bold uppercase tracking-wider text-slate-300">
+                      {callPhase === "idle"
+                        ? "Ready to Dial"
+                        : callPhase === "connecting"
+                          ? "Bridging Headset..."
+                          : callPhase === "ringing"
+                            ? "Ringing Prospect..."
+                            : callPhase === "in_call"
+                              ? "Live Dual-Channel Audio"
+                              : "Call Ended — Log Disposition"}
                     </span>
-                    <div className="flex items-center gap-3 text-[11px]">
-                      <Link
-                        href="/nucleus"
-                        className="text-[#2DD4BF] hover:underline font-semibold"
-                      >
-                        Edit DNA
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => setScriptOpen(false)}
-                        className="text-slate-400 hover:text-white cursor-pointer"
-                      >
-                        Hide
-                      </button>
-                    </div>
                   </div>
-
-                  <div className="space-y-2 text-xs">
-                    <div className="bg-[#0B0D10] border border-white/7 rounded-xl p-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
-                        1. Pattern-Interrupt Opener
-                      </span>
-                      <p className="text-slate-100 leading-relaxed">
-                        {nucleusScript.opener}
-                      </p>
-                    </div>
-                    <div className="bg-[#0B0D10] border border-white/7 rounded-xl p-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF] block mb-0.5">
-                        2. Value &amp; Proof Bridge
-                      </span>
-                      <p className="text-slate-200 leading-relaxed">
-                        {nucleusScript.pitch}
-                      </p>
-                    </div>
-                    <div className="bg-[#0B0D10] border border-emerald-500/25 rounded-xl p-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block mb-0.5">
-                        3. Low-Friction Close
-                      </span>
-                      <p className="text-white font-semibold">
-                        {nucleusScript.close}
-                      </p>
-                    </div>
+                  <div className="text-2xl font-mono font-bold text-white tabular-nums">
+                    {formatClock(elapsedSec)}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-400">
+                    Outbound Caller ID:{" "}
+                    <span className="text-[#2DD4BF]">
+                      {activeFromNumber ||
+                        matchedOutboundLine?.phone ||
+                        "(702) 800-5963"}
+                    </span>
+                    {dtmfSent ? ` · DTMF: ${dtmfSent}` : ""}
                   </div>
                 </div>
-              )}
 
-              {keypadOpen && (
-                <div className="lg:col-span-6 bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-white">
-                      Precision Keypad {isCalling ? "(DTMF Active)" : ""}
-                    </span>
+                {/* Primary Softphone Controls */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {callPhase === "idle" || callPhase === "ended" ? (
                     <button
                       type="button"
-                      onClick={() => setKeypadOpen(false)}
-                      className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                      onClick={handleStartCall}
+                      className="inline-flex items-center gap-2 bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold text-sm px-6 py-3 rounded-xl shadow-lg cursor-pointer"
                     >
-                      Hide
-                    </button>
-                  </div>
-
-                  <div className="bg-[#0B0D10] border border-white/8 rounded-xl px-3 py-2 flex items-center justify-between">
-                    <input
-                      type="tel"
-                      value={
-                        isCalling ? dtmfTrail || keypadNumber : keypadNumber
-                      }
-                      onChange={(e) => setKeypadOverride(e.target.value)}
-                      placeholder="(702) 555-0199"
-                      className="bg-transparent text-sm font-semibold text-white outline-none w-full tabular-nums font-mono"
-                    />
-                    {keypadNumber && !isCalling && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setKeypadOverride(keypadNumber.slice(0, -1))
-                        }
-                        className="text-slate-400 hover:text-white pl-2 cursor-pointer"
-                      >
-                        <Delete className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2">
-                    {KEYPAD_KEYS.map((k) => (
-                      <button
-                        key={k.digit}
-                        type="button"
-                        onClick={() => handleKeypadPress(k.digit)}
-                        className="bg-[#0B0D10] hover:bg-[#1A2027] border border-white/7 rounded-xl py-2 flex flex-col items-center justify-center transition-colors cursor-pointer"
-                      >
-                        <span className="text-sm font-semibold text-white tabular-nums">
-                          {k.digit}
-                        </span>
-                        <span className="text-[9px] text-slate-500 tracking-widest h-2.5">
-                          {k.sub}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-
-                  {isCalling ? (
-                    <button
-                      type="button"
-                      onClick={handleEndCallOnly}
-                      className="w-full bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs py-2.5 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                    >
-                      <PhoneOff className="w-3.5 h-3.5" />
-                      <span>End Call ({formatTimer(callSeconds)})</span>
+                      <Phone className="w-4 h-4" />
+                      <span>Dial Now</span>
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleStartCall(keypadNumber)}
-                      className="w-full bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold text-xs py-2.5 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                    >
-                      <Phone className="w-3.5 h-3.5" />
-                      <span>Call Number</span>
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {poolOpen && (
-                <div className="lg:col-span-12 bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="text-xs font-bold text-white">
-                        Rented Local Cell Pool &amp; Per-Line Daily Caps
-                      </span>
-                      <p className="text-[11px] text-slate-400">
-                        Matches prospect area codes automatically &amp; rests
-                        lines at their daily cap to prevent Spam Likely flags.
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
+                    <>
                       <button
                         type="button"
-                        onClick={resetDailyPoolCounts}
-                        className="bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-xs text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer"
+                        onClick={handleToggleMute}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                          isMuted
+                            ? "bg-amber-500/20 border-amber-500/45 text-amber-300"
+                            : "bg-[#11151A] border-white/12 text-white hover:bg-[#1A2027]"
+                        }`}
                       >
-                        Reset Day
+                        {isMuted ? (
+                          <MicOff className="w-4 h-4" />
+                        ) : (
+                          <Mic className="w-4 h-4 text-[#2DD4BF]" />
+                        )}
+                        <span>{isMuted ? "Muted" : "Mute"}</span>
                       </button>
-                      <Link
-                        href="/settings"
-                        className="text-xs font-semibold text-[#2DD4BF] hover:underline"
-                      >
-                        Manage pool →
-                      </Link>
-                    </div>
-                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                    {poolNumbers.map((num) => (
-                      <div
-                        key={num.id}
-                        className="bg-[#0B0D10] border border-white/8 rounded-xl p-3 space-y-2"
+                      <button
+                        type="button"
+                        onClick={handleVoicemailDrop}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-xs font-bold cursor-pointer"
+                        title="Drop pre-recorded voicemail & advance"
                       >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-white tabular-nums font-mono">
-                            {num.phone}
-                          </span>
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#2DD4BF]/10 text-[#2DD4BF] font-semibold">
-                            {num.status}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
-                          <span>
-                            Today: {num.dialsToday} / {num.dailyCap}
-                          </span>
-                          <label className="inline-flex items-center gap-1 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={num.inPool}
-                              onChange={(e) =>
-                                updatePoolNumber(num.id, {
-                                  inPool: e.target.checked,
-                                })
-                              }
-                              className="accent-[#2DD4BF] rounded"
-                            />
-                            <span>In pool</span>
-                          </label>
-                        </div>
-                      </div>
+                        <Voicemail className="w-4 h-4" />
+                        <span>VM Drop</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleHangup}
+                        className="inline-flex items-center gap-1.5 bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs px-4 py-2.5 rounded-xl cursor-pointer"
+                      >
+                        <PhoneOff className="w-4 h-4" />
+                        <span>Hang Up</span>
+                      </button>
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowKeypad((v) => !v)}
+                    className="p-2.5 rounded-xl bg-[#11151A] hover:bg-[#1A2027] border border-white/12 text-slate-300 cursor-pointer"
+                    title="Toggle DTMF Keypad"
+                  >
+                    <Hash className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Collapsible DTMF Keypad */}
+              {showKeypad && (
+                <div className="bg-[#0B0D10] border border-white/10 rounded-2xl p-4">
+                  <div className="flex items-center justify-between mb-2.5 text-[11px] font-mono text-slate-400">
+                    <span>IVR / Extension DTMF Tones</span>
+                    <span>{dtmfSent || "Press keys to send tone"}</span>
+                  </div>
+                  <div className="grid grid-cols-6 sm:grid-cols-12 gap-1.5">
+                    {DTMF_KEYS.map((digit) => (
+                      <button
+                        key={digit}
+                        type="button"
+                        onClick={() => handleSendDigit(digit)}
+                        className="py-2 rounded-lg bg-[#11151A] hover:bg-[#2DD4BF]/20 border border-white/10 text-sm font-mono font-bold text-white cursor-pointer"
+                      >
+                        {digit}
+                      </button>
                     ))}
                   </div>
                 </div>
               )}
-            </div>
-          )}
 
-          {/* BOTTOM WORKSPACE: Dispositions + 1-Click Channel Waterfall + Queue */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            {/* Left 7 Cols: Dispositions & 6-Channel Waterfall */}
-            <div className="lg:col-span-7 bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-white">
-                  Call Outcome &amp; 1-Click Channel Waterfall
-                </h2>
+              {/* Call Discovery Notes + Direct SMS / Blitz Waterfall Bar */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Live Call Notes (Auto-Syncs to Supabase Lead Card)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    {currentLead.lineType !== "landline" && (
+                      <button
+                        type="button"
+                        onClick={openQuickSmsDrawer}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#2DD4BF] hover:underline cursor-pointer"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>1-Click Twilio SMS</span>
+                      </button>
+                    )}
 
-                {/* 1-Click Drop to AI Blitz Studio */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(currentProspect.smsEligible ||
-                    currentProspect.lineType === "mobile") && (
                     <button
                       type="button"
-                      onClick={() => handleDropToBlitz("sms")}
-                      className="inline-flex items-center gap-1 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 px-2.5 py-1 rounded-lg cursor-pointer"
+                      onClick={() => router.push("/blitz")}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300 hover:underline cursor-pointer"
                     >
-                      <Zap className="w-3 h-3" />
-                      <span>SMS Blitz</span>
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>Waterfall → 6-Channel Blitz</span>
                     </button>
-                  )}
-
-                  {currentProspect.socials?.instagram && (
-                    <button
-                      type="button"
-                      onClick={() => handleDropToBlitz("instagram")}
-                      className="inline-flex items-center gap-1 bg-pink-500/15 hover:bg-pink-500/25 border border-pink-500/30 text-[11px] font-bold text-pink-300 px-2.5 py-1 rounded-lg cursor-pointer"
-                    >
-                      <AtSign className="w-3 h-3" />
-                      <span>IG Blitz</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => handleDropToBlitz("whatsapp")}
-                    className="inline-flex items-center gap-1 bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/30 text-[11px] font-bold text-teal-200 px-2.5 py-1 rounded-lg cursor-pointer"
-                  >
-                    <MessageSquare className="w-3 h-3" />
-                    <span>WhatsApp</span>
-                  </button>
-
-                  {currentProspect.email && (
-                    <button
-                      type="button"
-                      onClick={() => handleDropToBlitz("email")}
-                      className="inline-flex items-center gap-1 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-[11px] font-bold text-sky-300 px-2.5 py-1 rounded-lg cursor-pointer"
-                    >
-                      <Mail className="w-3 h-3" />
-                      <span>Email Blitz</span>
-                    </button>
-                  )}
+                  </div>
                 </div>
-              </div>
 
-              <textarea
-                rows={3}
-                value={callNotes}
-                onChange={(e) => setCallNotes(e.target.value)}
-                placeholder="Type quick call notes or objection details before logging disposition (Keys [1]–[4] supported)..."
-                className="w-full bg-[#0B0D10] border border-white/8 rounded-xl p-3 text-xs text-white placeholder-slate-500 outline-none focus:border-[#2DD4BF]"
-              />
-
-              {/* Primary [1]-[4] Dispositions */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {QUICK_OUTCOMES.map((item) => (
-                  <button
-                    key={item.outcome}
-                    type="button"
-                    onClick={() => handleDisposition(item.outcome)}
-                    className={`border rounded-xl px-3 py-2.5 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${item.accent}`}
-                  >
-                    <span>{item.label}</span>
-                    <span className="text-[10px] opacity-75 font-mono">
-                      [{item.key}]
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              {/* Secondary Outcomes */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                {SECONDARY_OUTCOMES.map((outcome) => (
-                  <button
-                    key={outcome}
-                    type="button"
-                    onClick={() => handleDisposition(outcome)}
-                    className="bg-[#0B0D10] hover:bg-[#1A2027] border border-white/8 text-slate-300 hover:text-white text-[11px] font-medium px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
-                  >
-                    {outcome}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Right 5 Cols: Pinned Lead Notes & Up Next Queue */}
-            <div className="lg:col-span-5 space-y-4">
-              <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white">
-                    Pinned Lead Card Notes
-                  </span>
-                  <span className="text-[11px] text-slate-400 tabular-nums">
-                    {currentProspect.dials} prior dials
-                  </span>
-                </div>
                 <textarea
                   rows={3}
-                  value={currentProspect.notes}
-                  onChange={(e) =>
-                    updateProspect(currentProspect.id, {
-                      notes: e.target.value,
-                    })
-                  }
-                  placeholder="Persistent context synced with Lead Card & AI Blitz..."
-                  className="w-full bg-[#0B0D10] border border-white/7 rounded-xl p-3 text-xs text-slate-200 outline-none focus:border-[#2DD4BF]"
+                  value={callNotes}
+                  onChange={(e) => setCallNotes(e.target.value)}
+                  placeholder={`Type live discovery notes for ${currentLead.name} (budget, timeline, roof/ad volume, objections)...`}
+                  className="w-full bg-[#0B0D10] border border-white/10 rounded-xl p-3 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF]"
                 />
               </div>
 
-              <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-2.5">
+              {/* Collapsible 1-Click Direct Twilio SMS Box */}
+              {showSmsBox && (
+                <form
+                  onSubmit={handleSendDirectTwilioSms}
+                  className="bg-[#0B0D10] border border-[#2DD4BF]/35 rounded-2xl p-4 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between text-[11px] font-mono">
+                    <span className="text-[#2DD4BF] font-bold uppercase">
+                      Direct Twilio SMS → {currentLead.phone}
+                    </span>
+                    <span className="text-slate-400">
+                      {smsDraft.length}/160 chars
+                    </span>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={smsDraft}
+                    onChange={(e) => setSmsDraft(e.target.value)}
+                    className="w-full bg-[#11151A] border border-white/10 rounded-xl p-2.5 text-xs text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowSmsBox(false)}
+                      className="px-3 py-1.5 text-xs text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSendingSms || !smsDraft.trim()}
+                      className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-45 text-[#0B0D10] font-bold text-xs px-4 py-1.5 rounded-lg cursor-pointer"
+                    >
+                      {isSendingSms ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Send className="w-3.5 h-3.5" />
+                      )}
+                      <span>Send SMS Now</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Primary [1]-[4] Dispositions */}
+              <div className="space-y-2.5 pt-1">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white">
-                    Up Next in Queue
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                    1-Click Dispositions (Press Keyboard [1]–[4])
                   </span>
-                  <span className="text-[11px] text-slate-400 tabular-nums">
-                    {queue.length} loaded
+                  <button
+                    type="button"
+                    onClick={advanceToNextLead}
+                    className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                    <span>Skip Lead</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {QUICK_DISPOSITIONS.map((d) => (
+                    <button
+                      key={d.outcome}
+                      type="button"
+                      onClick={() => handleRecordOutcome(d.outcome)}
+                      className={`rounded-xl px-3 py-2.5 border text-left transition-colors cursor-pointer ${d.toneClass}`}
+                    >
+                      <div className="font-mono text-[10px] opacity-75">
+                        [{d.keyHint}]
+                      </div>
+                      <div className="text-xs font-bold mt-0.5">{d.label}</div>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  {SECONDARY_OUTCOMES.map((outcome) => (
+                    <button
+                      key={outcome}
+                      type="button"
+                      onClick={() => handleRecordOutcome(outcome)}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#0B0D10] hover:bg-[#1A2027] border border-white/8 text-[11px] font-medium text-slate-300 cursor-pointer"
+                    >
+                      {outcome}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* RIGHT 5 COLS: LIVE OFFER NUCLEUS VOICE PLAYBOOK + UPCOMING QUEUE */}
+          <div className="lg:col-span-5 space-y-5">
+            {/* Dynamic Offer Nucleus Call Script */}
+            <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                  <BrainCircuit className="w-3.5 h-3.5" />
+                  Offer Nucleus Live Talk Track
+                </span>
+                <Link
+                  href="/nucleus"
+                  className="text-[11px] text-[#2DD4BF] hover:underline font-semibold"
+                >
+                  Tune Nucleus →
+                </Link>
+              </div>
+
+              <div className="bg-[#0B0D10] border border-white/8 rounded-xl p-3.5 space-y-2 text-xs leading-relaxed">
+                <div className="font-mono text-[10px] uppercase text-[#2DD4BF] font-bold">
+                  1. Pattern-Interrupt Opener ({activeNucleus.brandTone})
+                </div>
+                <p className="text-slate-200">
+                  &ldquo;Hey <strong className="text-white">{firstName}</strong>
+                  , it&rsquo;s{" "}
+                  <strong className="text-white">
+                    {goals.repName.split(" ")[0] || "Arnold"}
+                  </strong>{" "}
+                  calling on a local line — caught you right in the middle of
+                  something at{" "}
+                  <strong className="text-white">{currentLead.company}</strong>,
+                  or got 25 seconds so I can tell you why I rang?&rdquo;
+                </p>
+              </div>
+
+              <div className="bg-[#0B0D10] border border-white/8 rounded-xl p-3.5 space-y-2 text-xs leading-relaxed">
+                <div className="font-mono text-[10px] uppercase text-[#2DD4BF] font-bold">
+                  2. Pain → Core Offer + Proof
+                </div>
+                <p className="text-slate-200">
+                  &ldquo;Most{" "}
+                  <span className="text-white">{activeNucleus.niche}</span>{" "}
+                  teams we talk to lose warm deals to{" "}
+                  <span className="text-amber-300">
+                    {activeNucleus.painPointSolved.toLowerCase()}
                   </span>
+                  . We install{" "}
+                  <strong className="text-white">
+                    {activeNucleus.coreOffer}
+                  </strong>{" "}
+                  — our latest cell hit{" "}
+                  <span className="text-[#2DD4BF]">
+                    {activeNucleus.proofPoint}
+                  </span>
+                  .&rdquo;
+                </p>
+              </div>
+
+              <div className="bg-[#0B0D10] border border-white/8 rounded-xl p-3.5 space-y-2 text-xs leading-relaxed">
+                <div className="font-mono text-[10px] uppercase text-[#2DD4BF] font-bold">
+                  3. Low-Friction Calendar Close
                 </div>
-                <div className="divide-y divide-white/6 max-h-48 overflow-y-auto">
-                  {queue.slice(0, 8).map((item, idx) => {
-                    const active = idx === safeIndex;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setActiveDialerIndex(idx)}
-                        className={`w-full py-2 px-2.5 text-left flex items-center justify-between gap-2 rounded-lg transition-colors cursor-pointer ${
-                          active
-                            ? "bg-[#1A2027] text-white"
-                            : "hover:bg-white/3 text-slate-300"
-                        }`}
-                      >
-                        <div className="truncate">
-                          <span className="text-xs font-semibold">
-                            {item.company}
-                          </span>
-                          <span className="text-[11px] text-slate-400 ml-1.5">
-                            {item.name !== "(no name)" ? item.name : ""}
-                          </span>
-                        </div>
-                        <span className="text-[11px] text-slate-400 tabular-nums font-mono shrink-0">
-                          {item.phone}
-                        </span>
-                      </button>
-                    );
-                  })}
+                <p className="text-slate-200">
+                  &ldquo;{activeNucleus.ctaQuestion}&rdquo;
+                </p>
+                <p className="font-mono text-[10px] text-slate-400">
+                  Booking URL: {activeNucleus.bookingLink}
+                </p>
+              </div>
+
+              {currentLead.notes && (
+                <div className="bg-[#2DD4BF]/8 border border-[#2DD4BF]/25 rounded-xl p-3 text-xs space-y-1">
+                  <div className="font-mono text-[10px] font-bold uppercase text-[#2DD4BF] inline-flex items-center gap-1">
+                    <Sparkles className="w-3 h-3" />
+                    Pinned Lead Card Context
+                  </div>
+                  <p className="text-slate-200 whitespace-pre-line">
+                    {currentLead.notes}
+                  </p>
                 </div>
+              )}
+            </div>
+
+            {/* Upcoming Queue Preview */}
+            <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                <span className="text-white font-bold uppercase">
+                  Up Next in Queue
+                </span>
+                <span>{dialQueue.length} total</span>
+              </div>
+
+              <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                {dialQueue.slice(0, 12).map((item, idx) => {
+                  const active = idx === safeIdx;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveDialerIndex(idx)}
+                      className={`w-full text-left rounded-xl px-3 py-2 border flex items-center justify-between text-xs transition-colors cursor-pointer ${
+                        active
+                          ? "bg-[#2DD4BF]/12 border-[#2DD4BF]/45 text-white"
+                          : "bg-[#0B0D10] border-white/6 text-slate-300 hover:border-white/15"
+                      }`}
+                    >
+                      <div className="truncate pr-2">
+                        <span className="font-semibold">{item.name}</span>{" "}
+                        <span className="text-slate-500">· {item.company}</span>
+                      </div>
+                      <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                        {item.phone}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="pt-1 flex items-center justify-between text-[10px] font-mono text-slate-500">
+                <span className="inline-flex items-center gap-1">
+                  <ShieldCheck className="w-3 h-3 text-[#2DD4BF]" />
+                  Local Presence Rotation Active
+                </span>
+                <span className="inline-flex items-center gap-1 text-[#2DD4BF]">
+                  <CheckCircle2 className="w-3 h-3" />
+                  Cloud Call Logs Synced
+                </span>
               </div>
             </div>
           </div>
         </div>
       )}
-
-      <LeadDetailDrawer />
     </div>
   );
 }
