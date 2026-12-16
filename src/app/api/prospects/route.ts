@@ -1,0 +1,626 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+
+export const dynamic = "force-dynamic";
+
+const ALLOWED_LINE_TYPES = new Set([
+  "unverified",
+  "mobile",
+  "landline",
+  "voip",
+  "toll_free",
+  "invalid",
+  "unknown",
+]);
+
+function getSupabaseEnv() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+  const anonKey =
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    "";
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  return { url, anonKey, serviceKey };
+}
+
+async function resolveAuthenticatedClient(req: NextRequest): Promise<{
+  db: SupabaseClient | null;
+  userId: string | null;
+  error?: string;
+}> {
+  const { url, anonKey, serviceKey } = getSupabaseEnv();
+  if (!url || (!anonKey && !serviceKey)) {
+    return {
+      db: null,
+      userId: null,
+      error: "Supabase environment variables are not configured.",
+    };
+  }
+
+  const authHeader = req.headers.get("authorization") || "";
+  const token = authHeader.startsWith("Bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
+
+  if (!token) {
+    return { db: null, userId: null, error: "Missing Bearer token." };
+  }
+
+  const verifyClient = createClient(url, serviceKey || anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const {
+    data: { user },
+    error: authError,
+  } = await verifyClient.auth.getUser(token);
+
+  if (authError || !user) {
+    return {
+      db: null,
+      userId: null,
+      error: authError?.message || "Invalid or expired session.",
+    };
+  }
+
+  const db = serviceKey
+    ? verifyClient
+    : createClient(url, anonKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: { headers: { Authorization: `Bearer ${token}` } },
+      });
+
+  return { db, userId: user.id };
+}
+
+function normalizeE164(raw: string): string | null {
+  const digits = (raw || "").replace(/\D/g, "");
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits.startsWith("1")) return `+${digits}`;
+  if (digits.length >= 11 && digits.length <= 15) return `+${digits}`;
+  return null;
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    value
+  );
+}
+
+async function verifyWorkspaceOwnership(
+  db: SupabaseClient,
+  workspaceId: string,
+  userId: string
+): Promise<boolean> {
+  if (!isUuid(workspaceId)) return false;
+  const { data } = await db
+    .from("living_cells")
+    .select("id")
+    .eq("id", workspaceId)
+    .eq("owner_id", userId)
+    .maybeSingle();
+  return Boolean(data?.id);
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return "0 KB";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function mapDbRowToUiProspect(
+  row: Record<string, unknown>,
+  notes: Array<Record<string, unknown>> = [],
+  files: Array<Record<string, unknown>> = []
+) {
+  const socials = (row.socials as Record<string, string> | null) || {};
+  return {
+    id: String(row.id),
+    clientRefId: row.client_ref_id ? String(row.client_ref_id) : undefined,
+    workspaceId: String(row.workspace_id),
+    name: String(row.name || "(no name)"),
+    company: String(row.company || "Local Business"),
+    phone: String(row.phone || ""),
+    email: String(row.email || ""),
+    website: String(row.website || ""),
+    address: String(row.address || ""),
+    rating: String(row.rating || "4.8"),
+    reviewCount: Number(row.review_count ?? 24),
+    openingHours: ["Mon–Fri: 8:00 AM – 6:00 PM"],
+    status: String(row.status || "New"),
+    campaign: String(row.campaign || "Not added"),
+    listName: String(row.list_name || "Main List"),
+    nextStep: String(row.next_step || "Initial outreach"),
+    owner: String(row.rep_owner || "Arnold"),
+    lastCallAt: String(row.last_call_at || "-"),
+    lastCallOutcome: String(row.last_call_outcome || "No dials yet"),
+    dials: Number(row.dials ?? 0),
+    notes: String(row.notes || ""),
+    tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
+    lineType: ALLOWED_LINE_TYPES.has(String(row.line_type))
+      ? String(row.line_type)
+      : "unverified",
+    smsEligible: Boolean(row.sms_eligible),
+    carrier: String(row.carrier || ""),
+    validatedAt: row.phone_validated_at
+      ? String(row.phone_validated_at)
+      : undefined,
+    socials: {
+      instagram: socials.instagram || undefined,
+      facebook: socials.facebook || undefined,
+      tiktok: socials.tiktok || undefined,
+      whatsapp: socials.whatsapp || undefined,
+    },
+    noteHistory: notes.map((n) => ({
+      id: String(n.id),
+      text: String(n.body || ""),
+      channel: String(n.channel || "Note"),
+      author: String(n.author || "Arnold"),
+      pinned: Boolean(n.pinned),
+      createdAt: n.created_at
+        ? new Date(String(n.created_at)).toLocaleString([], {
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          })
+        : "Today",
+    })),
+    attachments: files.map((f) => ({
+      id: String(f.id),
+      name: String(f.file_name || "Attachment"),
+      type: String(f.mime_type || "application/octet-stream"),
+      sizeLabel: formatBytes(Number(f.size_bytes || 0)),
+      dataUrl: String(f.public_or_signed_url || ""),
+      storagePath: String(f.storage_path || ""),
+      uploadedAt: f.created_at
+        ? new Date(String(f.created_at)).toLocaleDateString([], {
+            month: "short",
+            day: "numeric",
+          })
+        : "Saved",
+    })),
+  };
+}
+
+// ----------------------------------------------------------------------------
+// GET /api/prospects?workspaceId=<uuid>
+// Returns prospects + noteHistory + signed file vault URLs for active Cell
+// (or across all user Cells if workspaceId is omitted).
+// ----------------------------------------------------------------------------
+export async function GET(req: NextRequest) {
+  const { db, userId, error } = await resolveAuthenticatedClient(req);
+  if (!db || !userId) {
+    return NextResponse.json(
+      { ok: false, unauthenticated: true, error: error || "Unauthorized" },
+      { status: 401 }
+    );
+  }
+
+  const workspaceId = req.nextUrl.searchParams.get("workspaceId") || "";
+
+  let query = db
+    .from("cell_prospects")
+    .select("*")
+    .eq("owner_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(2000);
+
+  if (workspaceId && isUuid(workspaceId)) {
+    query = query.eq("workspace_id", workspaceId);
+  }
+
+  const { data: rows, error: rowsErr } = await query;
+  if (rowsErr) {
+    return NextResponse.json(
+      { ok: false, error: rowsErr.message },
+      { status: 500 }
+    );
+  }
+
+  const prospectRows = rows || [];
+  if (prospectRows.length === 0) {
+    return NextResponse.json({ ok: true, prospects: [] });
+  }
+
+  const prospectIds = prospectRows.map((r) => String(r.id));
+
+  const [{ data: noteRows }, { data: fileRows }] = await Promise.all([
+    db
+      .from("cell_prospect_notes")
+      .select("*")
+      .eq("owner_id", userId)
+      .in("prospect_id", prospectIds)
+      .order("created_at", { ascending: false }),
+    db
+      .from("cell_prospect_files")
+      .select("*")
+      .eq("owner_id", userId)
+      .in("prospect_id", prospectIds)
+      .order("created_at", { ascending: false }),
+  ]);
+
+  // Refresh 7-day signed URLs for stored files so drawer previews always open cleanly
+  const refreshedFiles: Array<Record<string, unknown>> = [];
+  for (const f of fileRows || []) {
+    let signedUrl = String(f.public_or_signed_url || "");
+    if (f.storage_path) {
+      const { data: signed } = await db.storage
+        .from("lead-files")
+        .createSignedUrl(String(f.storage_path), 60 * 60 * 24 * 7);
+      if (signed?.signedUrl) {
+        signedUrl = signed.signedUrl;
+      }
+    }
+    refreshedFiles.push({
+      ...f,
+      public_or_signed_url: signedUrl,
+    });
+  }
+
+  const notesByProspect = new Map<string, Array<Record<string, unknown>>>();
+  for (const n of noteRows || []) {
+    const pid = String(n.prospect_id);
+    const list = notesByProspect.get(pid) || [];
+    list.push(n);
+    notesByProspect.set(pid, list);
+  }
+
+  const filesByProspect = new Map<string, Array<Record<string, unknown>>>();
+  for (const f of refreshedFiles) {
+    const pid = String(f.prospect_id);
+    const list = filesByProspect.get(pid) || [];
+    list.push(f);
+    filesByProspect.set(pid, list);
+  }
+
+  const prospects = prospectRows.map((row) =>
+    mapDbRowToUiProspect(
+      row,
+      notesByProspect.get(String(row.id)) || [],
+      filesByProspect.get(String(row.id)) || []
+    )
+  );
+
+  return NextResponse.json({ ok: true, prospects });
+}
+
+// ----------------------------------------------------------------------------
+// POST /api/prospects
+// Supports:
+//  1) Single lead or bulk CSV batch upsert: { workspaceId, prospects: [...] }
+//  2) Appending a timestamped Lead Card note: { action: "add_note", workspaceId, prospectId, text, channel, author, pinned }
+// ----------------------------------------------------------------------------
+export async function POST(req: NextRequest) {
+  const { db, userId, error } = await resolveAuthenticatedClient(req);
+  if (!db || !userId) {
+    return NextResponse.json(
+      { ok: false, error: error || "Unauthorized" },
+      { status: 401 }
+    );
+  }
+
+  const body = await req.json().catch(() => ({}));
+  const workspaceId = String(body.workspaceId || "").trim();
+
+  if (!(await verifyWorkspaceOwnership(db, workspaceId, userId))) {
+    return NextResponse.json(
+      { ok: false, error: "Valid workspaceId owned by user is required." },
+      { status: 400 }
+    );
+  }
+
+  // Branch A: Append a timestamped note to cell_prospect_notes
+  if (body.action === "add_note") {
+    const prospectId = String(body.prospectId || "").trim();
+    const noteText = String(body.text || body.body || "").trim();
+    if (!isUuid(prospectId) || !noteText) {
+      return NextResponse.json(
+        { ok: false, error: "Valid UUID prospectId and note text required." },
+        { status: 400 }
+      );
+    }
+
+    const { data: insertedNote, error: noteErr } = await db
+      .from("cell_prospect_notes")
+      .insert({
+        workspace_id: workspaceId,
+        prospect_id: prospectId,
+        owner_id: userId,
+        author: String(body.author || "Arnold"),
+        channel: String(body.channel || "Note"),
+        body: noteText,
+        pinned: Boolean(body.pinned),
+      })
+      .select("*")
+      .single();
+
+    if (noteErr) {
+      return NextResponse.json(
+        { ok: false, error: noteErr.message },
+        { status: 500 }
+      );
+    }
+
+    // Also mirror latest note summary onto parent prospect row
+    await db
+      .from("cell_prospects")
+      .update({ notes: noteText })
+      .eq("id", prospectId)
+      .eq("owner_id", userId);
+
+    return NextResponse.json({ ok: true, note: insertedNote });
+  }
+
+  // Branch B: Single prospect or batch CSV upsert
+  const incomingList: Array<Record<string, unknown>> = Array.isArray(
+    body.prospects
+  )
+    ? body.prospects
+    : body.prospect
+      ? [body.prospect]
+      : [body];
+
+  if (incomingList.length === 0) {
+    return NextResponse.json(
+      { ok: false, error: "No prospect records provided." },
+      { status: 400 }
+    );
+  }
+
+  const rowsToUpsert = incomingList.map((item, idx) => {
+    const rawPhone = String(item.phone || "");
+    const lineTypeRaw = String(item.lineType || item.line_type || "unverified");
+    const lineType = ALLOWED_LINE_TYPES.has(lineTypeRaw)
+      ? lineTypeRaw
+      : "unverified";
+    const socialsObj =
+      (item.socials as Record<string, string> | undefined) || {};
+    const rawClientRef = item.clientRefId || item.client_ref_id || item.id;
+    const clientRefId =
+      rawClientRef && !isUuid(String(rawClientRef))
+        ? String(rawClientRef)
+        : `ref-${Date.now()}-${idx}`;
+
+    return {
+      ...(item.id && isUuid(String(item.id)) ? { id: String(item.id) } : {}),
+      workspace_id: workspaceId,
+      owner_id: userId,
+      client_ref_id: clientRefId,
+      name: String(item.name || "(no name)").trim(),
+      company: String(item.company || "Local Business").trim(),
+      phone: rawPhone,
+      phone_e164: normalizeE164(rawPhone),
+      line_type: lineType,
+      sms_eligible: Boolean(item.smsEligible ?? item.sms_eligible ?? false),
+      carrier: String(item.carrier || ""),
+      phone_validated_at:
+        item.validatedAt || item.phone_validated_at || null,
+      email: String(item.email || "").trim(),
+      website: String(item.website || "").trim(),
+      address: String(item.address || "").trim(),
+      rating: String(item.rating || "4.8"),
+      review_count: Number(item.reviewCount ?? item.review_count ?? 24),
+      socials: {
+        instagram: socialsObj.instagram || "",
+        facebook: socialsObj.facebook || "",
+        tiktok: socialsObj.tiktok || "",
+        whatsapp: socialsObj.whatsapp || "",
+      },
+      status: String(item.status || "New"),
+      campaign: String(item.campaign || "Not added"),
+      list_name: String(item.listName || item.list_name || "Main List"),
+      next_step: String(item.nextStep || item.next_step || "Initial outreach"),
+      rep_owner: String(item.owner || item.rep_owner || "Arnold"),
+      last_call_at: String(item.lastCallAt || item.last_call_at || "-"),
+      last_call_outcome: String(
+        item.lastCallOutcome || item.last_call_outcome || "No dials yet"
+      ),
+      dials: Number(item.dials ?? 0),
+      notes: String(item.notes || ""),
+      tags: Array.isArray(item.tags) ? item.tags : [],
+    };
+  });
+
+  const { data: savedRows, error: upsertErr } = await db
+    .from("cell_prospects")
+    .upsert(rowsToUpsert, { onConflict: "workspace_id,client_ref_id" })
+    .select("*");
+
+  if (upsertErr) {
+    return NextResponse.json(
+      { ok: false, error: upsertErr.message },
+      { status: 500 }
+    );
+  }
+
+  const mapped = (savedRows || []).map((r) => mapDbRowToUiProspect(r));
+  return NextResponse.json({
+    ok: true,
+    count: mapped.length,
+    prospects: mapped,
+  });
+}
+
+// ----------------------------------------------------------------------------
+// PATCH /api/prospects
+// Updates single prospect fields or batch verification carrier results
+// ----------------------------------------------------------------------------
+export async function PATCH(req: NextRequest) {
+  const { db, userId, error } = await resolveAuthenticatedClient(req);
+  if (!db || !userId) {
+    return NextResponse.json(
+      { ok: false, error: error || "Unauthorized" },
+      { status: 401 }
+    );
+  }
+
+  const body = await req.json().catch(() => ({}));
+
+  // Optional batch carrier verification sync: { updates: [{ id, lineType, smsEligible, carrier, validatedAt, status }] }
+  if (Array.isArray(body.updates)) {
+    let updatedCount = 0;
+    for (const u of body.updates) {
+      const pid = String(u.id || "");
+      if (!isUuid(pid)) continue;
+      const patch: Record<string, unknown> = {};
+      if (u.lineType && ALLOWED_LINE_TYPES.has(String(u.lineType))) {
+        patch.line_type = String(u.lineType);
+      }
+      if (typeof u.smsEligible === "boolean") {
+        patch.sms_eligible = u.smsEligible;
+      }
+      if (typeof u.carrier === "string") {
+        patch.carrier = u.carrier;
+      }
+      if (u.validatedAt) {
+        patch.phone_validated_at = u.validatedAt;
+      }
+      if (typeof u.status === "string") {
+        patch.status = u.status;
+      }
+      if (Object.keys(patch).length > 0) {
+        const { error: uErr } = await db
+          .from("cell_prospects")
+          .update(patch)
+          .eq("id", pid)
+          .eq("owner_id", userId);
+        if (!uErr) updatedCount++;
+      }
+    }
+    return NextResponse.json({ ok: true, updatedCount });
+  }
+
+  const id = String(body.id || body.prospectId || "").trim();
+  if (!isUuid(id)) {
+    return NextResponse.json(
+      { ok: false, error: "Valid UUID prospect id is required." },
+      { status: 400 }
+    );
+  }
+
+  const patch: Record<string, unknown> = {};
+  if (typeof body.name === "string") patch.name = body.name.trim();
+  if (typeof body.company === "string") patch.company = body.company.trim();
+  if (typeof body.phone === "string") {
+    patch.phone = body.phone;
+    patch.phone_e164 = normalizeE164(body.phone);
+  }
+  if (typeof body.email === "string") patch.email = body.email.trim();
+  if (typeof body.website === "string") patch.website = body.website.trim();
+  if (typeof body.address === "string") patch.address = body.address.trim();
+  if (typeof body.status === "string") patch.status = body.status;
+  if (typeof body.campaign === "string") patch.campaign = body.campaign;
+  if (typeof body.listName === "string") patch.list_name = body.listName;
+  if (typeof body.nextStep === "string") patch.next_step = body.nextStep;
+  if (typeof body.owner === "string") patch.rep_owner = body.owner;
+  if (typeof body.lastCallAt === "string") patch.last_call_at = body.lastCallAt;
+  if (typeof body.lastCallOutcome === "string") {
+    patch.last_call_outcome = body.lastCallOutcome;
+  }
+  if (typeof body.dials === "number") patch.dials = body.dials;
+  if (typeof body.notes === "string") patch.notes = body.notes;
+  if (Array.isArray(body.tags)) patch.tags = body.tags;
+  if (body.socials && typeof body.socials === "object") {
+    patch.socials = body.socials;
+  }
+  if (body.lineType && ALLOWED_LINE_TYPES.has(String(body.lineType))) {
+    patch.line_type = String(body.lineType);
+  }
+  if (typeof body.smsEligible === "boolean") {
+    patch.sms_eligible = body.smsEligible;
+  }
+  if (typeof body.carrier === "string") patch.carrier = body.carrier;
+  if (body.validatedAt) patch.phone_validated_at = body.validatedAt;
+
+  const { data: updated, error: updateErr } = await db
+    .from("cell_prospects")
+    .update(patch)
+    .eq("id", id)
+    .eq("owner_id", userId)
+    .select("*")
+    .single();
+
+  if (updateErr) {
+    return NextResponse.json(
+      { ok: false, error: updateErr.message },
+      { status: 500 }
+    );
+  }
+
+  return NextResponse.json({
+    ok: true,
+    prospect: mapDbRowToUiProspect(updated),
+  });
+}
+
+// ----------------------------------------------------------------------------
+// DELETE /api/prospects
+// Accepts JSON { ids: string[] } or query ?ids=uuid1,uuid2
+// ----------------------------------------------------------------------------
+export async function DELETE(req: NextRequest) {
+  const { db, userId, error } = await resolveAuthenticatedClient(req);
+  if (!db || !userId) {
+    return NextResponse.json(
+      { ok: false, error: error || "Unauthorized" },
+      { status: 401 }
+    );
+  }
+
+  const queryIds = (req.nextUrl.searchParams.get("ids") || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(isUuid);
+
+  let bodyIds: string[] = [];
+  if (queryIds.length === 0) {
+    const body = await req.json().catch(() => ({}));
+    if (Array.isArray(body.ids)) {
+      bodyIds = body.ids.map(String).filter(isUuid);
+    } else if (body.id && isUuid(String(body.id))) {
+      bodyIds = [String(body.id)];
+    }
+  }
+
+  const targetIds = queryIds.length > 0 ? queryIds : bodyIds;
+  if (targetIds.length === 0) {
+    return NextResponse.json(
+      { ok: false, error: "At least one valid UUID prospect id is required." },
+      { status: 400 }
+    );
+  }
+
+  // Clean up any associated Supabase Storage objects in lead-files first
+  const { data: attachedFiles } = await db
+    .from("cell_prospect_files")
+    .select("storage_path")
+    .eq("owner_id", userId)
+    .in("prospect_id", targetIds);
+
+  const storagePaths = (attachedFiles || [])
+    .map((f) => String(f.storage_path || ""))
+    .filter(Boolean);
+
+  if (storagePaths.length > 0) {
+    await db.storage.from("lead-files").remove(storagePaths);
+  }
+
+  const { error: delErr } = await db
+    .from("cell_prospects")
+    .delete()
+    .eq("owner_id", userId)
+    .in("id", targetIds);
+
+  if (delErr) {
+    return NextResponse.json(
+      { ok: false, error: delErr.message },
+      { status: 500 }
+    );
+  }
+
+  return NextResponse.json({
+    ok: true,
+    deletedIds: targetIds,
+  });
+}

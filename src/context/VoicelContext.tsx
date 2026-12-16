@@ -7,6 +7,7 @@ import React, {
   useEffect,
   useCallback,
   useMemo,
+  useRef,
 } from "react";
 import {
   type LineType,
@@ -82,6 +83,7 @@ export interface CookedMessageResult {
   body: string;
   launchUrl: string;
   platformHint: string;
+  source?: "gemini" | "fallback";
 }
 
 interface PersistedWorkspaceState {
@@ -101,6 +103,11 @@ interface PersistedWorkspaceState {
 }
 
 interface VoicelContextValue {
+  isCloudSynced: boolean;
+  isSyncingCloud: boolean;
+  userEmail: string | null;
+  refreshCloudWorkspace: () => Promise<void>;
+
   clientCells: ClientCell[];
   activeCellId: string;
   activeCell: ClientCell;
@@ -137,6 +144,7 @@ interface VoicelContextValue {
     prospectId: string,
     file: Omit<ProspectAttachment, "id" | "uploadedAt">
   ) => void;
+  uploadProspectFile: (prospectId: string, rawFile: File) => Promise<boolean>;
   removeProspectAttachment: (prospectId: string, attachmentId: string) => void;
 
   bannerVisible: boolean;
@@ -200,6 +208,20 @@ interface VoicelContextValue {
     angle: BlitzAngle;
     variationSeed?: number;
   }) => CookedMessageResult;
+  cookBlitzMessageLive: (params: {
+    prospect: Prospect;
+    channel: BlitzChannel;
+    stage: BlitzStage;
+    angle: BlitzAngle;
+    variationSeed?: number;
+  }) => Promise<CookedMessageResult>;
+  batchCookBlitzMessages: (params: {
+    prospects: Prospect[];
+    channel: BlitzChannel;
+    stage: BlitzStage;
+    angle: BlitzAngle;
+    variationSeed?: number;
+  }) => Promise<Record<string, CookedMessageResult>>;
   logBlitzTouch: (params: {
     prospectId: string;
     channel: BlitzChannel;
@@ -234,6 +256,14 @@ interface VoicelContextValue {
 }
 
 const STORAGE_KEY = "voicel_v3_unicorn_workspace";
+const CELL_PALETTE = [
+  "#2DD4BF",
+  "#38BDF8",
+  "#A78BFA",
+  "#F59E0B",
+  "#34D399",
+  "#FB7185",
+];
 
 const INITIAL_CALLS: CallRecord[] = [
   {
@@ -250,7 +280,8 @@ const INITIAL_CALLS: CallRecord[] = [
     outcome: "Meeting booked",
     durationSec: 184,
     hasRecording: true,
-    notes: "Wants AI Zoe speed-to-lead + Direct Mobile SMS rotation for FB seller leads.",
+    notes:
+      "Wants AI Zoe speed-to-lead + Direct Mobile SMS rotation for FB seller leads.",
     createdAt: "2026-12-13T18:00:00.000Z",
   },
   {
@@ -288,6 +319,73 @@ const DEFAULT_WORKSPACE_STATE: PersistedWorkspaceState = {
   bannerVisible: true,
 };
 
+function isUuid(val: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    val || ""
+  );
+}
+
+async function getAccessToken(): Promise<string | null> {
+  const sb = getBrowserSupabase();
+  if (!sb) return null;
+  const { data } = await sb.auth.getSession();
+  return data?.session?.access_token || null;
+}
+
+function mapDbNucleusToUi(
+  raw: Record<string, unknown> | null | undefined,
+  cellName: string,
+  industry: string
+): OfferNucleus {
+  const n = raw || {};
+  return {
+    businessName: String(
+      n.businessName || cellName || INITIAL_HOUSE_NUCLEUS.businessName
+    ),
+    niche: String(n.niche || industry || INITIAL_HOUSE_NUCLEUS.niche),
+    icpSummary: String(
+      n.icpSummary || n.icp || INITIAL_HOUSE_NUCLEUS.icpSummary
+    ),
+    coreOffer: String(
+      n.coreOffer ||
+        n.valueProp ||
+        n.offerName ||
+        INITIAL_HOUSE_NUCLEUS.coreOffer
+    ),
+    painPointSolved: String(
+      n.painPointSolved || n.painPoint || INITIAL_HOUSE_NUCLEUS.painPointSolved
+    ),
+    proofPoint: String(n.proofPoint || INITIAL_HOUSE_NUCLEUS.proofPoint),
+    bookingLink: String(
+      n.bookingLink || n.bookingUrl || INITIAL_HOUSE_NUCLEUS.bookingLink
+    ),
+    ctaQuestion: String(
+      n.ctaQuestion ||
+        "Do mornings or afternoons work better for a quick 15-minute walkthrough?"
+    ),
+    brandTone: (
+      ["Casual Peer", "Direct Executive", "High-Energy Closer"].includes(
+        String(n.brandTone || "")
+      )
+        ? String(n.brandTone)
+        : "Casual Peer"
+    ) as OfferNucleus["brandTone"],
+  };
+}
+
+function mapUiNucleusToDbPayload(nuc: OfferNucleus, repName: string) {
+  return {
+    ...nuc,
+    offerName: nuc.coreOffer,
+    icp: nuc.icpSummary,
+    painPoint: nuc.painPointSolved,
+    valueProp: nuc.coreOffer,
+    bookingUrl: nuc.bookingLink,
+    tone: nuc.brandTone,
+    repName,
+  };
+}
+
 function readInitialWorkspace(): PersistedWorkspaceState {
   if (typeof window === "undefined") return DEFAULT_WORKSPACE_STATE;
   try {
@@ -311,7 +409,8 @@ function readInitialWorkspace(): PersistedWorkspaceState {
         ? parsed.allCalls
         : DEFAULT_WORKSPACE_STATE.allCalls,
       allPoolNumbers:
-        Array.isArray(parsed.allPoolNumbers) && parsed.allPoolNumbers.length > 0
+        Array.isArray(parsed.allPoolNumbers) &&
+        parsed.allPoolNumbers.length > 0
           ? parsed.allPoolNumbers
           : DEFAULT_WORKSPACE_STATE.allPoolNumbers,
       smsDevices:
@@ -498,11 +597,14 @@ function parseMultiChannelCsv(
 }
 
 export function VoicelProvider({ children }: { children: React.ReactNode }) {
-  // Always render DEFAULT_WORKSPACE_STATE on initial SSR + client first paint so HTML matches 100%
   const [store, setStore] = useState<PersistedWorkspaceState>(
     DEFAULT_WORKSPACE_STATE
   );
   const [hydrated, setHydrated] = useState(false);
+  const [isCloudSynced, setIsCloudSynced] = useState(false);
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const cloudBootstrappedRef = useRef(false);
 
   const {
     clientCells,
@@ -544,7 +646,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
-  // Load saved workspace AFTER hydration (microtask callback satisfies React 19 ESLint)
+  // 1. Local hydration first so UI never flashes blank
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
@@ -558,7 +660,211 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Sync changes back to localStorage only after hydration completes
+  // 2. Cloud Hydration from Supabase (/api/workspaces + /api/prospects) when signed in
+  const refreshCloudWorkspace = useCallback(async () => {
+    const sb = getBrowserSupabase();
+    if (!sb) return;
+    const { data: sessionData } = await sb.auth.getSession();
+    const token = sessionData?.session?.access_token;
+    const email = sessionData?.session?.user?.email || null;
+    setUserEmail(email);
+
+    if (!token) {
+      setIsCloudSynced(false);
+      return;
+    }
+
+    setIsSyncingCloud(true);
+    try {
+      const authHeaders = {
+        Authorization: `Bearer ${token}`,
+      };
+
+      const [wsRes, prRes] = await Promise.all([
+        fetch("/api/workspaces", { headers: authHeaders }),
+        fetch("/api/prospects", { headers: authHeaders }),
+      ]);
+
+      if (!wsRes.ok) return;
+      const wsJson = await wsRes.json();
+      const dbWorkspaces: Array<Record<string, unknown>> =
+        wsJson.workspaces || [];
+      if (dbWorkspaces.length === 0) return;
+
+      const mappedCells: ClientCell[] = dbWorkspaces.map((w, index) => {
+        const isHouse = Boolean(w.is_house);
+        const wWallet = (w.wallet as Record<string, unknown> | undefined) || {};
+        const nucleusObj =
+          (w.nucleus as Record<string, unknown> | undefined) || {};
+        const cellName = String(w.name || "Living Cell");
+        const industry = String(w.industry || "General Outbound");
+
+        return {
+          id: String(w.id),
+          name: cellName,
+          niche: industry,
+          type: isHouse ? "house" : "client",
+          accentHex: isHouse
+            ? "#2DD4BF"
+            : String(
+                nucleusObj.accentHex ||
+                  CELL_PALETTE[(index + 1) % CELL_PALETTE.length]
+              ),
+          monthlyRetainerUsd: Number(
+            nucleusObj.monthlyRetainerUsd ?? (isHouse ? 0 : 2500)
+          ),
+          status:
+            w.status === "paused"
+              ? "Paused"
+              : w.status === "onboarding"
+                ? "Onboarding"
+                : "Active",
+          rentedCells: 4,
+          minutesUsed: Number(wWallet.minutes_used_month ?? 0),
+          bookedMeetings: Number(nucleusObj.bookedMeetings ?? 0),
+          nucleus: mapDbNucleusToUi(nucleusObj, cellName, industry),
+        };
+      });
+
+      const houseCell =
+        mappedCells.find((c) => c.type === "house") || mappedCells[0];
+      const houseDb =
+        dbWorkspaces.find((w) => String(w.id) === houseCell.id) ||
+        dbWorkspaces[0];
+      const houseWallet =
+        (houseDb?.wallet as Record<string, unknown> | undefined) || {};
+
+      let cloudProspects: Prospect[] = [];
+      if (prRes.ok) {
+        const prJson = await prRes.json();
+        cloudProspects = Array.isArray(prJson.prospects)
+          ? prJson.prospects
+          : [];
+      }
+
+      if (cloudProspects.length === 0 && !cloudBootstrappedRef.current) {
+        cloudBootstrappedRef.current = true;
+        const starterHouseLeads = INITIAL_PROSPECTS.filter(
+          (p) => (p.workspaceId || "house") === "house"
+        );
+        if (starterHouseLeads.length > 0) {
+          const seedRes = await fetch("/api/prospects", {
+            method: "POST",
+            headers: {
+              ...authHeaders,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              workspaceId: houseCell.id,
+              prospects: starterHouseLeads,
+            }),
+          });
+          if (seedRes.ok) {
+            const seedJson = await seedRes.json();
+            if (Array.isArray(seedJson.prospects)) {
+              cloudProspects = seedJson.prospects;
+            }
+          }
+        }
+      }
+
+      setStore((prev) => {
+        const keepActive = mappedCells.some((c) => c.id === prev.activeCellId)
+          ? prev.activeCellId
+          : houseCell.id;
+
+        const remapWs = <T extends { workspaceId?: string }>(items: T[]): T[] =>
+          items.map((item) =>
+            !item.workspaceId || item.workspaceId === "house"
+              ? { ...item, workspaceId: houseCell.id }
+              : item
+          );
+
+        return {
+          ...prev,
+          clientCells: mappedCells,
+          activeCellId: keepActive,
+          allProspects:
+            cloudProspects.length > 0 ? cloudProspects : prev.allProspects,
+          allCalls: remapWs(prev.allCalls),
+          allPoolNumbers: remapWs(prev.allPoolNumbers),
+          allZoeLeads: remapWs(prev.allZoeLeads),
+          wallet: {
+            ...prev.wallet,
+            balanceUsd: Number(
+              houseWallet.balance_usd ?? prev.wallet.balanceUsd
+            ),
+            autoRechargeEnabled: Boolean(
+              houseWallet.auto_recharge_enabled ??
+                prev.wallet.autoRechargeEnabled
+            ),
+            autoRechargeThresholdUsd: Number(
+              houseWallet.recharge_threshold_usd ??
+                prev.wallet.autoRechargeThresholdUsd
+            ),
+            autoRechargeAmountUsd: Number(
+              houseWallet.recharge_amount_usd ??
+                prev.wallet.autoRechargeAmountUsd
+            ),
+            zoeRatePerMinUsd: Number(
+              houseWallet.per_minute_rate_usd ?? prev.wallet.zoeRatePerMinUsd
+            ),
+            rentedCellRatePerMoUsd: Number(
+              houseWallet.rented_line_monthly_usd ??
+                prev.wallet.rentedCellRatePerMoUsd
+            ),
+            minutesUsedThisMonth: Number(
+              houseWallet.minutes_used_month ??
+                prev.wallet.minutesUsedThisMonth
+            ),
+          },
+        };
+      });
+
+      setIsCloudSynced(true);
+    } catch {
+      // Keep local workspace running smoothly if offline
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    let cancelled = false;
+
+    queueMicrotask(() => {
+      if (!cancelled) {
+        void refreshCloudWorkspace();
+      }
+    });
+
+    const sb = getBrowserSupabase();
+    if (!sb) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const {
+      data: { subscription },
+    } = sb.auth.onAuthStateChange((_event, session) => {
+      if (cancelled) return;
+      setUserEmail(session?.user?.email || null);
+      if (session?.access_token) {
+        void refreshCloudWorkspace();
+      } else {
+        setIsCloudSynced(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
+  }, [hydrated, refreshCloudWorkspace]);
+
+  // 3. Mirror workspace cache to localStorage
   useEffect(() => {
     if (!hydrated) return;
     try {
@@ -642,17 +948,40 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
 
   const updateActiveNucleus = useCallback(
     (patch: Partial<OfferNucleus>) => {
+      const mergedNucleus: OfferNucleus = { ...activeCell.nucleus, ...patch };
       setStore((prev) => ({
         ...prev,
         clientCells: prev.clientCells.map((c) =>
-          c.id === activeCell.id
-            ? { ...c, nucleus: { ...c.nucleus, ...patch } }
-            : c
+          c.id === activeCell.id ? { ...c, nucleus: mergedNucleus } : c
         ),
       }));
       showToast(`Updated Offer Nucleus for ${activeCell.name}`);
+
+      if (isUuid(activeCell.id)) {
+        void (async () => {
+          const token = await getAccessToken();
+          if (!token) return;
+          await fetch("/api/workspaces", {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              workspaceId: activeCell.id,
+              name: mergedNucleus.businessName || activeCell.name,
+              industry: mergedNucleus.niche || activeCell.niche,
+              nucleus: {
+                ...mapUiNucleusToDbPayload(mergedNucleus, goals.repName),
+                accentHex: activeCell.accentHex,
+                monthlyRetainerUsd: activeCell.monthlyRetainerUsd,
+              },
+            }),
+          });
+        })();
+      }
     },
-    [activeCell.id, activeCell.name, showToast]
+    [activeCell, goals.repName, showToast]
   );
 
   const createClientCell = useCallback(
@@ -664,70 +993,162 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       icpSummary?: string;
       bookingLink?: string;
     }): ClientCell => {
-      const palette = ["#38BDF8", "#A78BFA", "#F59E0B", "#34D399", "#FB7185"];
+      const tempId = `cell-${Date.now()}`;
+      const accentHex =
+        CELL_PALETTE[(clientCells.length + 1) % CELL_PALETTE.length];
+      const nucleus: OfferNucleus = {
+        businessName: input.name.trim() || "New Client",
+        niche: input.niche.trim() || "Local Services",
+        icpSummary:
+          input.icpSummary?.trim() || "High-intent local service inquiries",
+        coreOffer:
+          input.coreOffer.trim() ||
+          "Free consultation + priority appointment slot",
+        painPointSolved:
+          "Missed form inquiries and slow manual follow-up across channels",
+        proofPoint: "Top-rated local specialist with verified reviews",
+        bookingLink:
+          input.bookingLink?.trim() || "https://cal.com/voicel/client",
+        ctaQuestion:
+          "Do mornings or afternoons work better for a quick 10-minute slot?",
+        brandTone: "Casual Peer",
+      };
+
       const created: ClientCell = {
-        id: `cell-${Date.now()}`,
+        id: tempId,
         name: input.name.trim() || "New Client Cell",
         niche: input.niche.trim() || "Local Growth",
         type: "client",
-        accentHex: palette[clientCells.length % palette.length],
+        accentHex,
         monthlyRetainerUsd: input.monthlyRetainerUsd || 2500,
         status: "Active",
         rentedCells: 2,
         minutesUsed: 0,
         bookedMeetings: 0,
-        nucleus: {
-          businessName: input.name.trim() || "New Client",
-          niche: input.niche.trim() || "Local Services",
-          icpSummary:
-            input.icpSummary?.trim() || "High-intent local service inquiries",
-          coreOffer:
-            input.coreOffer.trim() ||
-            "Free consultation + priority appointment slot",
-          painPointSolved:
-            "Missed form inquiries and slow manual follow-up across channels",
-          proofPoint: "Top-rated local specialist with verified reviews",
-          bookingLink:
-            input.bookingLink?.trim() || "https://cal.com/voicel/client",
-          ctaQuestion:
-            "Do mornings or afternoons work better for a quick 10-minute slot?",
-          brandTone: "Casual Peer",
-        },
+        nucleus,
       };
+
       setStore((prev) => ({
         ...prev,
         clientCells: [...prev.clientCells, created],
       }));
       showToast(`Created isolated Client Cell "${created.name}"`);
+
+      void (async () => {
+        const token = await getAccessToken();
+        if (!token) return;
+        const res = await fetch("/api/workspaces", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            name: created.name,
+            industry: created.niche,
+            nucleus: {
+              ...mapUiNucleusToDbPayload(nucleus, goals.repName),
+              accentHex,
+              monthlyRetainerUsd: created.monthlyRetainerUsd,
+            },
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const realId = data?.workspace?.id;
+          if (realId) {
+            setStore((prev) => ({
+              ...prev,
+              activeCellId:
+                prev.activeCellId === tempId
+                  ? String(realId)
+                  : prev.activeCellId,
+              clientCells: prev.clientCells.map((c) =>
+                c.id === tempId ? { ...c, id: String(realId) } : c
+              ),
+              allProspects: prev.allProspects.map((p) =>
+                p.workspaceId === tempId
+                  ? { ...p, workspaceId: String(realId) }
+                  : p
+              ),
+            }));
+          }
+        }
+      })();
+
       return created;
     },
-    [clientCells.length, showToast]
+    [clientCells.length, goals.repName, showToast]
   );
 
   const cloneClientCell = useCallback(
     (sourceCellId: string, newName: string): ClientCell => {
       const source =
         clientCells.find((c) => c.id === sourceCellId) || activeCell;
+      const tempId = `cell-${Date.now()}`;
+      const cleanName = newName.trim() || `${source.name} (Clone)`;
+      const clonedNucleus: OfferNucleus = {
+        ...source.nucleus,
+        businessName: cleanName,
+      };
+
       const cloned: ClientCell = {
         ...source,
-        id: `cell-${Date.now()}`,
-        name: newName.trim() || `${source.name} (Clone)`,
+        id: tempId,
+        name: cleanName,
         type: "client",
         minutesUsed: 0,
         bookedMeetings: 0,
-        nucleus: {
-          ...source.nucleus,
-          businessName: newName.trim() || `${source.name} (Clone)`,
-        },
+        nucleus: clonedNucleus,
       };
+
       setStore((prev) => ({
         ...prev,
         clientCells: [...prev.clientCells, cloned],
       }));
       showToast(`Cloned Blueprint from "${source.name}" in 1 click`);
+
+      void (async () => {
+        const token = await getAccessToken();
+        if (!token) return;
+        const res = await fetch("/api/workspaces", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            name: cleanName,
+            industry: source.niche,
+            cloneFromWorkspaceId: isUuid(source.id) ? source.id : undefined,
+            nucleus: {
+              ...mapUiNucleusToDbPayload(clonedNucleus, goals.repName),
+              accentHex: cloned.accentHex,
+              monthlyRetainerUsd: cloned.monthlyRetainerUsd,
+            },
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const realId = data?.workspace?.id;
+          if (realId) {
+            setStore((prev) => ({
+              ...prev,
+              activeCellId:
+                prev.activeCellId === tempId
+                  ? String(realId)
+                  : prev.activeCellId,
+              clientCells: prev.clientCells.map((c) =>
+                c.id === tempId ? { ...c, id: String(realId) } : c
+              ),
+            }));
+          }
+        }
+      })();
+
       return cloned;
     },
-    [clientCells, activeCell, showToast]
+    [clientCells, activeCell, goals.repName, showToast]
   );
 
   const openDialModal = useCallback((prefillPhone = "") => {
@@ -769,8 +1190,30 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         }),
       }));
       showToast("Saved note to Lead Card");
+
+      if (isUuid(activeCell.id) && isUuid(prospectId)) {
+        void (async () => {
+          const token = await getAccessToken();
+          if (!token) return;
+          await fetch("/api/prospects", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              action: "add_note",
+              workspaceId: activeCell.id,
+              prospectId,
+              text: clean,
+              channel,
+              author: goals.repName,
+            }),
+          });
+        })();
+      }
     },
-    [showToast]
+    [activeCell.id, goals.repName, showToast]
   );
 
   const addProspectAttachment = useCallback(
@@ -798,6 +1241,83 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
+  // Real 25 MB Cloud Upload to Supabase Storage Bucket (lead-files)
+  const uploadProspectFile = useCallback(
+    async (prospectId: string, rawFile: File): Promise<boolean> => {
+      if (rawFile.size > 25 * 1024 * 1024) {
+        showToast("File exceeds 25 MB Lead Vault limit");
+        return false;
+      }
+
+      const extLabel =
+        rawFile.name.split(".").pop()?.toUpperCase() ||
+        rawFile.type.split("/").pop()?.toUpperCase() ||
+        "FILE";
+
+      const token = await getAccessToken();
+
+      if (token && isUuid(prospectId)) {
+        try {
+          const form = new FormData();
+          form.append("file", rawFile);
+          const res = await fetch(`/api/prospects/${prospectId}/files`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+            body: form,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.attachment) {
+            showToast(data.error || "Cloud file upload failed");
+            return false;
+          }
+
+          const cloudAttachment: ProspectAttachment = {
+            id: String(data.attachment.id),
+            name: String(data.attachment.name),
+            typeLabel: extLabel,
+            sizeLabel: String(data.attachment.sizeLabel),
+            dataUrl: String(data.attachment.dataUrl || ""),
+            uploadedAt: String(data.attachment.uploadedAt || "Just now"),
+          };
+
+          setStore((prev) => ({
+            ...prev,
+            allProspects: prev.allProspects.map((p) =>
+              p.id === prospectId
+                ? {
+                    ...p,
+                    attachments: [cloudAttachment, ...(p.attachments || [])],
+                  }
+                : p
+            ),
+          }));
+          showToast(`Uploaded "${rawFile.name}" to Cloud File Vault`);
+          return true;
+        } catch {
+          showToast("Network error uploading file to Cloud Vault");
+          return false;
+        }
+      }
+
+      const sizeLabel =
+        rawFile.size < 1024 * 1024
+          ? `${(rawFile.size / 1024).toFixed(1)} KB`
+          : `${(rawFile.size / (1024 * 1024)).toFixed(2)} MB`;
+
+      const objectUrl = URL.createObjectURL(rawFile);
+      addProspectAttachment(prospectId, {
+        name: rawFile.name,
+        typeLabel: extLabel,
+        sizeLabel,
+        dataUrl: objectUrl,
+      });
+      return true;
+    },
+    [addProspectAttachment, showToast]
+  );
+
   const removeProspectAttachment = useCallback(
     (prospectId: string, attachmentId: string) => {
       setStore((prev) => ({
@@ -814,14 +1334,31 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         ),
       }));
       showToast("Removed attachment");
+
+      if (isUuid(prospectId) && isUuid(attachmentId)) {
+        void (async () => {
+          const token = await getAccessToken();
+          if (!token) return;
+          await fetch(
+            `/api/prospects/${prospectId}/files?fileId=${encodeURIComponent(
+              attachmentId
+            )}`,
+            {
+              method: "DELETE",
+              headers: { Authorization: `Bearer ${token}` },
+            }
+          );
+        })();
+      }
     },
     [showToast]
   );
 
   const addProspect = useCallback(
     (input: Partial<Prospect> & { phone: string }): Prospect => {
+      const tempId = `lead-${Date.now()}`;
       const created: Prospect = {
-        id: `lead-${Date.now()}`,
+        id: tempId,
         workspaceId: activeCell.id,
         name: input.name?.trim() || "(no name)",
         company: input.company?.trim() || "Local Business",
@@ -858,6 +1395,40 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         allProspects: [created, ...prev.allProspects],
       }));
       showToast(`Added ${created.name} to ${activeCell.name}`);
+
+      if (isUuid(activeCell.id)) {
+        void (async () => {
+          const token = await getAccessToken();
+          if (!token) return;
+          const res = await fetch("/api/prospects", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              workspaceId: activeCell.id,
+              prospect: { ...created, clientRefId: tempId },
+            }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const saved = data?.prospects?.[0];
+            if (saved?.id) {
+              setStore((prev) => ({
+                ...prev,
+                allProspects: prev.allProspects.map((p) =>
+                  p.id === tempId ? { ...p, id: String(saved.id) } : p
+                ),
+              }));
+              setActiveLeadDrawerId((cur) =>
+                cur === tempId ? String(saved.id) : cur
+              );
+            }
+          }
+        })();
+      }
+
       return created;
     },
     [activeCell.id, activeCell.name, goals.repName, showToast]
@@ -870,6 +1441,21 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         item.id === id ? { ...item, ...patch } : item
       ),
     }));
+
+    if (isUuid(id)) {
+      void (async () => {
+        const token = await getAccessToken();
+        if (!token) return;
+        await fetch("/api/prospects", {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ id, ...patch }),
+        });
+      })();
+    }
   }, []);
 
   const deleteProspects = useCallback(
@@ -880,6 +1466,22 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         allProspects: prev.allProspects.filter((p) => !idSet.has(p.id)),
       }));
       showToast(`Removed ${ids.length} prospect(s)`);
+
+      const uuidIds = ids.filter(isUuid);
+      if (uuidIds.length > 0) {
+        void (async () => {
+          const token = await getAccessToken();
+          if (!token) return;
+          await fetch("/api/prospects", {
+            method: "DELETE",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ ids: uuidIds }),
+          });
+        })();
+      }
     },
     [showToast]
   );
@@ -903,6 +1505,44 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       showToast(
         `Imported ${parsed.length} segmented leads into "${listName}" (${activeCell.name})`
       );
+
+      if (isUuid(activeCell.id)) {
+        void (async () => {
+          const token = await getAccessToken();
+          if (!token) return;
+          const res = await fetch("/api/prospects", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              workspaceId: activeCell.id,
+              prospects: parsed.map((p) => ({ ...p, clientRefId: p.id })),
+            }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const savedList: Array<Prospect & { clientRefId?: string }> =
+              data.prospects || [];
+            const refToSaved = new Map(
+              savedList
+                .filter((s) => s.clientRefId)
+                .map((s) => [String(s.clientRefId), s])
+            );
+            if (refToSaved.size > 0) {
+              setStore((prev) => ({
+                ...prev,
+                allProspects: prev.allProspects.map((p) => {
+                  const cloudMatch = refToSaved.get(p.id);
+                  return cloudMatch ? { ...p, id: cloudMatch.id } : p;
+                }),
+              }));
+            }
+          }
+        })();
+      }
+
       return parsed.length;
     },
     [activeCell.id, activeCell.name, goals.repName, showToast]
@@ -939,13 +1579,9 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         const headers: Record<string, string> = {
           "Content-Type": "application/json",
         };
-
-        const sb = getBrowserSupabase();
-        if (sb) {
-          const { data } = await sb.auth.getSession();
-          if (data?.session?.access_token) {
-            headers.Authorization = `Bearer ${data.session.access_token}`;
-          }
+        const token = await getAccessToken();
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
         }
 
         const res = await fetch("/api/phone-lookup", {
@@ -972,6 +1608,8 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
             if (item.id) resultsById.set(item.id, item);
           }
 
+          const cloudUpdates: Array<Record<string, unknown>> = [];
+
           setStore((prev) => ({
             ...prev,
             allProspects: prev.allProspects.map((p) => {
@@ -985,17 +1623,40 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
                   : "landline"
               ) as LineType;
 
+              const nextStatus =
+                normalizedType === "invalid" ? "Bad number" : p.status;
+              const validatedAt =
+                hit.phoneValidatedAt || new Date().toISOString();
+
+              if (isUuid(p.id)) {
+                cloudUpdates.push({
+                  id: p.id,
+                  lineType: normalizedType,
+                  smsEligible: Boolean(hit.smsEligible),
+                  carrier: hit.phoneCarrier || "Verified Carrier",
+                  validatedAt,
+                  status: nextStatus,
+                });
+              }
+
               return {
                 ...p,
                 lineType: normalizedType,
                 smsEligible: Boolean(hit.smsEligible),
                 carrier: hit.phoneCarrier || "Verified Carrier",
-                validatedAt: hit.phoneValidatedAt || new Date().toISOString(),
-                status:
-                  normalizedType === "invalid" ? "Bad number" : p.status,
+                validatedAt,
+                status: nextStatus,
               };
             }),
           }));
+
+          if (token && cloudUpdates.length > 0) {
+            void fetch("/api/prospects", {
+              method: "PATCH",
+              headers,
+              body: JSON.stringify({ updates: cloudUpdates }),
+            });
+          }
 
           const liveSummary: BatchVerifySummary = {
             totalProcessed:
@@ -1249,6 +1910,9 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         createdAt: new Date().toISOString(),
       };
 
+      let nextStatusForCloud: ProspectStatus = "Contacted";
+      let nextDialsForCloud = 1;
+
       setStore((prev) => ({
         ...prev,
         allCalls: [newCall, ...prev.allCalls],
@@ -1269,6 +1933,8 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
               } else if (input.outcome === "Wrong person") {
                 nextStatus = "Bad number";
               }
+              nextStatusForCloud = nextStatus;
+              nextDialsForCloud = p.dials + 1;
               return {
                 ...p,
                 status: nextStatus,
@@ -1298,6 +1964,27 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
             })
           : prev.allPoolNumbers,
       }));
+
+      if (input.prospectId && isUuid(input.prospectId)) {
+        void (async () => {
+          const token = await getAccessToken();
+          if (!token) return;
+          await fetch("/api/prospects", {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              id: input.prospectId,
+              status: nextStatusForCloud,
+              dials: nextDialsForCloud,
+              lastCallAt: "Today",
+              lastCallOutcome: input.outcome,
+            }),
+          });
+        })();
+      }
 
       showToast(`Logged "${input.outcome}"`);
     },
@@ -1469,7 +2156,100 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         platformHint = `1-of-1 Direct Email → ${prospect?.email || "No email on card"}`;
       }
 
-      return { subject, body, launchUrl, platformHint };
+      return { subject, body, launchUrl, platformHint, source: "fallback" };
+    },
+    [activeNucleus, goals.repName]
+  );
+
+  const cookBlitzMessageLive = useCallback(
+    async (params: {
+      prospect: Prospect;
+      channel: BlitzChannel;
+      stage: BlitzStage;
+      angle: BlitzAngle;
+      variationSeed?: number;
+    }): Promise<CookedMessageResult> => {
+      try {
+        const res = await fetch("/api/blitz/cook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            channel: params.channel,
+            stage: params.stage,
+            angle: params.angle,
+            variationSeed: params.variationSeed ?? 0,
+            nucleus: mapUiNucleusToDbPayload(activeNucleus, goals.repName),
+            prospect: params.prospect,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.body) {
+            return {
+              subject: data.subject,
+              body: String(data.body),
+              launchUrl: String(data.launchUrl || "#"),
+              platformHint: String(
+                data.platformHint || "Gemini 3.8 Flash · Live 1-of-1"
+              ),
+              source: data.source === "gemini" ? "gemini" : "fallback",
+            };
+          }
+        }
+      } catch {
+        // Fallback smoothly
+      }
+      return cookBlitzMessage(params);
+    },
+    [activeNucleus, goals.repName, cookBlitzMessage]
+  );
+
+  const batchCookBlitzMessages = useCallback(
+    async (params: {
+      prospects: Prospect[];
+      channel: BlitzChannel;
+      stage: BlitzStage;
+      angle: BlitzAngle;
+      variationSeed?: number;
+    }): Promise<Record<string, CookedMessageResult>> => {
+      const targetBatch = params.prospects.slice(0, 25);
+      if (targetBatch.length === 0) return {};
+
+      try {
+        const res = await fetch("/api/blitz/cook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            channel: params.channel,
+            stage: params.stage,
+            angle: params.angle,
+            variationSeed: params.variationSeed ?? 0,
+            nucleus: mapUiNucleusToDbPayload(activeNucleus, goals.repName),
+            prospects: targetBatch,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const out: Record<string, CookedMessageResult> = {};
+          for (const item of data.items || []) {
+            if (item.prospectId && item.body) {
+              out[String(item.prospectId)] = {
+                subject: item.subject,
+                body: String(item.body),
+                launchUrl: String(item.launchUrl || "#"),
+                platformHint: String(
+                  data.platformHint || "Gemini 3.8 Flash · Batch Pre-Cooked"
+                ),
+                source: item.source === "gemini" ? "gemini" : "fallback",
+              };
+            }
+          }
+          return out;
+        }
+      } catch {
+        // Fallback smoothly
+      }
+      return {};
     },
     [activeNucleus, goals.repName]
   );
@@ -1486,6 +2266,8 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         minute: "2-digit",
       });
       const label = params.channel.toUpperCase();
+
+      let nextStatusForCloud: ProspectStatus = "Contacted";
 
       setStore((prev) => ({
         ...prev,
@@ -1504,9 +2286,10 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         ),
         allProspects: prev.allProspects.map((p) => {
           if (p.id !== params.prospectId) return p;
+          nextStatusForCloud = p.status === "New" ? "Contacted" : p.status;
           return {
             ...p,
-            status: p.status === "New" ? "Contacted" : p.status,
+            status: nextStatusForCloud,
             lastCallAt: "Today",
             lastCallOutcome: `${label} Blitz Sent`,
             lastChannelTouched: params.channel,
@@ -1525,9 +2308,44 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         }),
       }));
 
+      if (isUuid(activeCell.id) && isUuid(params.prospectId)) {
+        void (async () => {
+          const token = await getAccessToken();
+          if (!token) return;
+          const headers = {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          };
+          await Promise.all([
+            fetch("/api/prospects", {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                action: "add_note",
+                workspaceId: activeCell.id,
+                prospectId: params.prospectId,
+                text: params.message,
+                channel: label,
+                author: goals.repName,
+              }),
+            }),
+            fetch("/api/prospects", {
+              method: "PATCH",
+              headers,
+              body: JSON.stringify({
+                id: params.prospectId,
+                status: nextStatusForCloud,
+                lastCallAt: "Today",
+                lastCallOutcome: `${label} Blitz Sent`,
+              }),
+            }),
+          ]);
+        })();
+      }
+
       showToast(`Logged ${label} touch & advanced Blitz queue`);
     },
-    [showToast]
+    [activeCell.id, goals.repName, showToast]
   );
 
   const logSmsSent = useCallback(
@@ -1573,13 +2391,32 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
 
   const updateZoeConfig = useCallback(
     (patch: Partial<ZoeConfig>) => {
+      const nextZoe = { ...zoeConfig, ...patch };
       setStore((prev) => ({
         ...prev,
-        zoeConfig: { ...prev.zoeConfig, ...patch },
+        zoeConfig: nextZoe,
       }));
       showToast("Updated AI Zoe Speed-to-Lead settings");
+
+      if (isUuid(activeCell.id)) {
+        void (async () => {
+          const token = await getAccessToken();
+          if (!token) return;
+          await fetch("/api/workspaces", {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              workspaceId: activeCell.id,
+              zoe_config: nextZoe,
+            }),
+          });
+        })();
+      }
     },
-    [showToast]
+    [activeCell.id, zoeConfig, showToast]
   );
 
   const simulateZoeInbound = useCallback(
@@ -1672,27 +2509,71 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
 
   const topUpWallet = useCallback(
     (amountUsd: number) => {
+      const nextBalance = Number((wallet.balanceUsd + amountUsd).toFixed(2));
       setStore((prev) => ({
         ...prev,
         wallet: {
           ...prev.wallet,
-          balanceUsd: Number((prev.wallet.balanceUsd + amountUsd).toFixed(2)),
+          balanceUsd: nextBalance,
         },
       }));
-      showToast(`Added $${amountUsd.toFixed(2)} to Minutes & Rented Cells Wallet`);
+      showToast(
+        `Added $${amountUsd.toFixed(2)} to Minutes & Rented Cells Wallet`
+      );
+
+      if (isUuid(activeCell.id)) {
+        void (async () => {
+          const token = await getAccessToken();
+          if (!token) return;
+          await fetch("/api/workspaces", {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              workspaceId: activeCell.id,
+              wallet: { balance_usd: nextBalance },
+            }),
+          });
+        })();
+      }
     },
-    [showToast]
+    [activeCell.id, wallet.balanceUsd, showToast]
   );
 
   const updateWalletSettings = useCallback(
     (patch: Partial<UsageWallet>) => {
+      const merged: UsageWallet = { ...wallet, ...patch };
       setStore((prev) => ({
         ...prev,
-        wallet: { ...prev.wallet, ...patch },
+        wallet: merged,
       }));
       showToast("Updated Usage Wallet preferences");
+
+      if (isUuid(activeCell.id)) {
+        void (async () => {
+          const token = await getAccessToken();
+          if (!token) return;
+          await fetch("/api/workspaces", {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              workspaceId: activeCell.id,
+              wallet: {
+                auto_recharge_enabled: merged.autoRechargeEnabled,
+                recharge_threshold_usd: merged.autoRechargeThresholdUsd,
+                recharge_amount_usd: merged.autoRechargeAmountUsd,
+              },
+            }),
+          });
+        })();
+      }
     },
-    [showToast]
+    [activeCell.id, wallet, showToast]
   );
 
   const createCampaign = useCallback(
@@ -1740,6 +2621,10 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
   return (
     <VoicelContext.Provider
       value={{
+        isCloudSynced,
+        isSyncingCloud,
+        userEmail,
+        refreshCloudWorkspace,
         clientCells,
         activeCellId: activeCell.id,
         activeCell,
@@ -1760,6 +2645,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         setActiveLeadDrawerId,
         addProspectNote,
         addProspectAttachment,
+        uploadProspectFile,
         removeProspectAttachment,
         bannerVisible,
         dialModalOpen,
@@ -1795,6 +2681,8 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         logSmsSent,
         resetDailySmsCounts,
         cookBlitzMessage,
+        cookBlitzMessageLive,
+        batchCookBlitzMessages,
         logBlitzTouch,
         updateSocialGuardCap,
         resetSocialGuardCounts,
