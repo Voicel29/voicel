@@ -2,30 +2,33 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   ArrowUpRight,
   Bot,
   Check,
   Database,
+  Loader2,
   Minus,
   Phone,
   Radio,
   ShieldCheck,
   Wallet,
 } from "lucide-react";
+import { getBrowserSupabase } from "@/lib/supabase";
 
 type BillingCycle = "monthly" | "annual";
+type PlanTierId = "growth" | "scale" | "agency";
 
 interface PricingPlan {
-  id: string;
+  id: PlanTierId;
   name: string;
   monthlyPrice: number;
   seats: string;
   popular?: boolean;
   description: string;
   ctaLabel: string;
-  ctaHref: string;
   features: string[];
 }
 
@@ -38,14 +41,13 @@ const PLANS: PricingPlan[] = [
     description:
       "Complete outbound & speed-to-lead Cell for solo closers and lean teams: 6-Channel AI Blitz Cooker, Power Dialer, Lead Card Vault, and AI Zoe.",
     ctaLabel: "Launch Growth Cell",
-    ctaHref: "/signup?plan=growth",
     features: [
       "1 Living Workspace Cell + up to 3 rep seats",
       "6-Channel AI Blitz Cooker (SMS, WA, IG, FB, TikTok, Email)",
       "Offer Nucleus (1 brain powers Blitz, Dialer & AI Zoe)",
       "AI Zoe (<15s Speed-to-Lead) included — pay only usage",
-      "Browser Power Dialer + [1]–[4] hotkeys & 3s auto-advance",
-      "Slide-over Lead Cards with socials, touch notes & file vault",
+      "Browser WebRTC Power Dialer + [1]–[4] hotkeys & auto-advance",
+      "Slide-over Lead Cards with socials, touch notes & 25 MB file vault",
       "PhoneValidator carrier scrub + $0 duplicate cache forever",
       "Answer-only dual call recording ($0 on unanswered rings)",
     ],
@@ -59,16 +61,15 @@ const PLANS: PricingPlan[] = [
     description:
       "For active sales floors & acquisition teams scaling multi-channel outbound volume alongside 24/7 AI Zoe inbound calendar booking.",
     ctaLabel: "Launch Scale Cell",
-    ctaHref: "/signup?plan=scale",
     features: [
       "1 Living Workspace Cell + up to 10 rep seats",
       "Everything in Growth, plus:",
       "Up to 50 rented local-presence cell lines & metro groups",
+      "Batch 25-Lead Gemini 3.8 Flash AI Pre-Cooker (0-wait Blitz)",
       "1-Click Channel Waterfall (Landline/No-Answer → Social DM)",
       "AI Zoe live calendar booking + missed-call SMS fallback",
       "6-Channel Membrane daily rate guards & line health pulse",
       "Editable daily rep quotas, 7-day velocity & funnel analytics",
-      "Priority webhook setup (Meta Lead Ads, Webflow, Zapier)",
     ],
   },
   {
@@ -79,7 +80,6 @@ const PLANS: PricingPlan[] = [
     description:
       "Built for agencies managing multiple client accounts. Swap into any isolated Client Cell in 1 click—or jump right back to House View.",
     ctaLabel: "Launch Agency OS",
-    ctaHref: "/signup?plan=agency",
     features: [
       "Unlimited isolated Client Cells + internal House Master Cell",
       "Unlimited rep seats across your entire agency floor",
@@ -113,7 +113,7 @@ const MATRIX_ROWS: MatrixRow[] = [
     agency: "Unlimited",
   },
   {
-    label: "6-Channel AI Blitz Message Cooker",
+    label: "6-Channel AI Blitz Message Cooker (Gemini 3.8)",
     growth: true,
     scale: true,
     agency: true,
@@ -131,7 +131,7 @@ const MATRIX_ROWS: MatrixRow[] = [
     agency: "Included per Client Cell",
   },
   {
-    label: "Auto-Segmented Lists & Lead Card File Vault",
+    label: "Auto-Segmented Lists & 25 MB Cloud Lead File Vault",
     growth: true,
     scale: true,
     agency: true,
@@ -159,15 +159,15 @@ const MATRIX_ROWS: MatrixRow[] = [
 const PRICING_FAQ = [
   {
     q: "Is AI Zoe Speed-to-Lead really included in every plan?",
-    a: "Yes. Every Voicel plan—Growth, Scale, and Agency—includes AI Zoe with zero extra AI seat fees. Connect Facebook Lead Ads, website forms, or Zapier webhooks so Zoe calls new inquiries in under 15 seconds to qualify and book appointments. You simply top up your Usage Wallet for the raw minutes used and the local cell numbers you rent.",
+    a: "Yes. Every Voicel plan—Growth, Scale, and Agency—includes AI Zoe with zero extra AI seat fees. Connect Facebook Lead Ads, website forms, or Zapier webhooks so Zoe calls new inquiries in under 15 seconds to qualify and book appointments. You simply top up your Usage Wallet for the raw minutes used ($0.24/min) and the local cell numbers you rent ($4.50/mo).",
   },
   {
     q: "How does the Minutes & Rented Cells Usage Wallet work?",
-    a: "Your monthly subscription covers the full software OS: 6-Channel AI Blitz Cooker, Offer Nucleus, Power Dialer, Lead Card Vault, and AI Zoe. Variable telephony—rented local area-code phone numbers, outbound voice minutes, AI Zoe talk minutes, and first-time carrier checks—draws transparently from your prepaid Usage Wallet with optional auto-recharge.",
+    a: "Your monthly subscription covers the full software OS: 6-Channel AI Blitz Cooker, Offer Nucleus, Browser WebRTC Power Dialer, 25 MB Cloud Lead File Vault, and AI Zoe. Variable telephony—rented local area-code phone numbers, outbound voice minutes, AI Zoe talk minutes, and first-time carrier checks—draws transparently from your prepaid Usage Wallet with optional off-session Stripe auto-recharge.",
   },
   {
     q: "How does the $0 duplicate carrier lookup cache save money?",
-    a: "Before texting or dialing an imported list, Voicel identifies Mobile vs. Landline vs. VoIP numbers at $0.004 per brand-new lookup and stores the normalized E.164 result permanently. Whenever overlapping leads or repeat CSVs are uploaded later, cached numbers resolve instantly for $0.000.",
+    a: "Before texting or dialing an imported list, Voicel identifies Mobile vs. Landline vs. VoIP numbers at $0.004 per brand-new lookup and stores the normalized E.164 result permanently in Supabase. Whenever overlapping leads or repeat CSVs are uploaded later, cached numbers resolve instantly for $0.000.",
   },
   {
     q: "What makes Agency Multi-Cell ($1,997/mo) different from Scale ($997/mo)?",
@@ -200,7 +200,56 @@ function renderMatrixValue(val: string | boolean) {
 }
 
 export default function PricingPage() {
+  const router = useRouter();
   const [cycle, setCycle] = useState<BillingCycle>("monthly");
+  const [loadingPlan, setLoadingPlan] = useState<PlanTierId | null>(null);
+
+  const handleCheckout = async (planTier: PlanTierId) => {
+    setLoadingPlan(planTier);
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+
+      const sb = getBrowserSupabase();
+      let hasSession = false;
+      if (sb) {
+        const { data } = await sb.auth.getSession();
+        if (data?.session?.access_token) {
+          headers.Authorization = `Bearer ${data.session.access_token}`;
+          hasSession = true;
+        }
+      }
+
+      // If not signed in yet, send user to /signup first so their account UUID binds to Stripe
+      if (!hasSession) {
+        router.push(`/signup?plan=${planTier}&billing=${cycle}`);
+        return;
+      }
+
+      const res = await fetch("/api/stripe/checkout", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          planTier,
+          billing: cycle,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.url) {
+        window.location.href = String(data.url);
+        return;
+      }
+
+      // Clean fallback if STRIPE_SECRET_KEY has not been added to Vercel yet
+      router.push(`/signup?plan=${planTier}&billing=${cycle}`);
+    } catch {
+      router.push(`/signup?plan=${planTier}&billing=${cycle}`);
+    } finally {
+      setLoadingPlan(null);
+    }
+  };
 
   return (
     <div>
@@ -265,6 +314,8 @@ export default function PricingPage() {
         <div className="mx-auto grid max-w-6xl gap-px overflow-hidden rounded-t-xl border border-white/12 bg-white/12 lg:grid-cols-3">
           {PLANS.map((plan) => {
             const price = calcPrice(plan.monthlyPrice, cycle);
+            const isBusy = loadingPlan === plan.id;
+
             return (
               <div
                 key={plan.id}
@@ -296,7 +347,7 @@ export default function PricingPage() {
                 <p className="mt-1.5 font-mono text-[11px] uppercase tracking-wider text-[#2DD4BF]">
                   {plan.seats}
                   {cycle === "annual"
-                    ? " · billed annually"
+                    ? " · billed annually (-15%)"
                     : " · month to month"}
                 </p>
 
@@ -314,17 +365,28 @@ export default function PricingPage() {
                 </ul>
 
                 <div className="mt-auto pt-8">
-                  <Link
-                    href={plan.ctaHref}
-                    className={`inline-flex w-full items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-extrabold transition-colors ${
+                  <button
+                    type="button"
+                    disabled={loadingPlan !== null}
+                    onClick={() => void handleCheckout(plan.id)}
+                    className={`inline-flex w-full items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-extrabold transition-colors disabled:opacity-60 cursor-pointer ${
                       plan.popular
                         ? "bg-[#2DD4BF] text-[#0B0D10] hover:bg-white"
                         : "border border-white/15 bg-[#11151A] text-white hover:bg-[#2DD4BF] hover:text-[#0B0D10] hover:border-transparent"
                     }`}
                   >
-                    <span>{plan.ctaLabel}</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </Link>
+                    {isBusy ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Opening Checkout...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>{plan.ctaLabel}</span>
+                        <ArrowRight className="h-4 w-4" />
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
             );
@@ -358,7 +420,7 @@ export default function PricingPage() {
                 <span>AI Zoe Speed-to-Lead</span>
               </div>
               <p className="mt-2 font-mono text-lg font-bold text-[#2DD4BF]">
-                Pay Per Minute
+                $0.24 / min
               </p>
               <p className="mt-1 text-xs text-slate-400">
                 Sub-15s inbound qualification &amp; calendar booking billed only
@@ -372,11 +434,11 @@ export default function PricingPage() {
                 <span>Rented Local Cells</span>
               </div>
               <p className="mt-2 font-mono text-lg font-bold text-[#2DD4BF]">
-                Local Area Pools
+                $4.50 / line / mo
               </p>
               <p className="mt-1 text-xs text-slate-400">
-                Rent only the local area-code lines you need, with $0 audio fee
-                on unanswered rings.
+                Rent real local area-code lines on demand, with $0 audio fee on
+                unanswered rings.
               </p>
             </div>
 
@@ -428,9 +490,7 @@ export default function PricingPage() {
                     <th className="border-x border-white/8 bg-[#2DD4BF]/8 px-5 py-4 text-center font-bold text-[#2DD4BF]">
                       Scale ($997)
                     </th>
-                    <th className="px-5 py-4 text-center">
-                      Agency ($1,997)
-                    </th>
+                    <th className="px-5 py-4 text-center">Agency ($1,997)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/8 text-sm">
@@ -525,13 +585,15 @@ export default function PricingPage() {
             Nucleus once and launch outbound &amp; sub-15s inbound today.
           </p>
           <div className="mt-10 flex flex-wrap justify-center gap-3">
-            <Link
-              href="/signup?plan=scale"
-              className="inline-flex items-center gap-2 rounded-full bg-[#2DD4BF] px-6 py-3 text-sm font-extrabold text-[#0B0D10] transition-transform hover:scale-[1.02]"
+            <button
+              type="button"
+              disabled={loadingPlan !== null}
+              onClick={() => void handleCheckout("scale")}
+              className="inline-flex items-center gap-2 rounded-full bg-[#2DD4BF] px-6 py-3 text-sm font-extrabold text-[#0B0D10] transition-transform hover:scale-[1.02] disabled:opacity-60 cursor-pointer"
             >
               <span>Launch Scale Cell</span>
               <ArrowRight className="h-4 w-4" />
-            </Link>
+            </button>
             <Link
               href="/dashboard"
               className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#0B0D10] px-6 py-3 text-sm font-semibold text-white hover:bg-[#1A2027]"

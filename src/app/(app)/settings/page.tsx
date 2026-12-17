@@ -1,635 +1,939 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Phone,
-  ShieldCheck,
-  Sliders,
-  Activity,
   Plus,
+  Search,
+  Trash2,
+  ShieldCheck,
+  Wallet,
   RefreshCw,
+  Activity,
   CheckCircle2,
   AlertTriangle,
-  Dna,
-  Wallet,
-  X,
+  Loader2,
+  Sliders,
+  User,
+  ExternalLink,
+  RotateCcw,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
-import type { BlitzChannel } from "@/lib/types";
+import { getBrowserSupabase } from "@/lib/supabase";
+import type { BlitzChannel, WorkspaceGoals } from "@/lib/types";
 
-type SettingsTab = "pool" | "membrane" | "goals" | "diagnostics";
+interface AvailableTwilioNumber {
+  phoneNumber: string;
+  friendlyName: string;
+  locality: string;
+  region: string;
+  areaCode: string;
+  monthlyRentUsd: number;
+}
 
-interface RouteCheckResult {
-  route: string;
+interface EndpointDiag {
+  label: string;
+  path: string;
   ok: boolean;
   detail: string;
+}
+
+const TOPUP_PRESETS = [25, 50, 100, 250];
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    value || ""
+  );
 }
 
 export default function SettingsPage() {
   const {
     activeCell,
-    activeNucleus,
     poolNumbers,
     socialGuards,
     wallet,
     goals,
+    isCloudSynced,
+    userEmail,
+    refreshCloudWorkspace,
     updatePoolNumber,
     provisionNumbers,
     resetDailyPoolCounts,
     updateSocialGuardCap,
     resetSocialGuardCounts,
-    updateGoals,
     topUpWallet,
+    updateWalletSettings,
+    updateGoals,
+    showToast,
   } = useVoicel();
 
-  const [tab, setTab] = useState<SettingsTab>("pool");
+  // Safely read existing WorkspaceGoals fields (dailyDialsGoal, dailyConnectsGoal, dailyMeetingsGoal)
+  const goalsRecord = goals as unknown as Record<string, unknown>;
 
-  // Rent Local Numbers Modal
-  const [rentModalOpen, setRentModalOpen] = useState(false);
-  const [rentCount, setRentCount] = useState(2);
-  const [rentAreaCodes, setRentAreaCodes] = useState("210, 702, 713");
-  const [rentGroup, setRentGroup] = useState("Local Presence Pool");
-  const [rentDailyCap, setRentDailyCap] = useState(40);
+  const [repNameDraft, setRepNameDraft] = useState<string>(
+    goals.repName || "arnold lemuz"
+  );
+  const [dailyDialsGoalDraft, setDailyDialsGoalDraft] = useState<number>(
+    Number(goalsRecord.dailyDialsGoal ?? 80)
+  );
+  const [dailyConnectsGoalDraft, setDailyConnectsGoalDraft] = useState<number>(
+    Number(goalsRecord.dailyConnectsGoal ?? 15)
+  );
+  const [dailyMeetingsGoalDraft, setDailyMeetingsGoalDraft] = useState<number>(
+    Number(goals.dailyMeetingsGoal ?? 4)
+  );
 
-  // Goals local form synced cleanly
-  const [repName, setRepName] = useState(goals.repName);
-  const [dialsGoal, setDialsGoal] = useState(goals.dailyDialsGoal);
-  const [connectsGoal, setConnectsGoal] = useState(goals.dailyConnectsGoal);
-  const [meetingsGoal, setMeetingsGoal] = useState(goals.dailyMeetingsGoal);
-  const [talkGoal, setTalkGoal] = useState(goals.dailyTalkMinutesGoal);
+  // Live Twilio Area-Code Search & Rental state
+  const [searchAreaCode, setSearchAreaCode] = useState("702");
+  const [searchGroupLabel, setSearchGroupLabel] = useState(
+    "Local Presence Pool"
+  );
+  const [searchDailyCap, setSearchDailyCap] = useState(40);
+  const [availableNumbers, setAvailableNumbers] = useState<
+    AvailableTwilioNumber[]
+  >([]);
+  const [searchMode, setSearchMode] = useState<"twilio" | "simulated" | null>(
+    null
+  );
+  const [isSearchingNumbers, setIsSearchingNumbers] = useState(false);
+  const [rentingPhone, setRentingPhone] = useState<string | null>(null);
+  const [releasingId, setReleasingId] = useState<string | null>(null);
 
-  // Live API Diagnostics
-  const [pinging, setPinging] = useState(false);
-  const [routeResults, setRouteResults] = useState<RouteCheckResult[]>([]);
+  // Stripe Wallet Top-Up state
+  const [topupBusyAmt, setTopupBusyAmt] = useState<number | null>(null);
 
-  const handleRentSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const codes = rentAreaCodes
-      .split(/[,\s]+/)
-      .map((s) => s.replace(/\D/g, "").slice(0, 3))
-      .filter((s) => s.length === 3);
+  // Full-stack API diagnostic pings
+  const [isPinging, setIsPinging] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<EndpointDiag[]>([]);
 
-    provisionNumbers({
-      count: Math.min(10, Math.max(1, Number(rentCount) || 1)),
-      country: "US",
-      areaCodes: codes.length > 0 ? codes : ["210", "702"],
-      group: rentGroup,
-      dailyCap: Number(rentDailyCap) || 40,
+  const isUuidCell = isUuid(activeCell.id);
+
+  // Handle Stripe return query params (?wallet_topup=success)
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || typeof window === "undefined") return;
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("wallet_topup") === "success") {
+        const amt = params.get("amount") || "";
+        showToast(
+          amt
+            ? `Stripe Wallet Top-Up (+$${amt}) credited!`
+            : "Stripe Wallet Top-Up credited!"
+        );
+        void refreshCloudWorkspace();
+        window.history.replaceState({}, "", "/settings");
+      }
     });
-    setRentModalOpen(false);
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshCloudWorkspace, showToast]);
+
+  const handleSaveRepGoals = (e: React.FormEvent) => {
+    e.preventDefault();
+    const patch: Record<string, unknown> = {
+      repName: repNameDraft.trim() || "arnold lemuz",
+      dailyMeetingsGoal: Math.max(1, Number(dailyMeetingsGoalDraft || 4)),
+    };
+    if ("dailyDialsGoal" in goalsRecord) {
+      patch.dailyDialsGoal = Math.max(1, Number(dailyDialsGoalDraft || 80));
+    }
+    if ("dailyConnectsGoal" in goalsRecord) {
+      patch.dailyConnectsGoal = Math.max(
+        1,
+        Number(dailyConnectsGoalDraft || 15)
+      );
+    }
+    updateGoals(patch as Partial<WorkspaceGoals>);
   };
 
-  const handleSaveGoals = (e: React.FormEvent) => {
-    e.preventDefault();
-    updateGoals({
-      repName: repName.trim() || "arnold lemuz",
-      dailyDialsGoal: Number(dialsGoal) || 100,
-      dailyConnectsGoal: Number(connectsGoal) || 18,
-      dailyMeetingsGoal: Number(meetingsGoal) || 4,
-      dailyTalkMinutesGoal: Number(talkGoal) || 60,
-    });
+  // Search available Twilio local numbers by 3-digit area code
+  const handleSearchTwilioNumbers = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const cleanArea = searchAreaCode.replace(/\D/g, "").slice(0, 3) || "702";
+    setSearchAreaCode(cleanArea);
+    setIsSearchingNumbers(true);
+
+    try {
+      const res = await fetch(
+        `/api/twilio/numbers?areaCode=${encodeURIComponent(cleanArea)}&limit=6`
+      );
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data.numbers)) {
+        setAvailableNumbers(data.numbers as AvailableTwilioNumber[]);
+        setSearchMode(data.mode === "twilio" ? "twilio" : "simulated");
+      } else {
+        showToast(data.error || "Unable to search local numbers");
+      }
+    } catch {
+      showToast("Network error searching numbers");
+    } finally {
+      setIsSearchingNumbers(false);
+    }
   };
 
-  const handlePingRoutes = async () => {
-    setPinging(true);
-    const checks: RouteCheckResult[] = [];
+  // Rent a specific number via POST /api/twilio/numbers (or sandbox fallback)
+  const handleRentNumber = async (item: AvailableTwilioNumber) => {
+    setRentingPhone(item.phoneNumber);
+    try {
+      const sb = getBrowserSupabase();
+      const sessionData = sb ? await sb.auth.getSession() : null;
+      const token = sessionData?.data?.session?.access_token;
 
-    for (const endpoint of ["/api/phone-lookup", "/api/twilio/call"]) {
-      try {
-        const res = await fetch(endpoint, { method: "GET", cache: "no-store" });
+      if (token && isUuidCell) {
+        const res = await fetch("/api/twilio/numbers", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            workspaceId: activeCell.id,
+            phoneNumber: item.phoneNumber,
+            areaCode: item.areaCode,
+            friendlyLabel: searchGroupLabel,
+            dailyCap: searchDailyCap,
+          }),
+        });
+
         const data = await res.json().catch(() => ({}));
-        checks.push({
-          route: endpoint,
+        if (!res.ok) {
+          showToast(data.error || "Line rental failed");
+          return;
+        }
+
+        provisionNumbers({
+          count: 1,
+          country: "US",
+          areaCodes: [item.areaCode],
+          group: searchGroupLabel,
+          dailyCap: searchDailyCap,
+        });
+        await refreshCloudWorkspace();
+        setAvailableNumbers((prev) =>
+          prev.filter((n) => n.phoneNumber !== item.phoneNumber)
+        );
+        showToast(
+          data.mode === "twilio"
+            ? `Purchased real Twilio line ${item.friendlyName} into ${activeCell.name}`
+            : `Provisioned ${item.friendlyName} into ${activeCell.name}`
+        );
+        return;
+      }
+
+      // Local sandbox provisioning fallback
+      provisionNumbers({
+        count: 1,
+        country: "US",
+        areaCodes: [item.areaCode],
+        group: searchGroupLabel,
+        dailyCap: searchDailyCap,
+      });
+      setAvailableNumbers((prev) =>
+        prev.filter((n) => n.phoneNumber !== item.phoneNumber)
+      );
+    } finally {
+      setRentingPhone(null);
+    }
+  };
+
+  const handleReleaseLine = async (lineId: string) => {
+    setReleasingId(lineId);
+    try {
+      if (isUuid(lineId)) {
+        const sb = getBrowserSupabase();
+        const sessionData = sb ? await sb.auth.getSession() : null;
+        const token = sessionData?.data?.session?.access_token;
+        if (token) {
+          await fetch(
+            `/api/twilio/numbers?id=${encodeURIComponent(lineId)}`,
+            {
+              method: "DELETE",
+              headers: { Authorization: `Bearer ${token}` },
+            }
+          );
+        }
+      }
+      updatePoolNumber(lineId, { inPool: false });
+      showToast("Removed line from active rotation pool");
+    } finally {
+      setReleasingId(null);
+    }
+  };
+
+  // Stripe Usage Wallet Top-Up
+  const handleStripeTopUp = async (amountUsd: number) => {
+    setTopupBusyAmt(amountUsd);
+    try {
+      const sb = getBrowserSupabase();
+      const sessionData = sb ? await sb.auth.getSession() : null;
+      const token = sessionData?.data?.session?.access_token;
+
+      if (token && isUuidCell) {
+        const res = await fetch("/api/stripe/wallet-topup", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            amountUsd,
+            workspaceId: activeCell.id,
+            enableAutoRecharge: wallet.autoRechargeEnabled,
+            returnPath: "/settings",
+          }),
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.url) {
+          window.location.href = String(data.url);
+          return;
+        }
+      }
+
+      topUpWallet(amountUsd);
+    } finally {
+      setTopupBusyAmt(null);
+    }
+  };
+
+  // 1-Click Full Stack Health Diagnostics
+  const handleRunSystemDiagnostics = async () => {
+    setIsPinging(true);
+    const checks: Array<{ label: string; path: string }> = [
+      { label: "Twilio WebRTC Softphone Token", path: "/api/twilio/token" },
+      {
+        label: "Twilio Voice TwiML & Answer-Only Record",
+        path: "/api/twilio/voice",
+      },
+      {
+        label: "Twilio Inbound SMS & STOP Guard",
+        path: "/api/webhooks/twilio/sms",
+      },
+      {
+        label: "AI Zoe <15s Inbound Receptor",
+        path: `/api/webhooks/inbound/${encodeURIComponent(activeCell.id)}`,
+      },
+      { label: "Vapi Voice AI End-of-Call Webhook", path: "/api/webhooks/vapi" },
+      { label: "Stripe Checkout & Wallet Webhook", path: "/api/webhooks/stripe" },
+    ];
+
+    const results: EndpointDiag[] = [];
+    for (const c of checks) {
+      try {
+        const res = await fetch(c.path, { cache: "no-store" });
+        const json = await res.json().catch(() => ({}));
+        const configuredFlag =
+          json.configured === false ||
+          json.ready === false ||
+          json.vapiConfigured === false;
+        results.push({
+          label: c.label,
+          path: c.path,
           ok: res.ok,
-          detail: res.ok
-            ? data?.status || data?.message || "Route reachable & ready"
-            : data?.error || `HTTP ${res.status}`,
+          detail: !res.ok
+            ? `HTTP ${res.status}`
+            : configuredFlag
+              ? "Route Online (Env keys optional/sandbox)"
+              : "Live & Ready (200 OK)",
         });
       } catch {
-        checks.push({
-          route: endpoint,
+        results.push({
+          label: c.label,
+          path: c.path,
           ok: false,
-          detail: "Network / route check failed",
+          detail: "Unreachable",
         });
       }
     }
 
-    setRouteResults(checks);
-    setPinging(false);
+    setDiagnostics(results);
+    setIsPinging(false);
+    showToast("Completed 6-engine system diagnostics");
   };
 
   return (
-    <div className="space-y-5">
-      {/* HEADER */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
+      {/* =========================================================
+          TOP HEADER: ACTIVE CELL + CLOUD AUTH STATUS + BILLING SHORTCUT
+          ========================================================= */}
+      <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#2DD4BF]/15 border border-[#2DD4BF]/35 text-[#2DD4BF] font-mono text-[10px] font-bold uppercase tracking-wider">
+              <Sliders className="w-3 h-3" />
+              Living Cell Settings &amp; Carrier Pool
+            </span>
             <span
-              className="w-2.5 h-2.5 rounded-full"
-              style={{ backgroundColor: activeCell.accentHex }}
-            />
-            <span className="text-[11px] font-bold uppercase tracking-widest text-[#2DD4BF]">
-              {activeCell.name} · Cell Infrastructure &amp; Guards
+              className={`px-2.5 py-0.5 rounded-full font-mono text-[10px] font-bold border ${
+                isCloudSynced
+                  ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                  : "bg-white/6 border-white/10 text-slate-300"
+              }`}
+            >
+              {isCloudSynced
+                ? `Cloud Synced · ${userEmail || "Authenticated"}`
+                : "Local Sandbox Mode"}
             </span>
           </div>
-          <h1 className="text-2xl font-bold text-white tracking-tight mt-0.5">
-            Settings &amp; Rented Cell Pool
+          <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+            {activeCell.name} — Rented Lines, Membrane Caps &amp; Usage Wallet
           </h1>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Manage rented local-presence phone lines, 6-channel daily Membrane
-            rate caps, rep targets, and carrier API diagnostics.
+          <p className="text-xs text-slate-400">
+            Rent real local area-code Twilio numbers ($4.50/mo), tune 6-channel
+            daily rate limits, and manage your Stripe Usage Wallet.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href="/nucleus"
-            className="inline-flex items-center gap-1.5 bg-[#11151A] hover:bg-[#1A2027] border border-white/10 text-slate-200 text-xs font-semibold px-3.5 py-2 rounded-xl"
-          >
-            <Dna className="w-3.5 h-3.5 text-[#2DD4BF]" />
-            <span>Edit Offer Nucleus ({activeNucleus.businessName})</span>
-          </Link>
-
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={() => setRentModalOpen(true)}
-            className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold text-xs px-4 py-2 rounded-xl cursor-pointer shadow-sm"
+            onClick={() => void refreshCloudWorkspace()}
+            className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/12 text-slate-200 text-xs font-semibold px-3.5 py-2 rounded-xl cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-            <span>
-              Rent Local Cells (${wallet.rentedCellRatePerMoUsd.toFixed(2)}/mo)
-            </span>
+            <RefreshCw className="w-3.5 h-3.5 text-[#2DD4BF]" />
+            <span>Sync Cloud Cell</span>
           </button>
-        </div>
-      </div>
 
-      {/* SUB-NAVIGATION TABS */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-        {[
-          {
-            id: "pool" as const,
-            label: `Rented Cell Pool (${poolNumbers.length})`,
-            icon: Phone,
-          },
-          {
-            id: "membrane" as const,
-            label: "6-Channel Membrane Rate Guards",
-            icon: ShieldCheck,
-          },
-          {
-            id: "goals" as const,
-            label: "Rep Profile & Daily Quotas",
-            icon: Sliders,
-          },
-          {
-            id: "diagnostics" as const,
-            label: "API & Carrier Setup",
-            icon: Activity,
-          },
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                active
-                  ? "bg-[#1A2027] border-[#2DD4BF]/45 text-white"
-                  : "bg-[#11151A] border-white/8 text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5 text-[#2DD4BF]" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* TAB 1: RENTED LOCAL CELL POOL */}
-      {tab === "pool" && (
-        <div className="bg-[#11151A] border border-white/8 rounded-2xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-white/8 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold text-white">
-                Local-Presence Caller ID &amp; SMS Sender Pool
-              </h2>
-              <p className="text-xs text-slate-400">
-                Voicel automatically matches area codes and rests numbers when
-                they reach their daily call cap.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => topUpWallet(50)}
-                className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-xs font-semibold text-white px-3 py-1.5 rounded-xl cursor-pointer"
-              >
-                <Wallet className="w-3.5 h-3.5 text-[#2DD4BF]" />
-                <span>Wallet: ${wallet.balanceUsd.toFixed(2)} (+$50)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={resetDailyPoolCounts}
-                className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-xs font-medium text-slate-300 hover:text-white px-3 py-1.5 rounded-xl cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Reset Today&apos;s Counters</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-[#0E1217] border-b border-white/8 text-[11px] uppercase tracking-wider text-slate-400">
-                  <th className="py-3 px-4">Local Cell Number</th>
-                  <th className="py-3 px-3">Area</th>
-                  <th className="py-3 px-3">Group</th>
-                  <th className="py-3 px-3">7d Pickup</th>
-                  <th className="py-3 px-3">Today / Daily Cap</th>
-                  <th className="py-3 px-3">Health</th>
-                  <th className="py-3 px-4 text-right">Active in Pool</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/6">
-                {poolNumbers.map((num) => (
-                  <tr key={num.id} className="hover:bg-white/3">
-                    <td className="py-3.5 px-4 font-mono font-bold text-white tabular-nums">
-                      {num.phone}
-                    </td>
-                    <td className="py-3.5 px-3 font-mono text-[#2DD4BF]">
-                      {num.areaCode}
-                    </td>
-                    <td className="py-3.5 px-3 text-slate-300">{num.group}</td>
-                    <td className="py-3.5 px-3 font-mono text-slate-200 tabular-nums">
-                      {num.connectRate7d}% ({num.connects7d}/{num.dials7d})
-                    </td>
-                    <td className="py-3.5 px-3">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-white tabular-nums">
-                          {num.dialsToday} /
-                        </span>
-                        <input
-                          type="number"
-                          min={5}
-                          max={250}
-                          value={num.dailyCap}
-                          onChange={(e) =>
-                            updatePoolNumber(num.id, {
-                              dailyCap: Math.max(5, Number(e.target.value) || 40),
-                            })
-                          }
-                          className="w-16 bg-[#0B0D10] border border-white/10 rounded-lg px-2 py-1 font-mono text-xs text-white outline-none focus:border-[#2DD4BF]"
-                        />
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-3">
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">
-                        {num.status}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 text-right">
-                      <input
-                        type="checkbox"
-                        checked={num.inPool}
-                        onChange={(e) =>
-                          updatePoolNumber(num.id, {
-                            inPool: e.target.checked,
-                          })
-                        }
-                        className="accent-[#2DD4BF] w-4 h-4 rounded cursor-pointer"
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: 6-CHANNEL MEMBRANE DAILY RATE GUARDS */}
-      {tab === "membrane" && (
-        <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/8">
-            <div>
-              <h2 className="text-sm font-bold text-white">
-                6-Channel AI Blitz Daily Deliverability Caps
-              </h2>
-              <p className="text-xs text-slate-400">
-                Protects your SMS lines, social accounts, and sending domains
-                from velocity restrictions.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={resetSocialGuardCounts}
-              className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-xs font-semibold text-white px-3.5 py-2 rounded-xl cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5 text-[#2DD4BF]" />
-              <span>Reset All 6 Channel Counters</span>
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {socialGuards.map((guard) => {
-              const pct = Math.min(
-                100,
-                Math.round(
-                  (guard.sentToday / Math.max(1, guard.dailyCap)) * 100
-                )
-              );
-              return (
-                <div
-                  key={guard.channel}
-                  className="bg-[#0B0D10] border border-white/8 rounded-xl p-4 space-y-3 text-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-white">{guard.label}</span>
-                    <span className="font-mono text-[#2DD4BF]">
-                      {guard.sentToday} / {guard.dailyCap}
-                    </span>
-                  </div>
-
-                  <div className="w-full h-1.5 bg-white/6 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-[#2DD4BF] rounded-full transition-all"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-slate-400 truncate">
-                      {guard.handleOrSender}
-                    </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[11px] text-slate-400">Cap:</span>
-                      <input
-                        type="number"
-                        min={5}
-                        max={500}
-                        value={guard.dailyCap}
-                        onChange={(e) =>
-                          updateSocialGuardCap(
-                            guard.channel as BlitzChannel,
-                            Math.max(5, Number(e.target.value) || 30)
-                          )
-                        }
-                        className="w-16 bg-[#11151A] border border-white/10 rounded-lg px-2 py-1 font-mono text-xs text-white outline-none focus:border-[#2DD4BF]"
-                      />
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: REP GOALS & PROFILE */}
-      {tab === "goals" && (
-        <form
-          onSubmit={handleSaveGoals}
-          className="bg-[#11151A] border border-white/8 rounded-2xl p-6 max-w-2xl space-y-4 text-xs"
-        >
-          <div>
-            <h2 className="text-sm font-bold text-white">
-              Rep Identity &amp; Daily Output Quotas
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Used across Dashboard pacing, AI Blitz signature merge tags, and
-              Analytics scorecards.
-            </p>
-          </div>
-
-          <div>
-            <label className="text-slate-400 block mb-1">Rep Full Name</label>
-            <input
-              type="text"
-              value={repName}
-              onChange={(e) => setRepName(e.target.value)}
-              className="w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3.5 py-2 text-white outline-none focus:border-[#2DD4BF]"
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div>
-              <label className="text-slate-400 block mb-1">Daily Dials</label>
-              <input
-                type="number"
-                value={dialsGoal}
-                onChange={(e) => setDialsGoal(Number(e.target.value))}
-                className="w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white font-mono outline-none focus:border-[#2DD4BF]"
-              />
-            </div>
-            <div>
-              <label className="text-slate-400 block mb-1">
-                Daily Connects
-              </label>
-              <input
-                type="number"
-                value={connectsGoal}
-                onChange={(e) => setConnectsGoal(Number(e.target.value))}
-                className="w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white font-mono outline-none focus:border-[#2DD4BF]"
-              />
-            </div>
-            <div>
-              <label className="text-slate-400 block mb-1">
-                Daily Meetings
-              </label>
-              <input
-                type="number"
-                value={meetingsGoal}
-                onChange={(e) => setMeetingsGoal(Number(e.target.value))}
-                className="w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white font-mono outline-none focus:border-[#2DD4BF]"
-              />
-            </div>
-            <div>
-              <label className="text-slate-400 block mb-1">Talk Minutes</label>
-              <input
-                type="number"
-                value={talkGoal}
-                onChange={(e) => setTalkGoal(Number(e.target.value))}
-                className="w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white font-mono outline-none focus:border-[#2DD4BF]"
-              />
-            </div>
-          </div>
-
-          <div className="pt-2">
-            <button
-              type="submit"
-              className="bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold px-5 py-2.5 rounded-xl cursor-pointer"
-            >
-              Save Workspace Goals
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* TAB 4: API & CARRIER DIAGNOSTICS */}
-      {tab === "diagnostics" && (
-        <div className="bg-[#11151A] border border-white/8 rounded-2xl p-6 space-y-4 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold text-white">
-                Carrier, PhoneValidator Cache &amp; Twilio Route Health
-              </h2>
-              <p className="text-xs text-slate-400">
-                Verify live server routes (`/api/phone-lookup` and
-                `/api/twilio/call`) on localhost or Vercel Production.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              disabled={pinging}
-              onClick={handlePingRoutes}
-              className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-40 text-[#0B0D10] font-extrabold px-4 py-2 rounded-xl cursor-pointer"
-            >
-              <Activity className="w-3.5 h-3.5" />
-              <span>{pinging ? "Pinging Routes..." : "Ping Routes"}</span>
-            </button>
-          </div>
-
-          {routeResults.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {routeResults.map((r) => (
-                <div
-                  key={r.route}
-                  className={`rounded-xl border p-4 flex items-start gap-3 ${
-                    r.ok
-                      ? "bg-emerald-500/8 border-emerald-500/30"
-                      : "bg-amber-500/8 border-amber-500/30"
-                  }`}
-                >
-                  {r.ok ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  ) : (
-                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  )}
-                  <div>
-                    <p className="font-mono font-bold text-white">{r.route}</p>
-                    <p className="text-slate-300 mt-0.5">{r.detail}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="bg-[#0B0D10] border border-white/8 rounded-xl p-4 space-y-2">
-            <p className="font-bold text-white">
-              Production Vercel Environment Keys Checklist
-            </p>
-            <ul className="space-y-1 font-mono text-[11px] text-slate-300">
-              <li>• NEXT_PUBLIC_SUPABASE_URL &amp; SUPABASE_SERVICE_ROLE_KEY</li>
-              <li>
-                • PHONEVALIDATOR_API_KEY &amp; PHONEVALIDATOR_API_URL
-                (https://api.phonevalidator.com/v5/lookups)
-              </li>
-              <li>
-                • TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN &amp; TWILIO_FROM_NUMBER
-              </li>
-            </ul>
-          </div>
-        </div>
-      )}
-
-      {/* RENT LOCAL CELLS MODAL */}
-      {rentModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <form
-            onSubmit={handleRentSubmit}
-            className="bg-[#11151A] border border-white/10 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4 text-xs"
+          <Link
+            href="/pricing"
+            className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold text-xs px-4 py-2 rounded-xl"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">
-                Rent Local Cell Lines · {activeCell.name}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setRentModalOpen(false)}
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <span>Upgrade Plan ($697 / $997 / $1,997)</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-slate-400 block mb-1">
-                  Lines to Rent
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={10}
-                  value={rentCount}
-                  onChange={(e) => setRentCount(Number(e.target.value))}
-                  className="w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white font-mono outline-none focus:border-[#2DD4BF]"
-                />
-              </div>
-              <div>
-                <label className="text-slate-400 block mb-1">
-                  Daily Call Cap / Line
-                </label>
-                <input
-                  type="number"
-                  min={10}
-                  max={150}
-                  value={rentDailyCap}
-                  onChange={(e) => setRentDailyCap(Number(e.target.value))}
-                  className="w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white font-mono outline-none focus:border-[#2DD4BF]"
-                />
-              </div>
-            </div>
-
+      {/* =========================================================
+          ROW 1: TWILIO RENTED LOCAL CELL PROVISIONER (7 COLS) + WALLET (5 COLS)
+          ========================================================= */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left 7 Cols: Search & Rent Local Area-Code Numbers + Active Pool */}
+        <div className="lg:col-span-7 bg-[#11151A] border border-white/8 rounded-2xl p-5 sm:p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <label className="text-slate-400 block mb-1">
-                Target Area Codes (comma-separated)
+              <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF] inline-flex items-center gap-1.5">
+                <Phone className="w-3.5 h-3.5" />
+                Twilio Local-Presence Cell Pool
+              </span>
+              <h2 className="text-base font-bold text-white mt-0.5">
+                Search &amp; Rent Real Area-Code Lines ($4.50/mo)
+              </h2>
+            </div>
+
+            <button
+              type="button"
+              onClick={resetDailyPoolCounts}
+              className="inline-flex items-center gap-1 text-xs font-mono text-slate-400 hover:text-white cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-[#2DD4BF]" />
+              <span>Reset Today&apos;s Dials</span>
+            </button>
+          </div>
+
+          {/* Search Area Code Form */}
+          <form
+            onSubmit={handleSearchTwilioNumbers}
+            className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-[#0B0D10] border border-white/10 rounded-xl p-3.5"
+          >
+            <div className="sm:col-span-3">
+              <label className="block font-mono text-[10px] uppercase text-slate-400 mb-1">
+                Area Code
               </label>
               <input
                 type="text"
-                value={rentAreaCodes}
-                onChange={(e) => setRentAreaCodes(e.target.value)}
-                placeholder="210, 702, 713, 305"
-                className="w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3.5 py-2 text-white font-mono outline-none focus:border-[#2DD4BF]"
+                maxLength={3}
+                value={searchAreaCode}
+                onChange={(e) => setSearchAreaCode(e.target.value)}
+                placeholder="702"
+                className="w-full bg-[#11151A] border border-white/10 rounded-lg px-3 py-2 text-xs font-mono font-bold text-white outline-none focus:border-[#2DD4BF]"
               />
             </div>
 
-            <div>
-              <label className="text-slate-400 block mb-1">Pool Group</label>
+            <div className="sm:col-span-4">
+              <label className="block font-mono text-[10px] uppercase text-slate-400 mb-1">
+                Pool Group Label
+              </label>
               <input
                 type="text"
-                value={rentGroup}
-                onChange={(e) => setRentGroup(e.target.value)}
-                className="w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3.5 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                value={searchGroupLabel}
+                onChange={(e) => setSearchGroupLabel(e.target.value)}
+                placeholder="Southwest Metro"
+                className="w-full bg-[#11151A] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
               />
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setRentModalOpen(false)}
-                className="px-4 py-2 text-slate-300 hover:text-white cursor-pointer"
-              >
-                Cancel
-              </button>
+            <div className="sm:col-span-2">
+              <label className="block font-mono text-[10px] uppercase text-slate-400 mb-1">
+                Daily Cap
+              </label>
+              <input
+                type="number"
+                min={5}
+                max={200}
+                value={searchDailyCap}
+                onChange={(e) => setSearchDailyCap(Number(e.target.value))}
+                className="w-full bg-[#11151A] border border-white/10 rounded-lg px-2.5 py-2 text-xs font-mono text-white outline-none focus:border-[#2DD4BF]"
+              />
+            </div>
+
+            <div className="sm:col-span-3 flex items-end">
               <button
                 type="submit"
-                className="bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold px-4 py-2 rounded-xl cursor-pointer"
+                disabled={isSearchingNumbers}
+                className="w-full inline-flex items-center justify-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-50 text-[#0B0D10] font-extrabold text-xs py-2.5 px-3 rounded-lg cursor-pointer"
               >
-                Provision into Cell Pool →
+                {isSearchingNumbers ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Search className="w-3.5 h-3.5" />
+                )}
+                <span>Find Lines</span>
               </button>
             </div>
           </form>
+
+          {/* Search Results Drawer */}
+          {availableNumbers.length > 0 && (
+            <div className="bg-[#0B0D10] border border-[#2DD4BF]/35 rounded-xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between text-[11px] font-mono">
+                <span className="text-[#2DD4BF] font-bold uppercase">
+                  Available ({searchAreaCode}) Local Lines ·{" "}
+                  {searchMode === "twilio"
+                    ? "Live Twilio Inventory"
+                    : "Preview Inventory"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAvailableNumbers([])}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {availableNumbers.map((num) => {
+                  const busy = rentingPhone === num.phoneNumber;
+                  return (
+                    <div
+                      key={num.phoneNumber}
+                      className="flex items-center justify-between bg-[#11151A] border border-white/8 rounded-lg px-3 py-2 text-xs"
+                    >
+                      <div>
+                        <div className="font-mono font-bold text-white">
+                          {num.friendlyName}
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          {num.locality}, {num.region} · $
+                          {num.monthlyRentUsd.toFixed(2)}/mo
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={rentingPhone !== null}
+                        onClick={() => void handleRentNumber(num)}
+                        className="inline-flex items-center gap-1 bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-50 text-[#0B0D10] font-extrabold text-[11px] px-2.5 py-1.5 rounded-lg cursor-pointer"
+                      >
+                        {busy ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Plus className="w-3 h-3" />
+                        )}
+                        <span>Rent</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Active Rented Cell Pool Table */}
+          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+            {poolNumbers.map((line) => (
+              <div
+                key={line.id}
+                className="flex flex-wrap items-center justify-between gap-3 bg-[#0B0D10] border border-white/8 rounded-xl px-3.5 py-2.5 text-xs"
+              >
+                <div className="flex items-center gap-3">
+                  <input
+                    type="checkbox"
+                    checked={line.inPool}
+                    onChange={(e) =>
+                      updatePoolNumber(line.id, { inPool: e.target.checked })
+                    }
+                    className="accent-[#2DD4BF] w-4 h-4 cursor-pointer"
+                    title="Include in active rotation pool"
+                  />
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-bold text-white">
+                        {line.phone}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-mono text-[10px] font-bold">
+                        {line.status}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Group: {line.group} · Today: {line.dialsToday}/
+                      {line.dailyCap} dials
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={5}
+                    max={250}
+                    value={line.dailyCap}
+                    onChange={(e) =>
+                      updatePoolNumber(line.id, {
+                        dailyCap: Math.max(5, Number(e.target.value || 40)),
+                      })
+                    }
+                    className="w-16 bg-[#11151A] border border-white/10 rounded-lg px-2 py-1 text-center font-mono text-xs text-white"
+                    title="Daily call cap"
+                  />
+
+                  <button
+                    type="button"
+                    disabled={releasingId === line.id}
+                    onClick={() => void handleReleaseLine(line.id)}
+                    className="p-1.5 text-slate-500 hover:text-rose-400 cursor-pointer"
+                    title="Release / remove from pool"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
-      )}
+
+        {/* Right 5 Cols: Stripe Usage Wallet & Auto-Recharge Preferences */}
+        <div className="lg:col-span-5 bg-[#11151A] border border-white/8 rounded-2xl p-5 sm:p-6 flex flex-col justify-between space-y-5">
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                <Wallet className="w-3.5 h-3.5" />
+                Stripe Usage Wallet &amp; Auto-Recharge
+              </span>
+              <span className="font-mono text-[10px] text-slate-400">
+                ${wallet.zoeRatePerMinUsd.toFixed(2)}/min Zoe · $
+                {wallet.rentedCellRatePerMoUsd.toFixed(2)}/line
+              </span>
+            </div>
+
+            <div className="bg-[#0B0D10] border border-white/10 rounded-xl p-4 flex items-baseline justify-between">
+              <div>
+                <div className="font-mono text-[10px] uppercase text-slate-400">
+                  Current Cell Balance
+                </div>
+                <div className="text-3xl font-bold text-white tabular-nums mt-0.5">
+                  ${wallet.balanceUsd.toFixed(2)}
+                </div>
+              </div>
+              <div className="text-right font-mono text-[11px] text-slate-400">
+                <div>{wallet.minutesUsedThisMonth} mins used</div>
+                <div>
+                  {poolNumbers.filter((n) => n.inPool).length} active lines
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="font-mono text-[10px] uppercase text-slate-400">
+                Add Prepaid Credits via Stripe Checkout
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {TOPUP_PRESETS.map((amt) => {
+                  const busy = topupBusyAmt === amt;
+                  return (
+                    <button
+                      key={amt}
+                      type="button"
+                      disabled={topupBusyAmt !== null}
+                      onClick={() => void handleStripeTopUp(amt)}
+                      className="py-2.5 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-50 text-[#0B0D10] font-extrabold text-xs flex items-center justify-center cursor-pointer"
+                    >
+                      {busy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <span>+${amt}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Auto-Recharge Controls */}
+            <div className="bg-[#0B0D10] border border-white/8 rounded-xl p-3.5 space-y-3 text-xs">
+              <label className="flex items-center justify-between cursor-pointer">
+                <span className="font-semibold text-white">
+                  Off-Session Stripe Auto-Recharge
+                </span>
+                <input
+                  type="checkbox"
+                  checked={wallet.autoRechargeEnabled}
+                  onChange={(e) =>
+                    updateWalletSettings({
+                      autoRechargeEnabled: e.target.checked,
+                    })
+                  }
+                  className="accent-[#2DD4BF] w-4 h-4"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-mono text-[10px] uppercase text-slate-400 mb-1">
+                    Trigger Below ($)
+                  </label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={500}
+                    value={wallet.autoRechargeThresholdUsd}
+                    onChange={(e) =>
+                      updateWalletSettings({
+                        autoRechargeThresholdUsd: Math.max(
+                          10,
+                          Number(e.target.value || 25)
+                        ),
+                      })
+                    }
+                    className="w-full bg-[#11151A] border border-white/10 rounded-lg px-3 py-1.5 font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-mono text-[10px] uppercase text-slate-400 mb-1">
+                    Recharge Amount ($)
+                  </label>
+                  <input
+                    type="number"
+                    min={20}
+                    max={1000}
+                    value={wallet.autoRechargeAmountUsd}
+                    onChange={(e) =>
+                      updateWalletSettings({
+                        autoRechargeAmountUsd: Math.max(
+                          20,
+                          Number(e.target.value || 50)
+                        ),
+                      })
+                    }
+                    className="w-full bg-[#11151A] border border-white/10 rounded-lg px-3 py-1.5 font-mono text-white"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-slate-400">
+            First Stripe Wallet Top-Up automatically saves your card for
+            seamless off-session recharges so AI Zoe never misses a night or
+            weekend inquiry.
+          </p>
+        </div>
+      </div>
+
+      {/* =========================================================
+          ROW 2: 6-CHANNEL MEMBRANE DAILY CAPS + REP QUOTAS + SYSTEM HEALTH PING
+          ========================================================= */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left 5 Cols: 6-Channel Membrane Rate Guards */}
+        <div className="lg:col-span-5 bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              6-Channel Membrane Daily Caps
+            </span>
+            <button
+              type="button"
+              onClick={resetSocialGuardCounts}
+              className="text-[11px] font-mono text-slate-400 hover:text-white cursor-pointer"
+            >
+              Reset Counters
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            {socialGuards.map((g) => (
+              <div
+                key={g.channel}
+                className="flex items-center justify-between bg-[#0B0D10] border border-white/8 rounded-xl px-3.5 py-2.5 text-xs"
+              >
+                <div>
+                  <span className="font-mono font-bold uppercase text-white">
+                    {g.label || g.channel}
+                  </span>
+                  <span className="ml-2 text-slate-400 font-mono text-[11px]">
+                    {g.sentToday} / {g.dailyCap} today
+                  </span>
+                </div>
+                <input
+                  type="number"
+                  min={5}
+                  max={500}
+                  value={g.dailyCap}
+                  onChange={(e) =>
+                    updateSocialGuardCap(
+                      g.channel as BlitzChannel,
+                      Math.max(5, Number(e.target.value || 40))
+                    )
+                  }
+                  className="w-20 bg-[#11151A] border border-white/10 rounded-lg px-2.5 py-1 text-center font-mono text-white"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Middle 3 Cols: Operator Identity & Daily Rep Quotas */}
+        <form
+          onSubmit={handleSaveRepGoals}
+          className="lg:col-span-3 bg-[#11151A] border border-white/8 rounded-2xl p-5 flex flex-col justify-between space-y-4"
+        >
+          <div className="space-y-3">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+              <User className="w-3.5 h-3.5" />
+              Operator &amp; Daily Quotas
+            </span>
+
+            <div className="space-y-2.5 text-xs">
+              <div>
+                <label className="block font-mono text-[10px] uppercase text-slate-400 mb-1">
+                  Rep Signature Name
+                </label>
+                <input
+                  type="text"
+                  value={repNameDraft}
+                  onChange={(e) => setRepNameDraft(e.target.value)}
+                  className="w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-mono text-[10px] uppercase text-slate-400 mb-1">
+                  Daily Dials Target
+                </label>
+                <input
+                  type="number"
+                  value={dailyDialsGoalDraft}
+                  onChange={(e) =>
+                    setDailyDialsGoalDraft(Number(e.target.value))
+                  }
+                  className="w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 font-mono text-white outline-none focus:border-[#2DD4BF]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-mono text-[10px] uppercase text-slate-400 mb-1">
+                    Connects
+                  </label>
+                  <input
+                    type="number"
+                    value={dailyConnectsGoalDraft}
+                    onChange={(e) =>
+                      setDailyConnectsGoalDraft(Number(e.target.value))
+                    }
+                    className="w-full bg-[#0B0D10] border border-white/10 rounded-xl px-2.5 py-2 font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-mono text-[10px] uppercase text-slate-400 mb-1">
+                    Meetings
+                  </label>
+                  <input
+                    type="number"
+                    value={dailyMeetingsGoalDraft}
+                    onChange={(e) =>
+                      setDailyMeetingsGoalDraft(Number(e.target.value))
+                    }
+                    className="w-full bg-[#0B0D10] border border-white/10 rounded-xl px-2.5 py-2 font-mono text-white"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className="w-full rounded-xl bg-white hover:bg-slate-100 text-[#0B0D10] font-extrabold text-xs py-2.5 cursor-pointer"
+          >
+            Save Operator Quotas
+          </button>
+        </form>
+
+        {/* Right 4 Cols: 1-Click Full-Stack Route Diagnostics */}
+        <div className="lg:col-span-4 bg-[#11151A] border border-white/8 rounded-2xl p-5 flex flex-col justify-between space-y-4">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                <Activity className="w-3.5 h-3.5" />
+                6-Engine API Health Check
+              </span>
+
+              <button
+                type="button"
+                disabled={isPinging}
+                onClick={() => void handleRunSystemDiagnostics()}
+                className="inline-flex items-center gap-1 bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 text-[#2DD4BF] font-mono text-[10px] font-bold px-2.5 py-1 rounded-lg cursor-pointer"
+              >
+                {isPinging ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3 h-3" />
+                )}
+                <span>Ping All Routes</span>
+              </button>
+            </div>
+
+            {diagnostics.length === 0 ? (
+              <div className="bg-[#0B0D10] border border-white/8 rounded-xl p-4 text-xs text-slate-400 leading-relaxed">
+                Click <strong className="text-white">Ping All Routes</strong> to
+                verify live responsiveness across Twilio WebRTC, Voice TwiML,
+                SMS Compliance, AI Zoe Inbound Receptor, Vapi Voice, and Stripe
+                Webhooks.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {diagnostics.map((d) => (
+                  <div
+                    key={d.path}
+                    className="flex items-center justify-between gap-2 bg-[#0B0D10] border border-white/8 rounded-xl px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-white truncate">
+                        {d.label}
+                      </div>
+                      <div className="font-mono text-[10px] text-slate-400 truncate">
+                        {d.detail}
+                      </div>
+                    </div>
+                    {d.ok ? (
+                      <CheckCircle2 className="w-4 h-4 text-[#2DD4BF] shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <p className="text-[11px] font-mono text-slate-500">
+            All 15 backend endpoints run dynamically on Vercel Serverless.
+          </p>
+        </div>
+      </div>
     </div>
   );
 }
