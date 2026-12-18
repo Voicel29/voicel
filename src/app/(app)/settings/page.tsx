@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Phone,
   Plus,
@@ -18,6 +19,7 @@ import {
   User,
   ExternalLink,
   RotateCcw,
+  CreditCard,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
@@ -48,6 +50,7 @@ function isUuid(value: string): boolean {
 }
 
 export default function SettingsPage() {
+  const router = useRouter();
   const {
     activeCell,
     poolNumbers,
@@ -100,8 +103,9 @@ export default function SettingsPage() {
   const [rentingPhone, setRentingPhone] = useState<string | null>(null);
   const [releasingId, setReleasingId] = useState<string | null>(null);
 
-  // Stripe Wallet Top-Up state
+  // Stripe Wallet Top-Up & Billing Portal state
   const [topupBusyAmt, setTopupBusyAmt] = useState<number | null>(null);
+  const [openingPortal, setOpeningPortal] = useState(false);
 
   // Full-stack API diagnostic pings
   const [isPinging, setIsPinging] = useState(false);
@@ -299,6 +303,52 @@ export default function SettingsPage() {
     }
   };
 
+  // Open Hosted Stripe Customer Billing Portal (Manage Subscription, Payment Methods & PDF Invoices)
+  const handleOpenStripePortal = async () => {
+    setOpeningPortal(true);
+    try {
+      const sb = getBrowserSupabase();
+      const sessionData = sb ? await sb.auth.getSession() : null;
+      const token = sessionData?.data?.session?.access_token;
+
+      if (!token) {
+        showToast("Sign in or select a plan on Pricing to manage Stripe billing");
+        router.push("/pricing");
+        return;
+      }
+
+      const res = await fetch("/api/stripe/portal", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          workspaceId: activeCell.id,
+          returnPath: "/settings",
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.url) {
+        window.location.href = String(data.url);
+        return;
+      }
+
+      showToast(
+        data.error ||
+          "Complete your first plan checkout or wallet top-up to activate your Stripe Billing Portal"
+      );
+      if (res.status === 404) {
+        router.push("/pricing");
+      }
+    } catch {
+      showToast("Unable to connect to Stripe Billing Portal right now");
+    } finally {
+      setOpeningPortal(false);
+    }
+  };
+
   // 1-Click Full Stack Health Diagnostics
   const handleRunSystemDiagnostics = async () => {
     setIsPinging(true);
@@ -357,14 +407,14 @@ export default function SettingsPage() {
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       {/* =========================================================
-          TOP HEADER: ACTIVE CELL + CLOUD AUTH STATUS + BILLING SHORTCUT
+          TOP HEADER: ACTIVE CELL + CLOUD AUTH STATUS + STRIPE PORTAL
           ========================================================= */}
       <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#2DD4BF]/15 border border-[#2DD4BF]/35 text-[#2DD4BF] font-mono text-[10px] font-bold uppercase tracking-wider">
               <Sliders className="w-3 h-3" />
-              Living Cell Settings &amp; Carrier Pool
+              Living Cell Settings &amp; Billing
             </span>
             <span
               className={`px-2.5 py-0.5 rounded-full font-mono text-[10px] font-bold border ${
@@ -379,11 +429,11 @@ export default function SettingsPage() {
             </span>
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-            {activeCell.name} — Rented Lines, Membrane Caps &amp; Usage Wallet
+            {activeCell.name} — Rented Lines, Membrane Caps &amp; Stripe Billing
           </h1>
           <p className="text-xs text-slate-400">
-            Rent real local area-code Twilio numbers ($4.50/mo), tune 6-channel
-            daily rate limits, and manage your Stripe Usage Wallet.
+            Rent real local area-code Twilio numbers ($4.50/mo), manage your
+            Stripe subscription &amp; invoices, and fund your Usage Wallet.
           </p>
         </div>
 
@@ -397,18 +447,32 @@ export default function SettingsPage() {
             <span>Sync Cloud Cell</span>
           </button>
 
+          <button
+            type="button"
+            disabled={openingPortal}
+            onClick={() => void handleOpenStripePortal()}
+            className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-[#2DD4BF]/40 text-[#2DD4BF] font-bold text-xs px-3.5 py-2 rounded-xl cursor-pointer disabled:opacity-50"
+          >
+            {openingPortal ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <CreditCard className="w-3.5 h-3.5" />
+            )}
+            <span>Manage Stripe Billing</span>
+          </button>
+
           <Link
             href="/pricing"
             className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold text-xs px-4 py-2 rounded-xl"
           >
-            <span>Upgrade Plan ($697 / $997 / $1,997)</span>
+            <span>Plans ($697 / $997 / $1,997)</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </Link>
         </div>
       </div>
 
       {/* =========================================================
-          ROW 1: TWILIO RENTED LOCAL CELL PROVISIONER (7 COLS) + WALLET (5 COLS)
+          ROW 1: TWILIO RENTED LOCAL CELL PROVISIONER (7 COLS) + WALLET & BILLING PORTAL (5 COLS)
           ========================================================= */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left 7 Cols: Search & Rent Local Area-Code Numbers + Active Pool */}
@@ -615,13 +679,13 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        {/* Right 5 Cols: Stripe Usage Wallet & Auto-Recharge Preferences */}
+        {/* Right 5 Cols: Stripe Subscription Portal + Usage Wallet & Auto-Recharge */}
         <div className="lg:col-span-5 bg-[#11151A] border border-white/8 rounded-2xl p-5 sm:p-6 flex flex-col justify-between space-y-5">
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
                 <Wallet className="w-3.5 h-3.5" />
-                Stripe Usage Wallet &amp; Auto-Recharge
+                Stripe Billing &amp; Usage Wallet
               </span>
               <span className="font-mono text-[10px] text-slate-400">
                 ${wallet.zoeRatePerMinUsd.toFixed(2)}/min Zoe · $
@@ -670,6 +734,32 @@ export default function SettingsPage() {
                   );
                 })}
               </div>
+            </div>
+
+            {/* Hosted Stripe Customer Portal Card */}
+            <div className="bg-[#0B0D10] border border-[#2DD4BF]/25 rounded-xl p-3.5 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white">
+                  Subscription, Payment Cards &amp; Invoices
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Update saved cards, download PDF receipts, or switch plans in
+                  Stripe.
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={openingPortal}
+                onClick={() => void handleOpenStripePortal()}
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#11151A] hover:border-[#2DD4BF] hover:text-[#2DD4BF] px-3 py-2 text-xs font-bold text-white transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {openingPortal ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CreditCard className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                )}
+                <span>Billing Portal</span>
+              </button>
             </div>
 
             {/* Auto-Recharge Controls */}
@@ -734,12 +824,6 @@ export default function SettingsPage() {
               </div>
             </div>
           </div>
-
-          <p className="text-[11px] text-slate-400">
-            First Stripe Wallet Top-Up automatically saves your card for
-            seamless off-session recharges so AI Zoe never misses a night or
-            weekend inquiry.
-          </p>
         </div>
       </div>
 
@@ -930,7 +1014,7 @@ export default function SettingsPage() {
           </div>
 
           <p className="text-[11px] font-mono text-slate-500">
-            All 15 backend endpoints run dynamically on Vercel Serverless.
+            All 16 backend endpoints run dynamically on Vercel Serverless.
           </p>
         </div>
       </div>
