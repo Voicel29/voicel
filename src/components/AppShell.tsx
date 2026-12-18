@@ -24,7 +24,6 @@ import {
   Plus,
   Send,
   Settings,
-  Sparkles,
   Trash2,
   Upload,
   Users,
@@ -91,8 +90,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     wallet,
     userEmail,
     isCloudSynced,
-    bannerVisible,
-    setBannerVisible,
     dialModalOpen,
     dialModalNumber,
     openDialModal,
@@ -134,6 +131,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [isUploadingVault, setIsUploadingVault] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const isLiveAccount = Boolean(userEmail || isCloudSynced);
   const effectiveDialInput = keypadNumber || dialModalNumber;
 
   const activeDrawerLead = activeLeadDrawerId
@@ -144,11 +142,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     clientCells.find((c) => c.type === "house") || clientCells[0];
   const isViewingClientCell = activeCell.type === "client";
 
-  const handleLogoutOrExit = async () => {
+  const handleLogout = async () => {
     setIsLoggingOut(true);
     try {
       const sb = getBrowserSupabase();
-      if (sb && (userEmail || isCloudSynced)) {
+      if (sb && isLiveAccount) {
         await sb.auth.signOut();
         showToast("Signed out of Voicel");
         router.push("/login");
@@ -217,11 +215,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-[#0B0D10] text-white flex flex-col">
       {/* =========================================================
-          OPTIONAL CLIENT CELL ISOLATION STRIP ("← BACK TO HOUSE VIEW")
+          AGENCY CLIENT CELL CONTEXT BAR (ONLY WHEN INSIDE A CLIENT SUB-CELL)
           ========================================================= */}
       {isViewingClientCell && houseCell && (
         <div
-          className="border-b border-white/10 px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2"
+          className="border-b border-white/10 px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2"
           style={{
             backgroundColor: `${activeCell.accentHex}14`,
           }}
@@ -232,7 +230,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               style={{ backgroundColor: activeCell.accentHex }}
             />
             <span className="font-mono text-[11px] uppercase tracking-wider text-slate-200">
-              Isolated Client Cell:{" "}
+              Client Cell:{" "}
               <strong className="text-white">{activeCell.name}</strong> (
               {activeCell.niche})
             </span>
@@ -244,59 +242,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B0D10] hover:bg-[#1A2027] border border-white/15 px-3 py-1 font-mono text-[11px] font-bold text-[#2DD4BF] cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Voicel House View</span>
+            <span>Back to House View</span>
           </button>
         </div>
       )}
 
       {/* =========================================================
-          DISMISSIBLE FEATURE / DEMO BANNER WITH BACK-TO-SITE LINK
-          ========================================================= */}
-      {bannerVisible && !isViewingClientCell && (
-        <div className="bg-[#11151A] border-b border-white/8 px-4 py-2 text-xs flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0 truncate">
-            <Sparkles className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
-            <span className="text-slate-300 truncate">
-              <strong className="text-white">Voicel Living Cell OS:</strong>{" "}
-              1 Offer Nucleus powers 6-Channel AI Blitz, WebRTC Power Dialer &amp;
-              Sub-15s AI Zoe.
-            </span>
-            <Link
-              href="/"
-              className="hidden sm:inline-flex items-center gap-1 font-mono text-[11px] font-bold text-[#2DD4BF] hover:underline shrink-0 ml-1"
-            >
-              <span>← Back to voicel.xyz</span>
-            </Link>
-          </div>
-          <button
-            type="button"
-            onClick={() => setBannerVisible(false)}
-            className="text-slate-500 hover:text-white shrink-0 cursor-pointer"
-            aria-label="Dismiss banner"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* =========================================================
-          STICKY TOP WORKSPACE BAR:
-          [PINNED LEFT: <- Site + Voicel Logo + Cell Switcher]
-          [SCROLLABLE MIDDLE ONLY: 10 Nav Tabs]
-          [PINNED RIGHT: Wallet + Dial Keypad + Logout/Exit]
+          STICKY TOP WORKSPACE BAR (NO TOP MESSAGE BAR CLUTTER):
+          - Live Account: Pinned Voicel Logo + Cell Switcher | Scrollable Nav | Wallet + Dial + Log out
+          - Demo Visitor Only: Subtle "Exit Demo" & "Sign In" on right
           ========================================================= */}
       <header className="sticky top-0 z-40 h-15 bg-[#0B0D10]/95 backdrop-blur-md border-b border-white/10 px-3 sm:px-5 flex items-center gap-3">
-        {/* 1. STATIONARY LEFT ZONE (shrink-0 — NEVER SCROLLS!) */}
-        <div className="flex items-center gap-2.5 shrink-0 pr-2 border-r border-white/10">
-          <Link
-            href="/"
-            title="Back to Voicel Homepage"
-            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#11151A] hover:bg-[#1A2027] hover:border-[#2DD4BF]/40 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-slate-300 hover:text-white transition-colors"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 text-[#2DD4BF]" />
-            <span className="hidden sm:inline">Home</span>
-          </Link>
-
+        {/* 1. STATIONARY LEFT ZONE (shrink-0 — NEVER SCROLLS) */}
+        <div className="flex items-center gap-2.5 shrink-0 pr-2.5 border-r border-white/10">
           <Link
             href="/dashboard"
             className="flex items-center gap-2 shrink-0 group"
@@ -391,7 +349,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
 
-        {/* 2. HORIZONTALLY SCROLLABLE MIDDLE MENU ONLY (flex-1 min-w-0 overflow-x-auto) */}
+        {/* 2. HORIZONTALLY SCROLLABLE MIDDLE MENU ONLY */}
         <nav
           aria-label="Workspace navigation"
           className="flex-1 min-w-0 overflow-x-auto no-scrollbar"
@@ -421,7 +379,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </nav>
 
-        {/* 3. STATIONARY RIGHT ACTION ZONE (shrink-0 — Wallet + Keypad + Logout) */}
+        {/* 3. STATIONARY RIGHT ACTION ZONE */}
         <div className="flex items-center gap-2 shrink-0 pl-2 border-l border-white/10">
           {/* Live Usage Wallet Badge */}
           <Link
@@ -455,27 +413,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span>Campaign</span>
           </button>
 
-          {/* Log out (when authenticated) OR Exit Demo (when browsing sandbox) */}
-          <button
-            type="button"
-            disabled={isLoggingOut}
-            onClick={() => void handleLogoutOrExit()}
-            title={
-              userEmail
-                ? `Signed in as ${userEmail} — Click to log out`
-                : "Exit workspace demo back to Voicel homepage"
-            }
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#11151A] hover:bg-rose-500/15 hover:border-rose-500/40 hover:text-rose-200 text-slate-300 font-semibold text-xs px-2.5 py-1.5 transition-colors cursor-pointer"
-          >
-            {isLoggingOut ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <LogOut className="w-3.5 h-3.5 text-[#2DD4BF]" />
-            )}
-            <span className="hidden sm:inline">
-              {userEmail || isCloudSynced ? "Log out" : "Exit Demo"}
-            </span>
-          </button>
+          {isLiveAccount ? (
+            /* REAL SIGNED-IN OPERATOR: Clean Log out button ONLY */
+            <button
+              type="button"
+              disabled={isLoggingOut}
+              onClick={() => void handleLogout()}
+              title={`Signed in${userEmail ? ` as ${userEmail}` : ""} — Log out`}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#11151A] hover:bg-rose-500/15 hover:border-rose-500/40 hover:text-rose-200 text-slate-300 font-semibold text-xs px-2.5 py-1.5 transition-colors cursor-pointer"
+            >
+              {isLoggingOut ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <LogOut className="w-3.5 h-3.5 text-[#2DD4BF]" />
+              )}
+              <span className="hidden sm:inline">Log out</span>
+            </button>
+          ) : (
+            /* DEMO VISITOR ONLY (NOT SIGNED IN): Sign In + Exit Demo back to "/" */
+            <>
+              <Link
+                href="/login"
+                className="hidden sm:inline-flex items-center rounded-xl border border-[#2DD4BF]/40 bg-[#2DD4BF]/12 hover:bg-[#2DD4BF]/20 text-[#2DD4BF] font-bold text-xs px-2.5 py-1.5"
+              >
+                Sign In
+              </Link>
+              <Link
+                href="/"
+                title="Exit Demo back to Homepage"
+                className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-[#11151A] hover:bg-[#1A2027] text-slate-300 hover:text-white font-semibold text-xs px-2.5 py-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                <span className="hidden sm:inline">Exit Demo</span>
+              </Link>
+            </>
+          )}
         </div>
       </header>
 
@@ -688,7 +660,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
 
-            {/* Social Handles & Contact Channels */}
             <div className="grid grid-cols-2 gap-2.5 text-xs">
               <div>
                 <label className="block font-mono text-[10px] uppercase text-slate-400 mb-1">
@@ -727,7 +698,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
 
-            {/* 25 MB Cloud File Vault */}
             <div className="rounded-2xl border border-white/10 bg-[#0B0D10] p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase text-[#2DD4BF]">
@@ -802,7 +772,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
             </div>
 
-            {/* Touch & Discovery Note History */}
             <div className="space-y-3">
               <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase text-white">
                 <FileText className="w-3.5 h-3.5 text-[#2DD4BF]" />
