@@ -9,11 +9,17 @@ import {
   Bot,
   Building2,
   ChevronDown,
+  Columns,
   Dna,
+  FileText,
   FolderKanban,
+  Globe,
+  Layers,
   Menu,
+  PhoneCall,
   Radio,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Wallet,
   X,
@@ -22,37 +28,93 @@ import {
 import ThemeToggle from "@/components/ThemeToggle";
 import FounderTextWidget from "@/components/FounderTextWidget";
 
-const PRODUCT_MENU_ITEMS = [
+const PRODUCT_COL_ONE = [
   {
     href: "/product/dialers",
-    title: "Power Dialer & AI Zoe (<15s)",
-    desc: "Outbound local-presence voice dialing paired with sub-15s inbound AI Zoe qualification & calendar booking.",
-    badge: "VOICE + ZOE",
-    icon: Radio,
+    title: "Power Dialer (Twilio WebRTC)",
+    desc: "Local-presence area matching with answer-only dual recording",
+    icon: PhoneCall,
+  },
+  {
+    href: "/product/dialers",
+    title: "Call via My Phone ($0)",
+    desc: "Dial & text from your own SIM — zero credits or 10DLC wait",
+    icon: Smartphone,
+  },
+  {
+    href: "/product/dialers",
+    title: "AI Zoe (<15s Speed-to-Lead)",
+    desc: "Inbound Meta & web forms dialed and booked automatically",
+    icon: Bot,
   },
   {
     href: "/product/more",
-    title: "6-Channel AI Blitz & Lead Cards",
-    desc: "AI Message Cooker across SMS, WhatsApp, IG, FB, TikTok & Email — fed by one Offer Nucleus and slide-over Lead Cards.",
-    badge: "6-CH BLITZ",
+    title: "Visual CSV & Sheet Mapper",
+    desc: "Auto-splits multi-URL social columns into individual lists",
+    icon: Columns,
+  },
+];
+
+const PRODUCT_COL_TWO = [
+  {
+    href: "/product/more",
+    title: "6-Channel AI Blitz+",
+    desc: "Gemini 3.8 cooks 1-of-1 SMS, WhatsApp, IG, FB, TikTok & Email",
+    icon: Sparkles,
+  },
+  {
+    href: "/product/more",
+    title: "Unicorn Living Lead Cards",
+    desc: "Opening hours, recordings, touch timeline & 25 MB Cloud Vault",
+    icon: FileText,
+  },
+  {
+    href: "/dashboard",
+    title: "Webhooks & Integrations",
+    desc: "Facebook Lead Ads, Zapier, Cal.com, Stripe & Vapi Voice",
+    icon: Globe,
+  },
+];
+
+const FEATURES_COL_ONE = [
+  {
+    href: "/features/speed-and-reputation",
+    title: "$0-Duplicate Carrier Cache",
+    desc: "$0.004 first lookup · $0.000 forever on repeat phone numbers",
+    icon: ShieldCheck,
+  },
+  {
+    href: "/features/speed-and-reputation",
+    title: "Cell Membrane Rate Guards",
+    desc: "Per-line daily call & 6-channel social DM velocity protection",
+    icon: Radio,
+  },
+  {
+    href: "/features/speed-and-reputation",
+    title: "Mobile vs. Landline Waterfall",
+    desc: "Never waste SMS on landlines — auto-routes to IG/FB DM Blitz",
     icon: Zap,
   },
 ];
 
-const FEATURE_MENU_ITEMS = [
+const FEATURES_COL_TWO = [
   {
-    href: "/features/speed-and-reputation",
-    title: "Speed-to-Lead & Cell Membrane Guards",
-    desc: "Permanent $0-duplicate carrier cache, Mobile vs. Landline routing, local caller ID pools & 6-channel daily rate caps.",
-    badge: "REPUTATION",
-    icon: ShieldCheck,
+    href: "/features/team",
+    title: "Agency 1-Click Client Cells",
+    desc: "Swap isolated client workspaces in 1 click or back to House View",
+    icon: Building2,
   },
   {
     href: "/features/team",
-    title: "Agency Client Cells & Team Ops",
-    desc: "Swap into isolated client workspaces in 1 click, clone winning vertical Blueprints in 10s, or return to House View.",
-    badge: "AGENCY OS",
-    icon: Building2,
+    title: "10-Second Blueprint Cloning",
+    desc: "Clone winning niche Offer Nuclei & scripts into new client cells",
+    icon: Layers,
+  },
+  {
+    href: "/pricing",
+    title: "Transparent Usage Wallet",
+    desc: "AI Zoe included in plan — top up only raw minutes & rented lines",
+    icon: Wallet,
   },
 ];
 
@@ -71,7 +133,7 @@ export default function MarketingLayout({
   return (
     <div className="min-h-screen flex flex-col bg-[#0B0D10] text-white selection:bg-[#2DD4BF]/25 selection:text-[#2DD4BF]">
       {/* =========================================================
-          TOP MARKETING NAVBAR + MEGA-MENUS
+          TOP MARKETING NAVBAR (PILL-FREE CLEAN CALLCLOUD LINKS)
           ========================================================= */}
       <header
         onMouseLeave={() => setOpenDropdown(null)}
@@ -81,6 +143,7 @@ export default function MarketingLayout({
           {/* Brand Logo */}
           <Link
             href="/"
+            onClick={() => setOpenDropdown(null)}
             className="flex items-center gap-2.5 shrink-0 focus:outline-none"
           >
             {!logoFailed ? (
@@ -111,8 +174,44 @@ export default function MarketingLayout({
             </div>
           </Link>
 
-          {/* Desktop Center Navigation */}
-          <nav className="hidden md:flex items-center gap-1">
+          {/* Desktop Center Navigation — ZERO PILL BOXES, PURE CLEAN TEXT */}
+          <nav className="hidden md:flex items-center gap-7">
+            <Link
+              href="/"
+              onMouseEnter={() => setOpenDropdown(null)}
+              className={`py-2 text-[13px] font-semibold transition-colors ${
+                pathname === "/"
+                  ? "text-white"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              Home
+            </Link>
+
+            <Link
+              href="/pricing"
+              onMouseEnter={() => setOpenDropdown(null)}
+              className={`py-2 text-[13px] font-semibold transition-colors ${
+                pathname === "/pricing"
+                  ? "text-white"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              Pricing
+            </Link>
+
+            <Link
+              href="/about"
+              onMouseEnter={() => setOpenDropdown(null)}
+              className={`py-2 text-[13px] font-semibold transition-colors ${
+                pathname === "/about"
+                  ? "text-white"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              About
+            </Link>
+
             {/* Product Mega-Menu Trigger */}
             <div
               onMouseEnter={() => setOpenDropdown("product")}
@@ -125,16 +224,18 @@ export default function MarketingLayout({
                     prev === "product" ? null : "product"
                   )
                 }
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 py-2 text-[13px] font-semibold transition-colors cursor-pointer ${
                   pathname.startsWith("/product") || openDropdown === "product"
-                    ? "text-white bg-white/5"
-                    : "text-slate-300 hover:text-white hover:bg-white/4"
+                    ? "text-white"
+                    : "text-slate-400 hover:text-white"
                 }`}
               >
                 <span>Product</span>
                 <ChevronDown
-                  className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
-                    openDropdown === "product" ? "rotate-180 text-[#2DD4BF]" : ""
+                  className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                    openDropdown === "product"
+                      ? "rotate-180 text-[#2DD4BF]"
+                      : "text-slate-400"
                   }`}
                 />
               </button>
@@ -152,47 +253,23 @@ export default function MarketingLayout({
                     prev === "features" ? null : "features"
                   )
                 }
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 py-2 text-[13px] font-semibold transition-colors cursor-pointer ${
                   pathname.startsWith("/features") ||
                   openDropdown === "features"
-                    ? "text-white bg-white/5"
-                    : "text-slate-300 hover:text-white hover:bg-white/4"
+                    ? "text-white"
+                    : "text-slate-400 hover:text-white"
                 }`}
               >
                 <span>Features</span>
                 <ChevronDown
-                  className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                  className={`h-3.5 w-3.5 transition-transform duration-150 ${
                     openDropdown === "features"
                       ? "rotate-180 text-[#2DD4BF]"
-                      : ""
+                      : "text-slate-400"
                   }`}
                 />
               </button>
             </div>
-
-            <Link
-              href="/pricing"
-              onMouseEnter={() => setOpenDropdown(null)}
-              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
-                pathname === "/pricing"
-                  ? "text-white bg-white/5"
-                  : "text-slate-300 hover:text-white hover:bg-white/4"
-              }`}
-            >
-              Pricing
-            </Link>
-
-            <Link
-              href="/about"
-              onMouseEnter={() => setOpenDropdown(null)}
-              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
-                pathname === "/about"
-                  ? "text-white bg-white/5"
-                  : "text-slate-300 hover:text-white hover:bg-white/4"
-              }`}
-            >
-              About
-            </Link>
           </nav>
 
           {/* Desktop Right CTAs */}
@@ -200,13 +277,13 @@ export default function MarketingLayout({
             <ThemeToggle />
             <Link
               href="/login"
-              className="rounded-lg px-3.5 py-2 text-xs font-semibold text-slate-300 hover:text-white transition-colors"
+              className="rounded-full border border-white/15 bg-[#11151A] hover:border-[#2DD4BF]/45 px-4 py-2 text-xs font-semibold text-white transition-colors"
             >
               Log in
             </Link>
             <Link
               href="/signup"
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#2DD4BF] hover:bg-[#26bba8] px-4 py-2 text-xs font-extrabold text-[#0B0D10] transition-colors shadow-sm"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#2DD4BF] hover:bg-[#26bba8] px-4 py-2 text-xs font-extrabold text-[#0B0D10] transition-colors shadow-xs"
             >
               <span>Launch Cell</span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -231,123 +308,312 @@ export default function MarketingLayout({
           </div>
         </div>
 
-        {/* DESKTOP PRODUCT MEGA-DROPDOWN */}
-        {openDropdown === "product" && (
-          <div className="hidden md:block border-t border-white/8 bg-[#0E1217]/98 backdrop-blur-xl">
-            <div className="mx-auto max-w-6xl px-6 py-6 grid grid-cols-12 gap-6">
-              <div className="col-span-8 grid grid-cols-2 gap-4">
-                {PRODUCT_MENU_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      onClick={() => setOpenDropdown(null)}
-                      className="group rounded-2xl border border-white/8 bg-[#11151A] hover:border-[#2DD4BF]/45 p-5 transition-all space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-[#0B0D10] text-[#2DD4BF]">
-                          <Icon className="h-4 w-4" />
+        {/* =========================================================
+            CALLCLOUD-STYLE FLOATING 3-COLUMN MEGA-MENU POPOVER CARD
+            (ZERO BLACK HOVER BOXES IN LIGHT MODE!)
+            ========================================================= */}
+        {openDropdown && (
+          <div className="hidden md:block absolute inset-x-0 top-full pt-2.5 px-4 sm:px-6 lg:px-8 pointer-events-none">
+            <div className="pointer-events-auto mx-auto max-w-6xl rounded-2xl border border-white/12 bg-[#11151A] shadow-[0_24px_60px_-15px_rgba(15,23,42,0.22)] overflow-hidden">
+              {openDropdown === "product" ? (
+                <div className="grid grid-cols-12 p-5 gap-6">
+                  {/* LEFT 4 COLS: INTENTIONALLY DARK SPOTLIGHT CARD */}
+                  <div className="voicel-keep-dark col-span-4 rounded-xl bg-[#0B0D10] border border-white/10 p-5 flex flex-col justify-between gap-5 text-white">
+                    <div className="space-y-1.5 font-mono text-[11px]">
+                      {[
+                        {
+                          num: "(702) 800-5963",
+                          state: "RINGING",
+                          live: false,
+                        },
+                        {
+                          num: "(210) 904-1182",
+                          state: "● LIVE",
+                          live: true,
+                        },
+                        {
+                          num: "(713) 903-3599",
+                          state: "AI ZOE <15S",
+                          live: true,
+                        },
+                        {
+                          num: "(305) 741-6620",
+                          state: "VOICEMAIL",
+                          live: false,
+                        },
+                        {
+                          num: "(602) 518-3321",
+                          state: "IG DM BLITZ",
+                          live: false,
+                        },
+                      ].map((row) => (
+                        <div
+                          key={row.num}
+                          className={`flex items-center justify-between rounded-lg px-3 py-2 border ${
+                            row.live
+                              ? "bg-[#132524] border-[#2DD4BF]/35 text-white"
+                              : "bg-[#11151A] border-white/6 text-slate-400"
+                          }`}
+                        >
+                          <span
+                            className={
+                              row.live
+                                ? "text-white font-bold"
+                                : "text-slate-300"
+                            }
+                          >
+                            {row.num}
+                          </span>
+                          <span
+                            className={`text-[10px] tracking-wider uppercase ${
+                              row.live
+                                ? "text-[#2DD4BF] font-bold"
+                                : "text-slate-500"
+                            }`}
+                          >
+                            {row.state}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="space-y-2 pt-1">
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-[#2DD4BF] block">
+                        VOICE + 6-CHANNEL CELL
+                      </span>
+                      <h3 className="text-lg font-extrabold leading-snug text-white">
+                        Dial free or via Twilio. Catch inbound leads in &lt;15s.
+                      </h3>
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        One Offer Nucleus feeds your dialer, 6-channel AI
+                        Message Cooker, and AI Zoe receptionist.
+                      </p>
+                      <Link
+                        href="/product/dialers"
+                        onClick={() => setOpenDropdown(null)}
+                        className="inline-flex items-center gap-1.5 pt-1 font-mono text-[11px] font-bold uppercase tracking-wider text-white hover:text-[#2DD4BF] transition-colors"
+                      >
+                        <span>LEARN MORE</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
+                  </div>
+
+                  {/* MIDDLE 4 COLS: / DIALERS & VOICE */}
+                  <div className="col-span-4 py-1 pr-3 border-r border-white/8 space-y-3">
+                    <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-slate-400 px-2.5">
+                      / DIALERS &amp; VOICE
+                    </div>
+                    <div className="space-y-1">
+                      {PRODUCT_COL_ONE.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <Link
+                            key={item.title}
+                            href={item.href}
+                            onClick={() => setOpenDropdown(null)}
+                            className="group flex items-start gap-3.5 rounded-xl p-2.5 hover:bg-[#2DD4BF]/10 transition-colors"
+                          >
+                            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#0B0D10] text-white group-hover:border-[#2DD4BF]/50 group-hover:text-[#2DD4BF] transition-colors">
+                              <Icon className="h-4 w-4" />
+                            </span>
+                            <div>
+                              <div className="text-sm font-bold text-white group-hover:text-[#2DD4BF] transition-colors">
+                                {item.title}
+                              </div>
+                              <p className="text-xs text-slate-400 leading-snug mt-0.5">
+                                {item.desc}
+                              </p>
+                            </div>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* RIGHT 4 COLS: / MORE & 6-CH BLITZ */}
+                  <div className="col-span-4 py-1 space-y-3">
+                    <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-slate-400 px-2.5">
+                      / MORE &amp; 6-CH BLITZ
+                    </div>
+                    <div className="space-y-1">
+                      {PRODUCT_COL_TWO.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <Link
+                            key={item.title}
+                            href={item.href}
+                            onClick={() => setOpenDropdown(null)}
+                            className="group flex items-start gap-3.5 rounded-xl p-2.5 hover:bg-[#2DD4BF]/10 transition-colors"
+                          >
+                            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#0B0D10] text-white group-hover:border-[#2DD4BF]/50 group-hover:text-[#2DD4BF] transition-colors">
+                              <Icon className="h-4 w-4" />
+                            </span>
+                            <div>
+                              <div className="text-sm font-bold text-white group-hover:text-[#2DD4BF] transition-colors">
+                                {item.title}
+                              </div>
+                              <p className="text-xs text-slate-400 leading-snug mt-0.5">
+                                {item.desc}
+                              </p>
+                            </div>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* FEATURES FLOATING 3-COLUMN MEGA-MENU */
+                <div className="grid grid-cols-12 p-5 gap-6">
+                  {/* LEFT 4 COLS: DARK CELL ARCHITECTURE SPOTLIGHT */}
+                  <div className="voicel-keep-dark col-span-4 rounded-xl bg-[#0B0D10] border border-white/10 p-5 flex flex-col justify-between gap-5 text-white">
+                    <div className="space-y-2 font-mono text-[11px]">
+                      <div className="flex items-center justify-between rounded-lg px-3 py-2 bg-[#132524] border border-[#2DD4BF]/35">
+                        <span className="text-white font-bold">
+                          Voicel House Ops
                         </span>
-                        <span className="rounded bg-[#2DD4BF]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#2DD4BF]">
-                          {item.badge}
+                        <span className="text-[10px] text-[#2DD4BF] font-bold">
+                          ● ACTIVE CELL
                         </span>
                       </div>
-                      <h3 className="font-mono text-sm font-bold text-white group-hover:text-[#2DD4BF] transition-colors">
-                        {item.title}
-                      </h3>
-                      <p className="text-xs leading-relaxed text-slate-400">
-                        {item.desc}
-                      </p>
-                    </Link>
-                  );
-                })}
-              </div>
-
-              {/* Right Callout Card inside Product Mega-Menu */}
-              <div className="col-span-4 rounded-2xl border border-[#2DD4BF]/25 bg-[#11151A] p-5 flex flex-col justify-between gap-4">
-                <div className="space-y-2">
-                  <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF]">
-                    <Dna className="h-3.5 w-3.5" />
-                    One Offer Nucleus
-                  </span>
-                  <p className="font-mono text-sm font-bold text-white">
-                    Configure your offer brain once per Cell.
-                  </p>
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    Automatically feeds 6-channel AI Blitz messages, live voice
-                    scripts, and AI Zoe inbound booking calls.
-                  </p>
-                </div>
-                <Link
-                  href="/dashboard"
-                  onClick={() => setOpenDropdown(null)}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2DD4BF] hover:underline"
-                >
-                  <span>Preview Live Workspace</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* DESKTOP FEATURES MEGA-DROPDOWN */}
-        {openDropdown === "features" && (
-          <div className="hidden md:block border-t border-white/8 bg-[#0E1217]/98 backdrop-blur-xl">
-            <div className="mx-auto max-w-6xl px-6 py-6 grid grid-cols-12 gap-6">
-              <div className="col-span-8 grid grid-cols-2 gap-4">
-                {FEATURE_MENU_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      onClick={() => setOpenDropdown(null)}
-                      className="group rounded-2xl border border-white/8 bg-[#11151A] hover:border-[#2DD4BF]/45 p-5 transition-all space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-[#0B0D10] text-[#2DD4BF]">
-                          <Icon className="h-4 w-4" />
+                      <div className="flex items-center justify-between rounded-lg px-3 py-2 bg-[#11151A] border border-white/6">
+                        <span className="text-slate-300">
+                          Silver State Roofing
                         </span>
-                        <span className="rounded bg-[#2DD4BF]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#2DD4BF]">
-                          {item.badge}
+                        <span className="text-[10px] text-sky-300">
+                          1-CLICK SWAP
                         </span>
                       </div>
-                      <h3 className="font-mono text-sm font-bold text-white group-hover:text-[#2DD4BF] transition-colors">
-                        {item.title}
-                      </h3>
-                      <p className="text-xs leading-relaxed text-slate-400">
-                        {item.desc}
-                      </p>
-                    </Link>
-                  );
-                })}
-              </div>
+                      <div className="flex items-center justify-between rounded-lg px-3 py-2 bg-[#11151A] border border-white/6">
+                        <span className="text-slate-300">
+                          Alamo Luxe MedSpa
+                        </span>
+                        <span className="text-[10px] text-emerald-300">
+                          34 BOOKED
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg px-3 py-2 bg-[#11151A] border border-white/6">
+                        <span className="text-slate-300">
+                          PhoneValidator Cache
+                        </span>
+                        <span className="text-[10px] text-[#2DD4BF]">
+                          $0.000 REPEAT
+                        </span>
+                      </div>
+                    </div>
 
-              {/* Right Callout Card inside Features Mega-Menu */}
-              <div className="col-span-4 rounded-2xl border border-white/10 bg-[#11151A] p-5 flex flex-col justify-between gap-4">
-                <div className="space-y-2">
-                  <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF]">
-                    <Wallet className="h-3.5 w-3.5" />
-                    Transparent Usage Wallet
-                  </span>
-                  <p className="font-mono text-sm font-bold text-white">
-                    AI Zoe is included in every plan.
-                  </p>
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    Zero extra AI seat fees — simply top up raw talk minutes and
-                    the local area-code cell lines you rent.
-                  </p>
+                    <div className="space-y-2">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-[#2DD4BF]">
+                        <Dna className="h-3.5 w-3.5" />
+                        LIVING CELL ISOLATION
+                      </span>
+                      <h3 className="text-lg font-extrabold leading-snug text-white">
+                        Protect caller ID health. Scale unlimited client cells.
+                      </h3>
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        Every workspace runs with isolated RLS data, local
+                        number caps, and permanent carrier caching.
+                      </p>
+                      <Link
+                        href="/features/speed-and-reputation"
+                        onClick={() => setOpenDropdown(null)}
+                        className="inline-flex items-center gap-1.5 pt-1 font-mono text-[11px] font-bold uppercase tracking-wider text-white hover:text-[#2DD4BF] transition-colors"
+                      >
+                        <span>EXPLORE ARCHITECTURE</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
+                  </div>
+
+                  {/* MIDDLE 4 COLS: / SPEED & REPUTATION */}
+                  <div className="col-span-4 py-1 pr-3 border-r border-white/8 space-y-3">
+                    <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-slate-400 px-2.5">
+                      / SPEED &amp; REPUTATION
+                    </div>
+                    <div className="space-y-1">
+                      {FEATURES_COL_ONE.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <Link
+                            key={item.title}
+                            href={item.href}
+                            onClick={() => setOpenDropdown(null)}
+                            className="group flex items-start gap-3.5 rounded-xl p-2.5 hover:bg-[#2DD4BF]/10 transition-colors"
+                          >
+                            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#0B0D10] text-white group-hover:border-[#2DD4BF]/50 group-hover:text-[#2DD4BF] transition-colors">
+                              <Icon className="h-4 w-4" />
+                            </span>
+                            <div>
+                              <div className="text-sm font-bold text-white group-hover:text-[#2DD4BF] transition-colors">
+                                {item.title}
+                              </div>
+                              <p className="text-xs text-slate-400 leading-snug mt-0.5">
+                                {item.desc}
+                              </p>
+                            </div>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* RIGHT 4 COLS: / AGENCY & WALLET */}
+                  <div className="col-span-4 py-1 space-y-3">
+                    <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-slate-400 px-2.5">
+                      / AGENCY &amp; WALLET
+                    </div>
+                    <div className="space-y-1">
+                      {FEATURES_COL_TWO.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <Link
+                            key={item.title}
+                            href={item.href}
+                            onClick={() => setOpenDropdown(null)}
+                            className="group flex items-start gap-3.5 rounded-xl p-2.5 hover:bg-[#2DD4BF]/10 transition-colors"
+                          >
+                            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#0B0D10] text-white group-hover:border-[#2DD4BF]/50 group-hover:text-[#2DD4BF] transition-colors">
+                              <Icon className="h-4 w-4" />
+                            </span>
+                            <div>
+                              <div className="text-sm font-bold text-white group-hover:text-[#2DD4BF] transition-colors">
+                                {item.title}
+                              </div>
+                              <p className="text-xs text-slate-400 leading-snug mt-0.5">
+                                {item.desc}
+                              </p>
+                            </div>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-                <Link
-                  href="/pricing"
-                  onClick={() => setOpenDropdown(null)}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2DD4BF] hover:underline"
-                >
-                  <span>Compare Growth, Scale &amp; Agency</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
+              )}
+
+              {/* CALLCLOUD-STYLE BOTTOM MONOSPACE STRIP */}
+              <div className="bg-[#0E1217] border-t border-white/8 px-6 py-3 flex items-center justify-between font-mono text-[11px] uppercase tracking-[0.14em]">
+                <span className="text-slate-400">
+                  AI ZOE INCLUDED · CALL VIA MY PHONE ($0) OR TWILIO · NO CONTRACT.
+                </span>
+                <div className="flex items-center gap-5">
+                  <Link
+                    href="/dashboard"
+                    onClick={() => setOpenDropdown(null)}
+                    className="text-slate-400 hover:text-white transition-colors"
+                  >
+                    LIVE WORKSPACE DEMO
+                  </Link>
+                  <Link
+                    href="/signup"
+                    onClick={() => setOpenDropdown(null)}
+                    className="inline-flex items-center gap-1.5 font-bold text-white hover:text-[#2DD4BF] transition-colors"
+                  >
+                    <span>LAUNCH CELL</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
               </div>
             </div>
           </div>
@@ -358,11 +624,14 @@ export default function MarketingLayout({
           <div className="md:hidden border-t border-white/8 bg-[#0E1217] px-4 py-5 space-y-4">
             <div className="space-y-1.5">
               <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF] px-2">
-                Product Modules
+                / Product Modules
               </p>
-              {PRODUCT_MENU_ITEMS.map((item) => (
+              {[
+                ...PRODUCT_COL_ONE.slice(0, 2),
+                ...PRODUCT_COL_TWO.slice(0, 2),
+              ].map((item) => (
                 <Link
-                  key={item.href}
+                  key={item.title}
                   href={item.href}
                   onClick={() => setMobileOpen(false)}
                   className="block rounded-xl bg-[#11151A] border border-white/8 px-3.5 py-2.5"
@@ -377,11 +646,14 @@ export default function MarketingLayout({
 
             <div className="space-y-1.5">
               <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF] px-2">
-                Capabilities
+                / Capabilities
               </p>
-              {FEATURE_MENU_ITEMS.map((item) => (
+              {[
+                ...FEATURES_COL_ONE.slice(0, 2),
+                ...FEATURES_COL_TWO.slice(0, 1),
+              ].map((item) => (
                 <Link
-                  key={item.href}
+                  key={item.title}
                   href={item.href}
                   onClick={() => setMobileOpen(false)}
                   className="block rounded-xl bg-[#11151A] border border-white/8 px-3.5 py-2.5"
@@ -428,14 +700,10 @@ export default function MarketingLayout({
         )}
       </header>
 
-      {/* =========================================================
-          ACTIVE MARKETING PAGE BODY
-          ========================================================= */}
+      {/* ACTIVE MARKETING PAGE BODY */}
       <main className="flex-1">{children}</main>
 
-      {/* =========================================================
-          PUBLIC FOOTER
-          ========================================================= */}
+      {/* PUBLIC FOOTER */}
       <footer className="border-t border-white/8 bg-[#0B0D10] px-4 py-16 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-6xl grid grid-cols-1 gap-10 md:grid-cols-12">
           <div className="md:col-span-5 space-y-3">

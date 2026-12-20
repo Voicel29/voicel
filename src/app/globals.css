@@ -27,81 +27,233 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Optional Light Mode when toggled from the top bar */
+/* ==========================================================================
+   CLEAN CALLCLOUD-STYLE LIGHT THEME (DARK MODE STAYS 100% UNTOUCHED)
+   ========================================================================== */
 html[data-theme="light"] {
+  --bg-obsidian: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --accent-mint: #0d9488;
+  --text-primary: #0f172a;
+  --text-muted: #64748b;
   color-scheme: light;
 }
 
 html[data-theme="light"],
 html[data-theme="light"] body {
-  background-color: #faf9f6 !important;
-  color: #0b0d10 !important;
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
 }
 
-html[data-theme="light"] :not(.voicel-keep-dark) > .bg-\[\#0B0D10\],
-html[data-theme="light"] section.bg-\[\#0B0D10\],
-html[data-theme="light"] div.bg-\[\#0B0D10\]:not(.voicel-keep-dark),
-html[data-theme="light"] footer.bg-\[\#080A0D\] {
-  background-color: #faf9f6 !important;
+/* 1. ALL `#0B0D10` Surfaces (divs, buttons, spans, links, sections, footers) -> Clean Light Surface
+      Fixes EVERY black button, black queue item, black filter pill & black mega-menu icon box! */
+html[data-theme="light"] .bg-\[\#0B0D10\]:not(.voicel-keep-dark):not(.voicel-keep-dark *) {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
 }
 
-html[data-theme="light"] header.bg-\[\#0B0D10\]\/90 {
-  background-color: rgba(250, 249, 246, 0.92) !important;
+/* Top-level page wrappers stay subtle cool alabaster */
+html[data-theme="light"] main,
+html[data-theme="light"] div.min-h-screen.bg-\[\#0B0D10\],
+html[data-theme="light"] section.bg-\[\#0B0D10\]:not(.voicel-keep-dark),
+html[data-theme="light"] footer.bg-\[\#0B0D10\]:not(.voicel-keep-dark),
+html[data-theme="light"] footer.bg-\[\#080A0D\]:not(.voicel-keep-dark) {
+  background-color: #f8fafc !important;
 }
 
-html[data-theme="light"] .bg-\[\#11151A\],
-html[data-theme="light"] .bg-\[\#11151A\]\/50,
-html[data-theme="light"] .bg-\[\#11151A\]\/45,
-html[data-theme="light"] .bg-\[\#11151A\]\/60,
-html[data-theme="light"] .bg-\[\#0E1217\] {
+/* Buttons, links & icon badges that had `bg-[#0B0D10]` become crisp white interactive controls */
+html[data-theme="light"] button.bg-\[\#0B0D10\]:not(.voicel-keep-dark *),
+html[data-theme="light"] a.bg-\[\#0B0D10\]:not(.voicel-keep-dark *),
+html[data-theme="light"] span.bg-\[\#0B0D10\]:not(.voicel-keep-dark *) {
   background-color: #ffffff !important;
+  border-color: #e2e8f0 !important;
+  color: #0f172a !important;
 }
 
-html[data-theme="light"] .bg-\[\#11151A\] .bg-\[\#0B0D10\]:not(.voicel-keep-dark) {
-  background-color: #f2f1ec !important;
+html[data-theme="light"] button.bg-\[\#0B0D10\]:not(.voicel-keep-dark *):hover,
+html[data-theme="light"] a.bg-\[\#0B0D10\]:not(.voicel-keep-dark *):hover {
+  background-color: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
 }
 
-html[data-theme="light"] .bg-\[\#1A2027\],
-html[data-theme="light"] .bg-\[\#161B22\],
-html[data-theme="light"] .bg-\[\#161F27\] {
-  background-color: #eae8e1 !important;
+/* 2. Sticky Top Headers (Marketing & Logged-In AppShell) -> Crisp White Frosted Bar */
+html[data-theme="light"] header.bg-\[\#0B0D10\],
+html[data-theme="light"] header.bg-\[\#0B0D10\]\/90,
+html[data-theme="light"] header.bg-\[\#0B0D10\]\/95 {
+  background-color: rgba(255, 255, 255, 0.96) !important;
+  border-bottom-color: #e5e7eb !important;
 }
 
-html[data-theme="light"] .bg-white.text-\[\#0B0D10\] {
-  background-color: #0b0d10 !important;
-  color: #faf9f6 !important;
+/* 3. Primary Cards, Modals & Slide-Over Drawers -> Pure Crisp White */
+html[data-theme="light"] .bg-\[\#11151A\]:not(.voicel-keep-dark):not(.voicel-keep-dark *),
+html[data-theme="light"] .bg-\[\#11151A\]\/40:not(.voicel-keep-dark),
+html[data-theme="light"] .bg-\[\#11151A\]\/45:not(.voicel-keep-dark),
+html[data-theme="light"] .bg-\[\#11151A\]\/50:not(.voicel-keep-dark),
+html[data-theme="light"] .bg-\[\#11151A\]\/60:not(.voicel-keep-dark),
+html[data-theme="light"] aside.bg-\[\#0B0D10\]:not(.voicel-keep-dark) {
+  background-color: #ffffff !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
-html[data-theme="light"] .text-white:not(.voicel-keep-dark *):not([class*="bg-rose-"]):not([class*="bg-red-"]) {
+/* 4. Secondary Panels & Table Headers */
+html[data-theme="light"] .bg-\[\#0E1217\]:not(.voicel-keep-dark):not(.voicel-keep-dark *),
+html[data-theme="light"] .bg-\[\#0E1217\]\/98:not(.voicel-keep-dark),
+html[data-theme="light"] thead,
+html[data-theme="light"] thead tr,
+html[data-theme="light"] thead th {
+  background-color: #f8fafc !important;
+  color: #475569 !important;
+  border-color: #e5e7eb !important;
+}
+
+/* 5. Secondary Elevated Buttons (`#1A2027`, `#232B35`) */
+html[data-theme="light"] .bg-\[\#1A2027\]:not(.voicel-keep-dark):not(.voicel-keep-dark *),
+html[data-theme="light"] .bg-\[\#232B35\]:not(.voicel-keep-dark):not(.voicel-keep-dark *),
+html[data-theme="light"] .bg-\[\#161B22\]:not(.voicel-keep-dark):not(.voicel-keep-dark *),
+html[data-theme="light"] .bg-\[\#161F27\]:not(.voicel-keep-dark):not(.voicel-keep-dark *) {
+  background-color: #f1f5f9 !important;
+  border-color: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] .bg-\[\#0E1618\]:not(.voicel-keep-dark),
+html[data-theme="light"] .bg-\[\#0E191B\]:not(.voicel-keep-dark) {
+  background-color: #f0fdfa !important;
+}
+
+/* Exact non-hover white-alpha badges ONLY (NEVER match `hover:bg-white/...`!) */
+html[data-theme="light"] .bg-white\/5:not(.voicel-keep-dark *),
+html[data-theme="light"] .bg-white\/6:not(.voicel-keep-dark *),
+html[data-theme="light"] .bg-white\/8:not(.voicel-keep-dark *),
+html[data-theme="light"] .bg-white\/10:not(.voicel-keep-dark *),
+html[data-theme="light"] .bg-white\/12:not(.voicel-keep-dark *),
+html[data-theme="light"] .bg-white\/15:not(.voicel-keep-dark *) {
+  background-color: #f1f5f9 !important;
+}
+
+html[data-theme="light"] .bg-black\/40:not(.voicel-keep-dark *),
+html[data-theme="light"] .bg-black\/45:not(.voicel-keep-dark *) {
+  background-color: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+/* 6. Inputs, Selects & Textareas -> Crisp White with Slate Border */
+html[data-theme="light"] input:not(.voicel-keep-dark *):not([type="checkbox"]):not([type="radio"]),
+html[data-theme="light"] select:not(.voicel-keep-dark *),
+html[data-theme="light"] textarea:not(.voicel-keep-dark *) {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+}
+
+html[data-theme="light"] input:not(.voicel-keep-dark *):focus,
+html[data-theme="light"] select:not(.voicel-keep-dark *):focus,
+html[data-theme="light"] textarea:not(.voicel-keep-dark *):focus {
+  border-color: #0d9488 !important;
+  box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.16) !important;
+}
+
+html[data-theme="light"] input::placeholder,
+html[data-theme="light"] textarea::placeholder {
+  color: #94a3b8 !important;
+}
+
+html[data-theme="light"] tbody tr:hover {
+  background-color: #f8fafc !important;
+}
+
+/* 7. Primary Solid Black Buttons (e.g. "Call via My Phone ($0)", "+ Add Lead")
+      Keep BOTH background `#0f172a` AND text/icons pure white `#ffffff`! */
+html[data-theme="light"] button.bg-white.text-\[\#0B0D10\],
+html[data-theme="light"] a.bg-white.text-\[\#0B0D10\],
+html[data-theme="light"] span.bg-white.text-\[\#0B0D10\] {
+  background-color: #0f172a !important;
+  color: #ffffff !important;
+}
+
+html[data-theme="light"] button.bg-white.text-\[\#0B0D10\] span,
+html[data-theme="light"] button.bg-white.text-\[\#0B0D10\] svg,
+html[data-theme="light"] a.bg-white.text-\[\#0B0D10\] span,
+html[data-theme="light"] a.bg-white.text-\[\#0B0D10\] svg {
+  color: #ffffff !important;
+}
+
+/* Primary Mint-Teal CTA Buttons */
+html[data-theme="light"] .bg-\[\#2DD4BF\] {
+  background-color: #2dd4bf !important;
   color: #0b0d10 !important;
+}
+
+/* 8. High-Contrast Typography (Excluding Solid Dark/Colored Buttons & `.voicel-keep-dark`) */
+html[data-theme="light"] .text-white:not(.voicel-keep-dark):not(.voicel-keep-dark *):not(button.bg-white *):not(a.bg-white *):not([class*="bg-rose-"]):not([class*="bg-red-"]) {
+  color: #0f172a !important;
 }
 
 html[data-theme="light"] .text-\[\#E2E8F0\]:not(.voicel-keep-dark *),
 html[data-theme="light"] .text-slate-100:not(.voicel-keep-dark *),
-html[data-theme="light"] .text-slate-200:not(.voicel-keep-dark *) {
-  color: #1e293b !important;
-}
-
-html[data-theme="light"] .text-slate-300:not(.voicel-keep-dark *),
-html[data-theme="light"] [class*="text-white/"]:not(.voicel-keep-dark *) {
+html[data-theme="light"] .text-slate-200:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-slate-300:not(.voicel-keep-dark *) {
   color: #334155 !important;
 }
 
 html[data-theme="light"] .text-slate-400:not(.voicel-keep-dark *),
-html[data-theme="light"] .text-slate-500:not(.voicel-keep-dark *) {
+html[data-theme="light"] .text-slate-500:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-slate-600:not(.voicel-keep-dark *) {
   color: #64748b !important;
 }
 
-html[data-theme="light"] .text-\[\#2DD4BF\]:not(.voicel-keep-dark *) {
-  color: #0d9488 !important;
+/* 9. Rich Readable Accent Colors on White Cards */
+html[data-theme="light"] .text-\[\#2DD4BF\]:not(.voicel-keep-dark *):not(.bg-\[\#2DD4BF\]) {
+  color: #0f766e !important;
 }
 
-html[data-theme="light"] [class*="border-white/"]:not(.voicel-keep-dark *) {
-  border-color: #e2e0d8 !important;
+html[data-theme="light"] .text-emerald-300:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-emerald-400:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-teal-200:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-teal-300:not(.voicel-keep-dark *) {
+  color: #047857 !important;
 }
 
-html[data-theme="light"] [class*="divide-white/"] > :not([hidden]) ~ :not([hidden]) {
-  border-color: #e2e0d8 !important;
+html[data-theme="light"] .text-amber-200:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-amber-300:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-amber-400:not(.voicel-keep-dark *) {
+  color: #b45309 !important;
+}
+
+html[data-theme="light"] .text-sky-300:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-cyan-200:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-cyan-300:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-blue-300:not(.voicel-keep-dark *) {
+  color: #0369a1 !important;
+}
+
+html[data-theme="light"] .text-pink-300:not(.voicel-keep-dark *) {
+  color: #be185d !important;
+}
+
+html[data-theme="light"] .text-purple-300:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-indigo-300:not(.voicel-keep-dark *) {
+  color: #6d28d9 !important;
+}
+
+html[data-theme="light"] .text-rose-300:not(.voicel-keep-dark *),
+html[data-theme="light"] .text-rose-400:not(.voicel-keep-dark *) {
+  color: #be123c !important;
+}
+
+/* 10. Crisp 1px Borders & Dividers */
+html[data-theme="light"] [class*="border-white/"]:not(.voicel-keep-dark):not(.voicel-keep-dark *) {
+  border-color: #e2e8f0 !important;
+}
+
+html[data-theme="light"] .gap-px.bg-white\/10:not(.voicel-keep-dark),
+html[data-theme="light"] .gap-px.bg-white\/12:not(.voicel-keep-dark) {
+  background-color: #e2e8f0 !important;
+}
+
+html[data-theme="light"] [class*="divide-white/"]:not(.voicel-keep-dark) > :not([hidden]) ~ :not([hidden]) {
+  border-color: #e2e8f0 !important;
 }
 
 .no-scrollbar::-webkit-scrollbar {

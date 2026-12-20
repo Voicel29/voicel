@@ -7,6 +7,12 @@ import { X, QrCode, Copy, Check, Smartphone } from "lucide-react";
 const FOUNDER_PHONE_E164 = "+17028612056";
 const FOUNDER_PHONE_DISPLAY = "(702) 861-2056";
 
+const AVATAR_CANDIDATES = [
+  "/founder-arnold.jpg",
+  "/founder-arnold.png",
+  "/arnold.jpg",
+];
+
 export default function FounderTextWidget() {
   const [open, setOpen] = useState(false);
   const [visitorName, setVisitorName] = useState("");
@@ -15,6 +21,7 @@ export default function FounderTextWidget() {
   const [launched, setLaunched] = useState(false);
   const [showQrFallback, setShowQrFallback] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [avatarIdx, setAvatarIdx] = useState(0);
 
   const composedBody = useMemo(() => {
     const cleanMsg =
@@ -56,21 +63,39 @@ export default function FounderTextWidget() {
     }
   };
 
+  const showPhoto = avatarIdx < AVATAR_CANDIDATES.length;
+
   return (
     <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-3">
+      {/* =========================================================
+          POPUP CARD — VOICEL TEAL OUTER BORDER & OFFSET TEAL SHADOW
+          ========================================================= */}
       {open && (
-        <div className="w-[calc(100vw-2.5rem)] max-w-95 rounded-3xl bg-white text-[#0B0D10] border-2 border-[#0B0D10] shadow-[6px_6px_0px_#0B0D10] overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-150">
-          {/* Dark Founder Header */}
-          <div className="bg-[#0B0D10] px-5 py-4 flex items-center justify-between gap-3">
+        <div className="w-[calc(100vw-2.5rem)] max-w-95 rounded-3xl bg-white text-[#0B0D10] border-2 border-[#2DD4BF] ring-4 ring-[#2DD4BF]/20 shadow-[6px_6px_0px_#2DD4BF,0_18px_42px_rgba(45,212,191,0.22)] overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-150">
+          {/* Top Founder Header */}
+          <div className="bg-[#0B0D10] border-b border-[#2DD4BF]/30 px-5 py-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full border-2 border-[#2DD4BF] bg-[#11151A] flex items-center justify-center font-mono text-sm font-extrabold text-[#2DD4BF] shrink-0">
-                AL
+              <div className="relative w-11 h-11 rounded-full border-2 border-[#2DD4BF] ring-2 ring-[#2DD4BF]/25 bg-[#2DD4BF]/15 overflow-hidden flex items-center justify-center shrink-0">
+                {showPhoto ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={AVATAR_CANDIDATES[avatarIdx]}
+                    alt="Arnold — Founder, Voicel"
+                    onError={() => setAvatarIdx((i) => i + 1)}
+                    className="w-full h-full object-cover object-top select-none"
+                  />
+                ) : (
+                  <span className="font-mono text-sm font-extrabold text-[#2DD4BF]">
+                    AL
+                  </span>
+                )}
               </div>
               <div>
-                <div className="text-sm font-extrabold text-white leading-tight">
-                  Arnold
+                <div className="text-sm font-extrabold text-white leading-tight flex items-center gap-1.5">
+                  <span>Arnold</span>
+                  <span className="w-2 h-2 rounded-full bg-[#2DD4BF]" />
                 </div>
-                <div className="font-mono text-[10px] tracking-widest uppercase text-slate-400">
+                <div className="font-mono text-[10px] tracking-widest uppercase text-[#2DD4BF]">
                   FOUNDER, VOICEL
                 </div>
               </div>
@@ -107,7 +132,7 @@ export default function FounderTextWidget() {
                   value={visitorName}
                   onChange={(e) => setVisitorName(e.target.value)}
                   placeholder="Jane Smith"
-                  className="w-full rounded-xl border border-slate-300 bg-slate-100/80 px-3 py-2 text-xs font-medium text-[#0B0D10] placeholder:text-slate-400 outline-none focus:border-[#14B8A6] focus:bg-white"
+                  className="w-full rounded-xl border border-slate-300 bg-slate-100/80 px-3 py-2 text-xs font-medium text-[#0B0D10] placeholder:text-slate-400 outline-none focus:border-[#2DD4BF] focus:bg-white"
                 />
               </div>
 
@@ -120,7 +145,7 @@ export default function FounderTextWidget() {
                   value={visitorPhone}
                   onChange={(e) => setVisitorPhone(e.target.value)}
                   placeholder="(555) 123-4567"
-                  className="w-full rounded-xl border border-slate-300 bg-slate-100/80 px-3 py-2 text-xs font-medium text-[#0B0D10] placeholder:text-slate-400 outline-none focus:border-[#14B8A6] focus:bg-white"
+                  className="w-full rounded-xl border border-slate-300 bg-slate-100/80 px-3 py-2 text-xs font-medium text-[#0B0D10] placeholder:text-slate-400 outline-none focus:border-[#2DD4BF] focus:bg-white"
                 />
               </div>
             </div>
@@ -135,7 +160,7 @@ export default function FounderTextWidget() {
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 placeholder="What would you like to ask?"
-                className="w-full rounded-xl border border-slate-300 bg-slate-100/80 p-3 text-xs font-medium text-[#0B0D10] placeholder:text-slate-400 outline-none focus:border-[#14B8A6] focus:bg-white resize-none"
+                className="w-full rounded-xl border border-slate-300 bg-slate-100/80 p-3 text-xs font-medium text-[#0B0D10] placeholder:text-slate-400 outline-none focus:border-[#2DD4BF] focus:bg-white resize-none"
               />
             </div>
 
@@ -166,14 +191,14 @@ export default function FounderTextWidget() {
             </div>
 
             {(launched || showQrFallback) && (
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 flex items-center gap-3">
+              <div className="rounded-2xl border border-[#2DD4BF]/40 bg-[#F0FDFA] p-3 flex items-center gap-3">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={`https://api.qrserver.com/v1/create-qr-code/?size=108x108&data=${encodeURIComponent(
                     nativeSmsHref
                   )}`}
                   alt="Scan to text Arnold"
-                  className="w-16 h-16 rounded-lg bg-white p-1 border border-slate-200 shrink-0"
+                  className="w-16 h-16 rounded-lg bg-white p-1 border border-[#2DD4BF]/40 shrink-0"
                 />
                 <div className="space-y-1 text-[11px] text-slate-600 min-w-0">
                   <p className="font-bold text-[#0B0D10]">
@@ -224,13 +249,30 @@ export default function FounderTextWidget() {
         </div>
       )}
 
-      {/* FLOATING CALLCLOUD-STYLE PILL BUTTON ("Text the founder") */}
+      {/* =========================================================
+          FLOATING PILL BUTTON — VOICEL TEAL BORDER, TINT & OFFSET SHADOW
+          ========================================================= */}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="rounded-full bg-white hover:bg-slate-50 text-[#0B0D10] border-2 border-[#0B0D10] shadow-[4px_4px_0px_#0B0D10] active:translate-x-px active:translate-y-px active:shadow-[2px_2px_0px_#0B0D10] px-5 py-2.5 text-sm font-bold tracking-tight transition-all cursor-pointer select-none"
+        className="inline-flex items-center gap-2.5 rounded-full bg-[#F2FFFD] hover:bg-[#E6FFFA] text-[#0B0D10] border-2 border-[#2DD4BF] ring-4 ring-[#2DD4BF]/20 shadow-[4px_4px_0px_#2DD4BF,0_8px_24px_rgba(45,212,191,0.28)] active:translate-x-px active:translate-y-px active:shadow-[2px_2px_0px_#2DD4BF] pl-2 pr-5 py-1.5 text-sm font-extrabold tracking-tight transition-all cursor-pointer select-none"
       >
-        Text the founder
+        <span className="w-7 h-7 rounded-full border-[1.5px] border-[#2DD4BF] bg-[#2DD4BF]/20 overflow-hidden flex items-center justify-center shrink-0">
+          {showPhoto ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={AVATAR_CANDIDATES[avatarIdx]}
+              alt="Arnold"
+              onError={() => setAvatarIdx((i) => i + 1)}
+              className="w-full h-full object-cover object-top"
+            />
+          ) : (
+            <span className="font-mono text-[10px] font-extrabold text-[#0F766E]">
+              AL
+            </span>
+          )}
+        </span>
+        <span>Text the founder</span>
       </button>
     </div>
   );

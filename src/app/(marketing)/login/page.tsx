@@ -68,11 +68,11 @@ export default function LoginPage() {
       />
 
       <div className="relative mx-auto grid w-full max-w-5xl overflow-hidden rounded-2xl border border-white/10 bg-[#11151A] shadow-2xl lg:grid-cols-12">
-        {/* LEFT 6 COLS: LIVING CELL OS BRIEFING */}
-        <div className="voicel-keep-dark flex flex-col justify-between gap-8 border-b border-white/8 bg-[#0E1217] p-8 sm:p-10 lg:col-span-6 lg:border-b-0 lg:border-r">
+        {/* LEFT 6 COLS: LIVING CELL OS BRIEFING (NOW SEAMLESS IN BOTH LIGHT & DARK MODE) */}
+        <div className="flex flex-col justify-between gap-8 border-b border-white/8 bg-[#0E1217] p-8 sm:p-10 lg:col-span-6 lg:border-b-0 lg:border-r">
           <div className="space-y-5">
-            <div className="inline-flex items-center gap-2 border border-white/15 bg-[#11151A] px-3 py-1">
-              <span className="h-2 w-2 bg-[#2DD4BF]" />
+            <div className="inline-flex items-center gap-2 rounded-md border border-white/15 bg-[#11151A] px-3 py-1">
+              <span className="h-2 w-2 rounded-xs bg-[#2DD4BF]" />
               <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-white">
                 [ AUTH ] {"//"} LIVING CELL WORKSPACE
               </span>
@@ -89,7 +89,7 @@ export default function LoginPage() {
               bookings are synced and ready.
             </p>
 
-            <ul className="space-y-3 pt-2 text-xs text-slate-200">
+            <ul className="space-y-3 pt-2 text-xs font-medium text-slate-200">
               {CELL_CHECKLIST.map((item) => (
                 <li key={item} className="flex items-start gap-2.5">
                   <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2DD4BF]" />
@@ -120,9 +120,9 @@ export default function LoginPage() {
         </div>
 
         {/* RIGHT 6 COLS: SIGN-IN FORM */}
-        <div className="p-8 sm:p-10 lg:col-span-6 flex flex-col justify-center">
+        <div className="p-8 sm:p-10 lg:col-span-6 flex flex-col justify-center bg-[#11151A]">
           <div className="space-y-1.5">
-            <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-[#2DD4BF]">
+            <p className="font-mono text-[11px] font-bold uppercase tracking-[0.22em] text-[#2DD4BF]">
               Workspace Sign In
             </p>
             <h2 className="font-mono text-2xl font-bold tracking-tight text-white">
@@ -147,7 +147,7 @@ export default function LoginPage() {
             )}
 
             <div>
-              <label className="mb-1.5 block font-medium text-slate-300">
+              <label className="mb-1.5 block font-semibold text-slate-300">
                 Work Email
               </label>
               <div className="relative">
@@ -165,7 +165,7 @@ export default function LoginPage() {
 
             <div>
               <div className="mb-1.5 flex items-center justify-between">
-                <label className="font-medium text-slate-300">Password</label>
+                <label className="font-semibold text-slate-300">Password</label>
                 <span className="text-[11px] text-slate-400">
                   Supabase SSL Protected
                 </span>
@@ -198,9 +198,11 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-50 py-3 text-xs font-extrabold text-[#0B0D10] transition-colors cursor-pointer shadow-sm"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-50 py-3 text-xs font-extrabold text-[#0B0D10] transition-colors cursor-pointer shadow-xs"
             >
-              <span>{submitting ? "Signing in..." : "Enter Workspace Cell"}</span>
+              <span>
+                {submitting ? "Signing in..." : "Enter Workspace Cell"}
+              </span>
               <ArrowRight className="h-4 w-4" />
             </button>
           </form>
@@ -217,7 +219,7 @@ export default function LoginPage() {
             <button
               type="button"
               onClick={() => router.push("/dashboard")}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#0B0D10] hover:bg-[#1A2027] py-2.5 px-3 text-xs font-semibold text-white transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#0E1217] hover:bg-[#1A2027] py-2.5 px-3 text-xs font-semibold text-white transition-colors cursor-pointer"
             >
               <Radio className="h-3.5 w-3.5 text-[#2DD4BF]" />
               <span>House View Demo</span>
@@ -226,7 +228,7 @@ export default function LoginPage() {
             <button
               type="button"
               onClick={() => router.push("/agency")}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#0B0D10] hover:bg-[#1A2027] py-2.5 px-3 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#0E1217] hover:bg-[#1A2027] py-2.5 px-3 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
             >
               <Building2 className="h-3.5 w-3.5 text-[#2DD4BF]" />
               <span>Agency Cells Demo</span>

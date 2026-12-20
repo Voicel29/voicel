@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -57,31 +57,27 @@ function SignupFormContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const [selectedPlan, setSelectedPlan] = useState<PlanTierId>("scale");
-  const [billing, setBilling] = useState<BillingCycle>("monthly");
+  const qPlan = (searchParams.get("plan") || "").toLowerCase();
+  const qBilling = (searchParams.get("billing") || "").toLowerCase();
+  const qEmail = searchParams.get("email") || "";
+
+  const [selectedPlan, setSelectedPlan] = useState<PlanTierId>(() =>
+    qPlan === "growth" || qPlan === "scale" || qPlan === "agency"
+      ? qPlan
+      : "scale"
+  );
+  const [billing, setBilling] = useState<BillingCycle>(() =>
+    qBilling === "annual" || qBilling === "yearly" ? "annual" : "monthly"
+  );
 
   const [fullName, setFullName] = useState("");
   const [companyName, setCompanyName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => qEmail);
   const [password, setPassword] = useState("");
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    const qPlan = (searchParams.get("plan") || "").toLowerCase();
-    const qBilling = (searchParams.get("billing") || "").toLowerCase();
-
-    if (qPlan === "growth" || qPlan === "scale" || qPlan === "agency") {
-      setSelectedPlan(qPlan);
-    }
-    if (qBilling === "annual" || qBilling === "yearly") {
-      setBilling("annual");
-    } else if (qBilling === "monthly") {
-      setBilling("monthly");
-    }
-  }, [searchParams]);
 
   const activePlan =
     PLAN_OPTIONS.find((p) => p.id === selectedPlan) || PLAN_OPTIONS[1];
@@ -167,7 +163,6 @@ function SignupFormContent() {
       const sessionToken = data?.session?.access_token || null;
 
       if (sessionToken) {
-        // Bootstrap default House Cell in Supabase before redirecting to Stripe Checkout
         await fetch("/api/workspaces", {
           headers: { Authorization: `Bearer ${sessionToken}` },
         }).catch(() => null);
@@ -176,7 +171,6 @@ function SignupFormContent() {
         return;
       }
 
-      // If Supabase "Confirm Email" is enabled, guide user clearly & still offer Stripe or Login
       setInfoMsg(
         `Account created! Check ${cleanEmail} to confirm your email, or sign in once confirmed.`
       );
@@ -186,19 +180,17 @@ function SignupFormContent() {
   };
 
   return (
-    <section className="relative min-h-[calc(100vh-4rem)] border-b border-white/8 bg-[#0B0D10] px-4 py-16 sm:px-6 lg:px-8">
+    <section className="relative min-h-[calc(100vh-4rem)] border-b border-white/8 bg-[#0B0D10] px-4 py-12 sm:px-6 lg:px-8 flex items-center">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 h-80 w-180 rounded-full bg-[#2DD4BF]/8 blur-[140px]"
       />
 
-      <div className="relative mx-auto grid max-w-6xl gap-px overflow-hidden rounded-2xl border border-white/12 bg-white/12 lg:grid-cols-12">
-        {/* =========================================================
-            LEFT 5 COLS: SELECTED CELL PLAN + INCLUDED MODULES
-            ========================================================= */}
-        <div className="flex flex-col justify-between bg-[#11151A] p-8 sm:p-10 lg:col-span-5">
+      <div className="relative mx-auto grid w-full max-w-6xl overflow-hidden rounded-2xl border border-white/12 bg-[#11151A] shadow-2xl lg:grid-cols-12">
+        {/* LEFT 5 COLS: SELECTED CELL PLAN + INCLUDED MODULES */}
+        <div className="flex flex-col justify-between border-b border-white/8 bg-[#0E1217] p-8 sm:p-10 lg:col-span-5 lg:border-b-0 lg:border-r">
           <div className="space-y-6">
-            <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#2DD4BF]">
+            <p className="font-mono text-[11px] font-bold uppercase tracking-[0.25em] text-[#2DD4BF]">
               [ 00 ] {"//"} Deploy Living Cell
             </p>
 
@@ -221,7 +213,7 @@ function SignupFormContent() {
                   Selected Architecture
                 </span>
 
-                <div className="inline-flex items-center rounded-full border border-white/12 bg-[#0B0D10] p-0.5 font-mono text-[10px]">
+                <div className="inline-flex items-center rounded-full border border-white/12 bg-[#11151A] p-0.5 font-mono text-[10px]">
                   <button
                     type="button"
                     onClick={() => setBilling("monthly")}
@@ -259,8 +251,8 @@ function SignupFormContent() {
                       onClick={() => setSelectedPlan(p.id)}
                       className={`w-full rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
                         active
-                          ? "border-[#2DD4BF]/60 bg-[#2DD4BF]/10"
-                          : "border-white/8 bg-[#0B0D10] hover:border-white/20"
+                          ? "border-[#2DD4BF]/60 bg-[#2DD4BF]/12"
+                          : "border-white/10 bg-[#11151A] hover:border-white/25"
                       }`}
                     >
                       <div className="flex items-center justify-between">
@@ -279,7 +271,7 @@ function SignupFormContent() {
             </div>
 
             {/* Included Checklist */}
-            <ul className="space-y-2.5 pt-2 text-xs text-slate-300">
+            <ul className="space-y-2.5 pt-2 text-xs font-medium text-slate-300">
               <li className="flex items-center gap-2.5">
                 <Check className="h-3.5 w-3.5 shrink-0 text-[#2DD4BF]" />
                 <span>
@@ -290,7 +282,7 @@ function SignupFormContent() {
               <li className="flex items-center gap-2.5">
                 <Check className="h-3.5 w-3.5 shrink-0 text-[#2DD4BF]" />
                 <span>
-                  Browser WebRTC Headset Softphone + Answer-Only Dual Recording
+                  Call via My Phone ($0) + Browser WebRTC Twilio Softphone
                 </span>
               </li>
               <li className="flex items-center gap-2.5">
@@ -323,13 +315,11 @@ function SignupFormContent() {
           </div>
         </div>
 
-        {/* =========================================================
-            RIGHT 7 COLS: ACCOUNT CREATION & STRIPE CHECKOUT HANDOFF
-            ========================================================= */}
-        <div className="bg-[#0B0D10] p-8 sm:p-10 lg:col-span-7 flex flex-col justify-center">
+        {/* RIGHT 7 COLS: ACCOUNT CREATION & STRIPE CHECKOUT HANDOFF */}
+        <div className="bg-[#11151A] p-8 sm:p-10 lg:col-span-7 flex flex-col justify-center">
           <div className="mx-auto w-full max-w-md space-y-6">
             <div>
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-[#2DD4BF]/35 bg-[#2DD4BF]/10 px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-[#2DD4BF]/35 bg-[#2DD4BF]/12 px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF]">
                 <Sparkles className="h-3 w-3" />
                 <span>
                   {activePlan.name} · ${displayPrice.toLocaleString()}/mo
@@ -350,7 +340,7 @@ function SignupFormContent() {
             </div>
 
             {errorMsg && (
-              <div className="rounded-xl border border-rose-500/40 bg-rose-500/12 px-4 py-3 text-xs text-rose-200">
+              <div className="rounded-xl border border-rose-500/40 bg-rose-500/12 px-4 py-3 text-xs text-rose-300">
                 {errorMsg}
               </div>
             )}
@@ -389,7 +379,7 @@ function SignupFormContent() {
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="Arnold Lemuz"
-                      className="w-full rounded-xl border border-white/10 bg-[#11151A] py-2.5 pr-3 pl-9 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF]"
+                      className="w-full rounded-xl border border-white/10 bg-[#0B0D10] py-2.5 pr-3 pl-9 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF]"
                     />
                   </div>
                 </div>
@@ -404,7 +394,7 @@ function SignupFormContent() {
                     value={companyName}
                     onChange={(e) => setCompanyName(e.target.value)}
                     placeholder="Voicel Growth Ops"
-                    className="w-full rounded-xl border border-white/10 bg-[#11151A] px-3.5 py-2.5 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF]"
+                    className="w-full rounded-xl border border-white/10 bg-[#0B0D10] px-3.5 py-2.5 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF]"
                   />
                 </div>
               </div>
@@ -421,7 +411,7 @@ function SignupFormContent() {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="arnold@voicel.xyz"
-                    className="w-full rounded-xl border border-white/10 bg-[#11151A] py-2.5 pr-3 pl-9 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF]"
+                    className="w-full rounded-xl border border-white/10 bg-[#0B0D10] py-2.5 pr-3 pl-9 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF]"
                   />
                 </div>
               </div>
@@ -439,7 +429,7 @@ function SignupFormContent() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••••••"
-                    className="w-full rounded-xl border border-white/10 bg-[#11151A] py-2.5 pr-3 pl-9 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF]"
+                    className="w-full rounded-xl border border-white/10 bg-[#0B0D10] py-2.5 pr-3 pl-9 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF]"
                   />
                 </div>
               </div>
@@ -447,7 +437,7 @@ function SignupFormContent() {
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#2DD4BF] px-6 py-3.5 text-sm font-extrabold text-[#0B0D10] transition-colors hover:bg-white disabled:opacity-60 cursor-pointer"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#2DD4BF] hover:bg-[#22c1ad] px-6 py-3.5 text-sm font-extrabold text-[#0B0D10] transition-colors disabled:opacity-60 cursor-pointer shadow-xs"
               >
                 {isSubmitting ? (
                   <>

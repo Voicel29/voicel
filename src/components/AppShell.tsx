@@ -30,6 +30,7 @@ import {
 import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
 import LeadDetailDrawer from "@/components/LeadDetailDrawer";
+import ThemeToggle from "@/components/ThemeToggle";
 
 const WORKSPACE_NAV = [
   { href: "/dashboard", label: "Command", icon: Home },
@@ -137,6 +138,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     clientCells.find((c) => c.type === "house") || clientCells[0];
   const isViewingClientCell = activeCell.type === "client";
 
+  // Routes that already manage their own outer padding / fixed viewport container
+  const hasSelfManagedContainer =
+    pathname?.startsWith("/prospects") ||
+    pathname?.startsWith("/blitz") ||
+    pathname?.startsWith("/dialer");
+
   const handleLogout = async () => {
     setIsLoggingOut(true);
     try {
@@ -199,7 +206,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* AGENCY CLIENT CELL CONTEXT BAR */}
       {isViewingClientCell && houseCell && (
         <div
-          className="border-b border-white/10 px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0"
+          className="border-b border-white/10 px-5 sm:px-8 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0"
           style={{
             backgroundColor: `${activeCell.accentHex}14`,
           }}
@@ -227,10 +234,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* STICKY TOP WORKSPACE BAR */}
-      <header className="sticky top-0 z-40 h-15 bg-[#0B0D10]/95 backdrop-blur-md border-b border-white/10 px-3 sm:px-5 flex items-center gap-3 shrink-0">
+      {/* STICKY TOP WORKSPACE BAR (CLEAN CALLCLOUD SPACING & PILL-FREE INACTIVE LINKS) */}
+      <header className="sticky top-0 z-40 h-15 bg-[#0B0D10]/95 backdrop-blur-md border-b border-white/10 px-4 sm:px-6 lg:px-8 flex items-center gap-3 shrink-0">
         {/* 1. STATIONARY LEFT ZONE */}
-        <div className="flex items-center gap-2.5 shrink-0 pr-2.5 border-r border-white/10">
+        <div className="flex items-center gap-2.5 shrink-0 pr-3 border-r border-white/10">
           <Link
             href="/dashboard"
             className="flex items-center gap-2 shrink-0 group"
@@ -246,7 +253,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setCellMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#11151A] hover:bg-[#1A2027] px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer max-w-40 sm:max-w-48"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#11151A] hover:border-[#2DD4BF]/40 px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer max-w-40 sm:max-w-48 transition-colors"
             >
               <span
                 className="w-2 h-2 rounded-full shrink-0"
@@ -282,7 +289,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           className={`w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
                             selected
                               ? "bg-[#2DD4BF]/15 text-white border border-[#2DD4BF]/40"
-                              : "hover:bg-white/6 text-slate-300"
+                              : "hover:bg-[#2DD4BF]/10 text-slate-300"
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
@@ -325,12 +332,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
 
-        {/* 2. HORIZONTALLY SCROLLABLE MIDDLE MENU ONLY */}
+        {/* 2. HORIZONTALLY SCROLLABLE MIDDLE MENU (CLEAN PILL-FREE INACTIVE LINKS) */}
         <nav
           aria-label="Workspace navigation"
           className="flex-1 min-w-0 overflow-x-auto no-scrollbar"
         >
-          <div className="flex items-center gap-1 w-max pr-2">
+          <div className="flex items-center gap-1.5 w-max pr-2">
             {WORKSPACE_NAV.map((item) => {
               const Icon = item.icon;
               const active =
@@ -341,10 +348,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
                     active
                       ? "bg-[#2DD4BF]/15 text-[#2DD4BF] border border-[#2DD4BF]/35"
-                      : "text-slate-400 hover:text-white hover:bg-white/6 border border-transparent"
+                      : "text-slate-400 hover:text-white border border-transparent"
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -356,7 +363,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
 
         {/* 3. STATIONARY RIGHT ACTION ZONE */}
-        <div className="flex items-center gap-2 shrink-0 pl-2 border-l border-white/10">
+        <div className="flex items-center gap-2 shrink-0 pl-2.5 border-l border-white/10">
           <Link
             href="/settings"
             title="Manage Stripe Billing & Usage Wallet"
@@ -365,6 +372,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Wallet className="w-3.5 h-3.5 text-[#2DD4BF]" />
             <span className="tabular-nums">${wallet.balanceUsd.toFixed(2)}</span>
           </Link>
+
+          <ThemeToggle />
 
           <button
             type="button"
@@ -380,7 +389,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             type="button"
             onClick={() => setNewCampaignModalOpen(true)}
             title="Create New Campaign"
-            className="hidden xl:inline-flex items-center gap-1 rounded-xl border border-white/12 bg-[#11151A] hover:bg-[#1A2027] text-white font-semibold text-xs px-2.5 py-1.5 cursor-pointer"
+            className="hidden xl:inline-flex items-center gap-1 rounded-xl border border-white/12 bg-[#11151A] hover:border-[#2DD4BF]/40 text-white font-semibold text-xs px-2.5 py-1.5 cursor-pointer transition-colors"
           >
             <Plus className="w-3.5 h-3.5 text-[#2DD4BF]" />
             <span>Campaign</span>
@@ -392,7 +401,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               disabled={isLoggingOut}
               onClick={() => void handleLogout()}
               title={`Signed in${userEmail ? ` as ${userEmail}` : ""} — Log out`}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#11151A] hover:bg-rose-500/15 hover:border-rose-500/40 hover:text-rose-200 text-slate-300 font-semibold text-xs px-2.5 py-1.5 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#11151A] hover:bg-rose-500/15 hover:border-rose-500/40 hover:text-rose-300 text-slate-300 font-semibold text-xs px-2.5 py-1.5 transition-colors cursor-pointer"
             >
               {isLoggingOut ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -412,7 +421,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 href="/"
                 title="Exit Demo back to Homepage"
-                className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-[#11151A] hover:bg-[#1A2027] text-slate-300 hover:text-white font-semibold text-xs px-2.5 py-1.5"
+                className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-[#11151A] hover:border-[#2DD4BF]/40 text-slate-300 hover:text-white font-semibold text-xs px-2.5 py-1.5 transition-colors"
               >
                 <ArrowLeft className="w-3.5 h-3.5 text-[#2DD4BF]" />
                 <span className="hidden sm:inline">Exit Demo</span>
@@ -422,8 +431,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      {/* MAIN PAGE CONTENT */}
-      <main className="flex-1 min-h-0 flex flex-col">{children}</main>
+      {/* MAIN PAGE CONTENT — BALANCED CALLCLOUD GUTTERS ACROSS ALL SCREENS */}
+      <main className="flex-1 min-h-0 flex flex-col">
+        {hasSelfManagedContainer ? (
+          children
+        ) : (
+          <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+            {children}
+          </div>
+        )}
+      </main>
 
       {/* FLOATING QUICK DIAL KEYPAD MODAL (TWILIO + MY PHONE $0) */}
       {dialModalOpen && (
