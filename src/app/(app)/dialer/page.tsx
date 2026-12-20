@@ -12,6 +12,8 @@ import { useRouter } from "next/navigation";
 import {
   Phone,
   PhoneOff,
+  Smartphone,
+  QrCode,
   Mic,
   MicOff,
   Hash,
@@ -30,10 +32,11 @@ import {
   Radio,
   SkipForward,
   BrainCircuit,
+  ExternalLink,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
-import type { CallOutcome, Prospect } from "@/lib/types";
+import type { CallOutcome, Prospect, VoiceCallMethod } from "@/lib/types";
 
 type SoftphoneMode = "checking" | "webrtc_ready" | "rest_fallback";
 type CallPhase = "idle" | "connecting" | "ringing" | "in_call" | "ended";
@@ -89,8 +92,7 @@ const QUICK_DISPOSITIONS: Array<{
     keyHint: "4",
     outcome: "No answer",
     label: "No Answer",
-    toneClass:
-      "bg-white/6 hover:bg-white/12 border-white/12 text-slate-200",
+    toneClass: "bg-white/6 hover:bg-white/12 border-white/12 text-slate-200",
   },
 ];
 
@@ -114,6 +116,7 @@ export default function PowerDialerPage() {
   const router = useRouter();
   const {
     prospects,
+    availableLists,
     poolNumbers,
     activeCell,
     activeNucleus,
@@ -122,8 +125,11 @@ export default function PowerDialerPage() {
     setActiveDialerIndex,
     selectedListFilter,
     setSelectedListFilter,
+    preferredVoiceMethod,
+    setPreferredVoiceMethod,
     pickOutboundNumber,
     placeOutboundCall,
+    launchPersonalPhoneCall,
     logCallDisposition,
     setActiveLeadDrawerId,
     addProspectNote,
@@ -138,6 +144,9 @@ export default function PowerDialerPage() {
     useState<SoftphoneMode>("checking");
   const [webrtcIdentity, setWebrtcIdentity] = useState<string>("");
   const [callPhase, setCallPhase] = useState<CallPhase>("idle");
+  const [activeCallMethod, setActiveCallMethod] =
+    useState<VoiceCallMethod>(preferredVoiceMethod);
+  const [showPhoneQr, setShowPhoneQr] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [showKeypad, setShowKeypad] = useState<boolean>(false);
   const [dtmfSent, setDtmfSent] = useState<string>("");
@@ -148,31 +157,23 @@ export default function PowerDialerPage() {
   const [autoAdvance, setAutoAdvance] = useState<boolean>(true);
   const [incomingCaller, setIncomingCaller] = useState<string | null>(null);
 
-  // Direct Twilio SMS quick-dispatch drawer inside Dialer
+  // Direct Twilio SMS & Native Phone SMS quick-dispatch drawer inside Dialer
   const [showSmsBox, setShowSmsBox] = useState<boolean>(false);
   const [smsDraft, setSmsDraft] = useState<string>("");
   const [isSendingSms, setIsSendingSms] = useState<boolean>(false);
 
-  // Available list segments
-  const listOptions = useMemo(() => {
-    const names = new Set<string>(["All"]);
-    for (const p of prospects) {
-      if (p.listName) names.add(p.listName);
-    }
-    return Array.from(names);
-  }, [prospects]);
-
-  // Dialable queue
+  // Dialable queue (supports both Master lists and Auto-Segmented Channel Sub-Lists)
   const dialQueue = useMemo(() => {
     return prospects.filter((p) => {
       if (!p.phone) return false;
       if (p.status === "Do not call" || p.status === "Bad number") return false;
       if (p.lineType === "invalid") return false;
-      if (
-        selectedListFilter !== "All" &&
-        p.listName !== selectedListFilter
-      ) {
-        return false;
+      if (selectedListFilter !== "All") {
+        const inMaster = p.listName === selectedListFilter;
+        const inSub =
+          Array.isArray(p.channelLists) &&
+          p.channelLists.includes(selectedListFilter);
+        if (!inMaster && !inSub) return false;
       }
       return true;
     });
@@ -181,6 +182,14 @@ export default function PowerDialerPage() {
   const safeIdx =
     dialQueue.length > 0 ? activeDialerIndex % dialQueue.length : 0;
   const currentLead: Prospect | null = dialQueue[safeIdx] || null;
+
+  const currentPhoneDigits = (currentLead?.phone || "").replace(/\D/g, "");
+  const currentE164 =
+    currentPhoneDigits.length === 10
+      ? `+1${currentPhoneDigits}`
+      : currentPhoneDigits
+        ? `+${currentPhoneDigits}`
+        : "";
 
   const matchedOutboundLine = useMemo(() => {
     if (!currentLead) return poolNumbers[0] || null;
@@ -288,19 +297,38 @@ export default function PowerDialerPage() {
     return () => clearInterval(timer);
   }, [callPhase]);
 
-  const handleStartCall = useCallback(async () => {
+  // Mode A: Dial via Personal Phone ($0 Twilio Credits / Zero 10DLC needed)
+  const handleStartPersonalPhoneCall = useCallback(() => {
+    if (!currentLead) return;
+    setActiveCallMethod("personal_phone");
+    setActiveFromNumber("My Personal Phone ($0)");
+    setElapsedSec(0);
+    setIsMuted(false);
+    setDtmfSent("");
+    setCallPhase("in_call");
+
+    launchPersonalPhoneCall({
+      prospectId: currentLead.id,
+      phone: currentLead.phone,
+      prospectName: currentLead.name,
+      company: currentLead.company,
+    });
+  }, [currentLead, launchPersonalPhoneCall]);
+
+  // Mode B: Dial via Twilio (Browser WebRTC Headset OR Server Bridge)
+  const handleStartTwilioCall = useCallback(async () => {
     if (!currentLead) return;
     const chosenLine = matchedOutboundLine;
     const fromDisplay = chosenLine?.phone || "(702) 800-5963";
     const fromE164 = chosenLine?.e164 || "+17028005963";
 
+    setActiveCallMethod("twilio");
     setActiveFromNumber(fromDisplay);
     setElapsedSec(0);
     setIsMuted(false);
     setDtmfSent("");
     setCallPhase("connecting");
 
-    // Branch A: Live Browser WebRTC Headset Softphone
     if (softphoneMode === "webrtc_ready" && deviceRef.current) {
       try {
         const call = await deviceRef.current.connect({
@@ -317,24 +345,16 @@ export default function PowerDialerPage() {
         activeCallRef.current = call;
         setCallPhase("ringing");
 
-        call.on("accept", () => {
-          setCallPhase("in_call");
-        });
-
-        call.on("ringing", () => {
-          setCallPhase("ringing");
-        });
-
+        call.on("accept", () => setCallPhase("in_call"));
+        call.on("ringing", () => setCallPhase("ringing"));
         call.on("disconnect", () => {
           activeCallRef.current = null;
           setCallPhase("ended");
         });
-
         call.on("cancel", () => {
           activeCallRef.current = null;
           setCallPhase("ended");
         });
-
         call.on("error", () => {
           activeCallRef.current = null;
           setCallPhase("ended");
@@ -345,11 +365,10 @@ export default function PowerDialerPage() {
         );
         return;
       } catch {
-        // Fall through smoothly to REST / Preview call
+        // Smooth fallback to REST / Preview call
       }
     }
 
-    // Branch B: Server REST / Preview Fallback
     const res = await placeOutboundCall({
       toPhone: currentLead.phone,
       fromNumber: fromE164,
@@ -370,6 +389,14 @@ export default function PowerDialerPage() {
     placeOutboundCall,
     showToast,
   ]);
+
+  const handlePrimaryDialClick = () => {
+    if (preferredVoiceMethod === "personal_phone") {
+      handleStartPersonalPhoneCall();
+    } else {
+      void handleStartTwilioCall();
+    }
+  };
 
   const handleHangup = useCallback(() => {
     try {
@@ -410,6 +437,7 @@ export default function PowerDialerPage() {
     setCallNotes("");
     setDtmfSent("");
     setIsMuted(false);
+    setShowPhoneQr(false);
     if (dialQueue.length > 1) {
       setActiveDialerIndex((activeDialerIndex + 1) % dialQueue.length);
     }
@@ -427,8 +455,12 @@ export default function PowerDialerPage() {
         activeCallRef.current = null;
       }
 
+      const methodUsed =
+        callPhase === "idle" ? preferredVoiceMethod : activeCallMethod;
       const fromUsed =
-        activeFromNumber || matchedOutboundLine?.phone || "(702) 800-5963";
+        methodUsed === "personal_phone"
+          ? "My Personal Phone"
+          : activeFromNumber || matchedOutboundLine?.phone || "(702) 800-5963";
 
       logCallDisposition({
         prospectId: currentLead.id,
@@ -438,11 +470,16 @@ export default function PowerDialerPage() {
         fromNumber: fromUsed,
         outcome,
         durationSec: elapsedSec,
+        callMode: methodUsed,
         notes: callNotes.trim(),
       });
 
       if (callNotes.trim()) {
-        addProspectNote(currentLead.id, callNotes.trim(), "VOICE");
+        addProspectNote(
+          currentLead.id,
+          callNotes.trim(),
+          methodUsed === "personal_phone" ? "MY PHONE" : "VOICE"
+        );
       }
 
       if (autoAdvance) {
@@ -455,6 +492,9 @@ export default function PowerDialerPage() {
     },
     [
       currentLead,
+      callPhase,
+      preferredVoiceMethod,
+      activeCallMethod,
       activeFromNumber,
       matchedOutboundLine,
       logCallDisposition,
@@ -474,7 +514,7 @@ export default function PowerDialerPage() {
     handleRecordOutcome("Left message");
   };
 
-  // Keyboard shortcuts [1]-[4] when not typing inside textarea/input
+  // Keyboard shortcuts [1]-[4]
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
@@ -497,6 +537,7 @@ export default function PowerDialerPage() {
     activeCallRef.current = incomingCallRef.current;
     setIncomingCaller(null);
     setElapsedSec(0);
+    setActiveCallMethod("twilio");
     setCallPhase("in_call");
   };
 
@@ -515,10 +556,21 @@ export default function PowerDialerPage() {
     const repFirst = goals.repName.split(" ")[0] || "Arnold";
     if (!smsDraft.trim()) {
       setSmsDraft(
-        `Hey ${first} — ${repFirst} with ${activeNucleus.businessName}. Just tried giving ${currentLead.company} a quick ring on this local line. ${activeNucleus.ctaQuestion}`
+        `Hey ${first} — ${repFirst} with ${activeNucleus.businessName}. Just tried giving ${currentLead.company} a quick ring. ${activeNucleus.ctaQuestion}`
       );
     }
     setShowSmsBox((v) => !v);
+  };
+
+  const handleSendNativePhoneSms = () => {
+    if (!currentLead || !currentE164) return;
+    const text =
+      smsDraft.trim() ||
+      `Hey — just tried giving ${currentLead.company} a quick call!`;
+    window.location.href = `sms:${currentE164}?&body=${encodeURIComponent(text)}`;
+    addProspectNote(currentLead.id, text, "SMS (MY PHONE)");
+    showToast(`Opened native SMS on your phone ($0 credits)`);
+    setShowSmsBox(false);
   };
 
   const handleSendDirectTwilioSms = async (e: React.FormEvent) => {
@@ -553,7 +605,7 @@ export default function PowerDialerPage() {
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        showToast(data.error || "Unable to send SMS");
+        showToast(data.error || "Unable to send Twilio SMS — try My Phone SMS ($0)");
         return;
       }
 
@@ -577,9 +629,7 @@ export default function PowerDialerPage() {
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-      {/* =========================================================
-          INCOMING CALL BANNER (WHEN A PROSPECT CALLS BACK A RENTED LINE)
-          ========================================================= */}
+      {/* INCOMING CALL BANNER */}
       {incomingCaller && (
         <div className="bg-[#2DD4BF]/15 border border-[#2DD4BF] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 animate-pulse">
           <div className="flex items-center gap-3">
@@ -613,20 +663,25 @@ export default function PowerDialerPage() {
       )}
 
       {/* =========================================================
-          TOP HEADER BAR + WEBRTC HEADSET STATUS + LIST FILTER
+          TOP HEADER BAR + CARRIER MODE TOGGLE (MY PHONE $0 vs TWILIO)
           ========================================================= */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[#11151A] border border-white/8 rounded-2xl p-5">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 bg-[#11151A] border border-white/8 rounded-2xl p-5">
         <div className="space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#2DD4BF]/15 border border-[#2DD4BF]/35 text-[#2DD4BF] font-mono text-[10px] font-bold uppercase tracking-wider">
               <Headphones className="w-3 h-3" />
-              Browser WebRTC Power Dialer
+              Dual-Mode Power Dialer
             </span>
 
-            {softphoneMode === "webrtc_ready" ? (
+            {preferredVoiceMethod === "personal_phone" ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/12 border border-white/20 text-white font-mono text-[10px] font-bold">
+                <Smartphone className="w-3 h-3 text-[#2DD4BF]" />
+                My Phone Mode ($0 Credits · No Twilio or 10DLC Needed)
+              </span>
+            ) : softphoneMode === "webrtc_ready" ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[10px] font-bold">
                 <Radio className="w-3 h-3" />
-                Headset Live ({webrtcIdentity})
+                Twilio Headset Live ({webrtcIdentity})
               </span>
             ) : softphoneMode === "checking" ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/6 border border-white/10 text-slate-300 font-mono text-[10px]">
@@ -635,57 +690,89 @@ export default function PowerDialerPage() {
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 font-mono text-[10px]">
-                Server Bridge / Preview Mode · Answer-Only Dual Recording
+                Twilio Bridge / Preview · Answer-Only Dual Recording
               </span>
             )}
           </div>
 
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-            Local-Presence Power Dialer · {activeCell.name}
+            Power Dialer · {activeCell.name}
           </h1>
           <p className="text-xs text-slate-400">
-            Answer-only dual recording ($0 on unanswered rings) · Keyboard{" "}
+            Dial free from your own phone ($0 credits / zero 10DLC wait) OR via
+            Twilio Local Cell Pool · Keyboard{" "}
             <span className="font-mono text-slate-200">[1]–[4]</span> instant
-            dispositions ·{" "}
-            <Link
-              href="/settings"
-              className="text-[#2DD4BF] hover:underline font-semibold"
-            >
-              Rent Local Area-Code Cells →
-            </Link>
+            dispositions
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* CARRIER TOGGLE: CALL VIA MY PHONE ($0) vs TWILIO */}
+          <div className="inline-flex items-center rounded-xl bg-[#0B0D10] border border-white/12 p-1">
+            <button
+              type="button"
+              onClick={() => setPreferredVoiceMethod("personal_phone")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
+                preferredVoiceMethod === "personal_phone"
+                  ? "bg-white text-[#0B0D10]"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Call via My Phone ($0)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPreferredVoiceMethod("twilio")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
+                preferredVoiceMethod === "twilio"
+                  ? "bg-[#2DD4BF] text-[#0B0D10]"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              <span>Twilio Softphone</span>
+            </button>
+          </div>
+
           <select
             value={selectedListFilter}
             onChange={(e) => {
               setSelectedListFilter(e.target.value);
               setActiveDialerIndex(0);
             }}
-            className="bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF]"
+            className="bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF] max-w-56"
           >
-            {listOptions.map((list) => (
+            <option value="All">
+              All Dialable Leads ({dialQueue.length})
+            </option>
+            {availableLists.masterLists.map((list) => (
               <option key={list} value={list}>
-                {list === "All"
-                  ? `All Dialable Leads (${dialQueue.length})`
-                  : `Segment: ${list}`}
+                List: {list}
+              </option>
+            ))}
+            {availableLists.channelSubLists.map((sub) => (
+              <option key={sub} value={sub}>
+                {sub}
               </option>
             ))}
           </select>
 
-          <select
-            value={preferredLineId}
-            onChange={(e) => setPreferredLineId(e.target.value)}
-            className="bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF]"
-          >
-            <option value="auto">Auto Local-Presence Caller ID</option>
-            {poolNumbers.map((n) => (
-              <option key={n.id} value={n.id}>
-                {n.phone} ({n.dialsToday}/{n.dailyCap} today)
-              </option>
-            ))}
-          </select>
+          {preferredVoiceMethod === "twilio" && (
+            <select
+              value={preferredLineId}
+              onChange={(e) => setPreferredLineId(e.target.value)}
+              className="bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF]"
+            >
+              <option value="auto">Auto Local-Presence Caller ID</option>
+              {poolNumbers.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.phone} ({n.dialsToday}/{n.dailyCap} today)
+                </option>
+              ))}
+            </select>
+          )}
 
           <label className="inline-flex items-center gap-2 bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-300 cursor-pointer">
             <input
@@ -699,9 +786,7 @@ export default function PowerDialerPage() {
         </div>
       </div>
 
-      {/* =========================================================
-          MAIN 12-COL SOFTPHONE + LIVE NUCLEUS SCRIPT WORKBENCH
-          ========================================================= */}
+      {/* MAIN 12-COL SOFTPHONE + LIVE NUCLEUS SCRIPT WORKBENCH */}
       {!currentLead ? (
         <div className="bg-[#11151A] border border-white/8 rounded-2xl p-14 text-center space-y-3">
           <p className="text-base font-bold text-white">
@@ -720,7 +805,7 @@ export default function PowerDialerPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* LEFT 7 COLS: SOFTPHONE CONSOLE + KEYPAD + DISPOSITIONS */}
+          {/* LEFT 7 COLS: CONSOLE + KEYPAD + DISPOSITIONS */}
           <div className="lg:col-span-7 space-y-5">
             <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 sm:p-6 space-y-5">
               {/* Lead Identity Strip */}
@@ -731,7 +816,10 @@ export default function PowerDialerPage() {
                       #{safeIdx + 1} / {dialQueue.length}
                     </span>
                     <h2 className="text-xl font-bold text-white">
-                      {currentLead.name}
+                      {currentLead.company &&
+                      currentLead.company !== "Imported Lead"
+                        ? currentLead.company
+                        : currentLead.name}
                     </h2>
                     <span className="px-2 py-0.5 rounded-full bg-white/6 border border-white/10 font-mono text-[10px] uppercase text-slate-300">
                       {currentLead.lineType}
@@ -739,7 +827,7 @@ export default function PowerDialerPage() {
                     </span>
                   </div>
                   <p className="text-xs text-slate-400">
-                    {currentLead.company} ·{" "}
+                    {currentLead.name} ·{" "}
                     <span className="font-mono text-white font-semibold">
                       {currentLead.phone}
                     </span>{" "}
@@ -754,7 +842,7 @@ export default function PowerDialerPage() {
                     className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/12 text-white text-xs font-semibold px-3 py-2 rounded-xl cursor-pointer"
                   >
                     <FileText className="w-3.5 h-3.5 text-[#2DD4BF]" />
-                    <span>Lead Card &amp; Vault</span>
+                    <span>Unicorn Card</span>
                   </button>
 
                   <div className="inline-flex items-center rounded-xl border border-white/10 bg-[#0B0D10] p-0.5">
@@ -784,7 +872,7 @@ export default function PowerDialerPage() {
                 </div>
               </div>
 
-              {/* Active Softphone Telemetry Box */}
+              {/* Active Dialer Telemetry + Both Call Options */}
               <div className="bg-[#0B0D10] border border-white/10 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
@@ -800,13 +888,17 @@ export default function PowerDialerPage() {
                     />
                     <span className="font-mono text-xs font-bold uppercase tracking-wider text-slate-300">
                       {callPhase === "idle"
-                        ? "Ready to Dial"
+                        ? preferredVoiceMethod === "personal_phone"
+                          ? "Ready · Personal Phone ($0)"
+                          : "Ready · Twilio Local Pool"
                         : callPhase === "connecting"
                           ? "Bridging Headset..."
                           : callPhase === "ringing"
                             ? "Ringing Prospect..."
                             : callPhase === "in_call"
-                              ? "Live Dual-Channel Audio"
+                              ? activeCallMethod === "personal_phone"
+                                ? "Dialing on Your Phone"
+                                : "Live Dual-Channel Audio"
                               : "Call Ended — Log Disposition"}
                     </span>
                   </div>
@@ -814,55 +906,120 @@ export default function PowerDialerPage() {
                     {formatClock(elapsedSec)}
                   </div>
                   <div className="text-[11px] font-mono text-slate-400">
-                    Outbound Caller ID:{" "}
+                    Line:{" "}
                     <span className="text-[#2DD4BF]">
-                      {activeFromNumber ||
-                        matchedOutboundLine?.phone ||
-                        "(702) 800-5963"}
+                      {preferredVoiceMethod === "personal_phone"
+                        ? "My Personal Phone / SIM ($0 Credits)"
+                        : activeFromNumber ||
+                          matchedOutboundLine?.phone ||
+                          "(702) 800-5963"}
                     </span>
                     {dtmfSent ? ` · DTMF: ${dtmfSent}` : ""}
                   </div>
                 </div>
 
-                {/* Primary Softphone Controls */}
+                {/* Primary Controls: Both Options Accessible Immediately */}
                 <div className="flex flex-wrap items-center gap-2">
                   {callPhase === "idle" || callPhase === "ended" ? (
-                    <button
-                      type="button"
-                      onClick={handleStartCall}
-                      className="inline-flex items-center gap-2 bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold text-sm px-6 py-3 rounded-xl shadow-lg cursor-pointer"
-                    >
-                      <Phone className="w-4 h-4" />
-                      <span>Dial Now</span>
-                    </button>
-                  ) : (
                     <>
+                      {/* Primary button follows selected mode */}
                       <button
                         type="button"
-                        onClick={handleToggleMute}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
-                          isMuted
-                            ? "bg-amber-500/20 border-amber-500/45 text-amber-300"
-                            : "bg-[#11151A] border-white/12 text-white hover:bg-[#1A2027]"
+                        onClick={handlePrimaryDialClick}
+                        className={`inline-flex items-center gap-2 font-extrabold text-sm px-5 py-3 rounded-xl shadow-lg cursor-pointer ${
+                          preferredVoiceMethod === "personal_phone"
+                            ? "bg-white hover:bg-slate-100 text-[#0B0D10]"
+                            : "bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10]"
                         }`}
                       >
-                        {isMuted ? (
-                          <MicOff className="w-4 h-4" />
+                        {preferredVoiceMethod === "personal_phone" ? (
+                          <>
+                            <Smartphone className="w-4 h-4" />
+                            <span>Call via My Phone ($0)</span>
+                          </>
                         ) : (
-                          <Mic className="w-4 h-4 text-[#2DD4BF]" />
+                          <>
+                            <Phone className="w-4 h-4" />
+                            <span>Dial via Twilio</span>
+                          </>
                         )}
-                        <span>{isMuted ? "Muted" : "Mute"}</span>
                       </button>
 
+                      {/* Secondary quick button for the alternate method */}
                       <button
                         type="button"
-                        onClick={handleVoicemailDrop}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-xs font-bold cursor-pointer"
-                        title="Drop pre-recorded voicemail & advance"
+                        onClick={() =>
+                          preferredVoiceMethod === "personal_phone"
+                            ? void handleStartTwilioCall()
+                            : handleStartPersonalPhoneCall()
+                        }
+                        title={
+                          preferredVoiceMethod === "personal_phone"
+                            ? "Place this call via Twilio instead"
+                            : "Place this call via your personal phone ($0) instead"
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-3 rounded-xl bg-[#11151A] hover:bg-[#1A2027] border border-white/12 text-xs font-bold text-slate-200 cursor-pointer"
                       >
-                        <Voicemail className="w-4 h-4" />
-                        <span>VM Drop</span>
+                        {preferredVoiceMethod === "personal_phone" ? (
+                          <>
+                            <Headphones className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                            <span>Twilio</span>
+                          </>
+                        ) : (
+                          <>
+                            <Smartphone className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                            <span>My Phone ($0)</span>
+                          </>
+                        )}
                       </button>
+
+                      {currentE164 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowPhoneQr((v) => !v)}
+                          title="On a Windows/Desktop PC? Scan QR with your phone camera to call from your personal SIM"
+                          className={`p-3 rounded-xl border cursor-pointer ${
+                            showPhoneQr
+                              ? "bg-[#2DD4BF]/20 border-[#2DD4BF] text-[#2DD4BF]"
+                              : "bg-[#11151A] hover:bg-[#1A2027] border-white/12 text-slate-300"
+                          }`}
+                        >
+                          <QrCode className="w-4 h-4" />
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {activeCallMethod === "twilio" && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={handleToggleMute}
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                              isMuted
+                                ? "bg-amber-500/20 border-amber-500/45 text-amber-300"
+                                : "bg-[#11151A] border-white/12 text-white hover:bg-[#1A2027]"
+                            }`}
+                          >
+                            {isMuted ? (
+                              <MicOff className="w-4 h-4" />
+                            ) : (
+                              <Mic className="w-4 h-4 text-[#2DD4BF]" />
+                            )}
+                            <span>{isMuted ? "Muted" : "Mute"}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleVoicemailDrop}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-xs font-bold cursor-pointer"
+                            title="Drop pre-recorded voicemail & advance"
+                          >
+                            <Voicemail className="w-4 h-4" />
+                            <span>VM Drop</span>
+                          </button>
+                        </>
+                      )}
 
                       <button
                         type="button"
@@ -870,7 +1027,11 @@ export default function PowerDialerPage() {
                         className="inline-flex items-center gap-1.5 bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs px-4 py-2.5 rounded-xl cursor-pointer"
                       >
                         <PhoneOff className="w-4 h-4" />
-                        <span>Hang Up</span>
+                        <span>
+                          {activeCallMethod === "personal_phone"
+                            ? "End Timer"
+                            : "Hang Up"}
+                        </span>
                       </button>
                     </>
                   )}
@@ -885,6 +1046,31 @@ export default function PowerDialerPage() {
                   </button>
                 </div>
               </div>
+
+              {/* Desktop → Mobile SIM QR Handoff */}
+              {showPhoneQr && currentE164 && (
+                <div className="bg-[#0B0D10] border border-[#2DD4BF]/35 rounded-2xl p-4 flex items-center gap-4">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=116x116&data=${encodeURIComponent(
+                      `tel:${currentE164}`
+                    )}`}
+                    alt={`Scan to call ${currentLead.phone}`}
+                    className="w-20 h-20 rounded-xl bg-white p-1.5 shrink-0"
+                  />
+                  <div className="space-y-1 text-xs">
+                    <p className="font-bold text-white">
+                      Scan with your phone camera to dial {currentLead.phone}{" "}
+                      from your personal SIM ($0 credits)
+                    </p>
+                    <p className="text-slate-400">
+                      Press <strong className="text-white">[1]–[4]</strong>{" "}
+                      below right after the call to log your disposition and
+                      advance automatically!
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {/* Collapsible DTMF Keypad */}
               {showKeypad && (
@@ -912,9 +1098,9 @@ export default function PowerDialerPage() {
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Live Call Notes (Auto-Syncs to Supabase Lead Card)
+                    Live Call Notes (Auto-Syncs to Unicorn Lead Card)
                   </label>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-3">
                     {currentLead.lineType !== "landline" && (
                       <button
                         type="button"
@@ -922,13 +1108,15 @@ export default function PowerDialerPage() {
                         className="inline-flex items-center gap-1 text-xs font-semibold text-[#2DD4BF] hover:underline cursor-pointer"
                       >
                         <MessageSquare className="w-3.5 h-3.5" />
-                        <span>1-Click Twilio SMS</span>
+                        <span>Quick SMS (My Phone $0 or Twilio)</span>
                       </button>
                     )}
 
                     <button
                       type="button"
-                      onClick={() => router.push("/blitz")}
+                      onClick={() =>
+                        router.push(`/blitz?leadId=${currentLead.id}`)
+                      }
                       className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300 hover:underline cursor-pointer"
                     >
                       <Zap className="w-3.5 h-3.5" />
@@ -941,12 +1129,12 @@ export default function PowerDialerPage() {
                   rows={3}
                   value={callNotes}
                   onChange={(e) => setCallNotes(e.target.value)}
-                  placeholder={`Type live discovery notes for ${currentLead.name} (budget, timeline, roof/ad volume, objections)...`}
+                  placeholder={`Type live discovery notes for ${currentLead.name} (budget, timeline, objections)...`}
                   className="w-full bg-[#0B0D10] border border-white/10 rounded-xl p-3 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF]"
                 />
               </div>
 
-              {/* Collapsible 1-Click Direct Twilio SMS Box */}
+              {/* Collapsible 1-Click SMS Box (Supports BOTH My Phone $0 AND Twilio!) */}
               {showSmsBox && (
                 <form
                   onSubmit={handleSendDirectTwilioSms}
@@ -954,7 +1142,7 @@ export default function PowerDialerPage() {
                 >
                   <div className="flex items-center justify-between text-[11px] font-mono">
                     <span className="text-[#2DD4BF] font-bold uppercase">
-                      Direct Twilio SMS → {currentLead.phone}
+                      Instant Follow-Up SMS → {currentLead.phone}
                     </span>
                     <span className="text-slate-400">
                       {smsDraft.length}/160 chars
@@ -966,13 +1154,22 @@ export default function PowerDialerPage() {
                     onChange={(e) => setSmsDraft(e.target.value)}
                     className="w-full bg-[#11151A] border border-white/10 rounded-xl p-2.5 text-xs text-white outline-none focus:border-[#2DD4BF]"
                   />
-                  <div className="flex justify-end gap-2">
+                  <div className="flex flex-wrap justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setShowSmsBox(false)}
                       className="px-3 py-1.5 text-xs text-slate-400 hover:text-white cursor-pointer"
                     >
                       Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSendNativePhoneSms}
+                      className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-100 text-[#0B0D10] font-extrabold text-xs px-3.5 py-1.5 rounded-lg cursor-pointer"
+                    >
+                      <Smartphone className="w-3.5 h-3.5" />
+                      <span>Send via My Phone ($0)</span>
+                      <ExternalLink className="w-3 h-3" />
                     </button>
                     <button
                       type="submit"
@@ -984,7 +1181,7 @@ export default function PowerDialerPage() {
                       ) : (
                         <Send className="w-3.5 h-3.5" />
                       )}
-                      <span>Send SMS Now</span>
+                      <span>Send via Twilio</span>
                     </button>
                   </div>
                 </form>
@@ -1040,7 +1237,6 @@ export default function PowerDialerPage() {
 
           {/* RIGHT 5 COLS: LIVE OFFER NUCLEUS VOICE PLAYBOOK + UPCOMING QUEUE */}
           <div className="lg:col-span-5 space-y-5">
-            {/* Dynamic Offer Nucleus Call Script */}
             <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
@@ -1144,8 +1340,12 @@ export default function PowerDialerPage() {
                       }`}
                     >
                       <div className="truncate pr-2">
-                        <span className="font-semibold">{item.name}</span>{" "}
-                        <span className="text-slate-500">· {item.company}</span>
+                        <span className="font-semibold">
+                          {item.company && item.company !== "Imported Lead"
+                            ? item.company
+                            : item.name}
+                        </span>{" "}
+                        <span className="text-slate-500">· {item.name}</span>
                       </div>
                       <span className="font-mono text-[10px] text-slate-400 shrink-0">
                         {item.phone}
@@ -1158,7 +1358,9 @@ export default function PowerDialerPage() {
               <div className="pt-1 flex items-center justify-between text-[10px] font-mono text-slate-500">
                 <span className="inline-flex items-center gap-1">
                   <ShieldCheck className="w-3 h-3 text-[#2DD4BF]" />
-                  Local Presence Rotation Active
+                  {preferredVoiceMethod === "personal_phone"
+                    ? "Personal Phone ($0) Active"
+                    : "Local Presence Rotation Active"}
                 </span>
                 <span className="inline-flex items-center gap-1 text-[#2DD4BF]">
                   <CheckCircle2 className="w-3 h-3" />

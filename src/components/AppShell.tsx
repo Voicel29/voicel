@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -13,19 +13,15 @@ import {
   Check,
   ChevronDown,
   ExternalLink,
-  FileText,
   Home,
   Layers,
   Loader2,
   LogOut,
-  Paperclip,
   Phone,
   PhoneCall,
   Plus,
-  Send,
   Settings,
-  Trash2,
-  Upload,
+  Smartphone,
   Users,
   Wallet,
   X,
@@ -33,6 +29,7 @@ import {
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
+import LeadDetailDrawer from "@/components/LeadDetailDrawer";
 
 const WORKSPACE_NAV = [
   { href: "/dashboard", label: "Command", icon: Home },
@@ -47,7 +44,20 @@ const WORKSPACE_NAV = [
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
-const KEYPAD_DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
+const KEYPAD_DIGITS = [
+  "1",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6",
+  "7",
+  "8",
+  "9",
+  "*",
+  "0",
+  "#",
+];
 
 function VoicelBrandMark({ className = "w-7 h-7" }: { className?: string }) {
   const [imgFailed, setImgFailed] = useState(false);
@@ -95,17 +105,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     openDialModal,
     closeDialModal,
     placeOutboundCall,
+    launchPersonalPhoneCall,
     newCampaignModalOpen,
     setNewCampaignModalOpen,
     createCampaign,
     poolNumbers,
-    allProspects,
-    activeLeadDrawerId,
-    setActiveLeadDrawerId,
-    updateProspect,
-    addProspectNote,
-    uploadProspectFile,
-    removeProspectAttachment,
     toastMessage,
     showToast,
   } = useVoicel();
@@ -126,17 +130,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [campVmDrop, setCampVmDrop] = useState(true);
   const [campAiBypass, setCampAiBypass] = useState(true);
 
-  // Slide-over Lead Card Drawer state
-  const [noteDraft, setNoteDraft] = useState("");
-  const [isUploadingVault, setIsUploadingVault] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
   const isLiveAccount = Boolean(userEmail || isCloudSynced);
   const effectiveDialInput = keypadNumber || dialModalNumber;
-
-  const activeDrawerLead = activeLeadDrawerId
-    ? allProspects.find((p) => p.id === activeLeadDrawerId) || null
-    : null;
 
   const houseCell =
     clientCells.find((c) => c.type === "house") || clientCells[0];
@@ -177,6 +172,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const handleQuickKeypadPersonalPhone = () => {
+    const target = effectiveDialInput.trim();
+    if (!target) return;
+    launchPersonalPhoneCall({ phone: target });
+    setKeypadNumber("");
+    closeDialModal();
+  };
+
   const handleCreateCampaign = (e: React.FormEvent) => {
     e.preventDefault();
     if (!campName.trim()) return;
@@ -191,35 +194,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setNewCampaignModalOpen(false);
   };
 
-  const handleSaveDrawerNote = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeDrawerLead || !noteDraft.trim()) return;
-    addProspectNote(activeDrawerLead.id, noteDraft.trim(), "NOTE");
-    setNoteDraft("");
-  };
-
-  const handleVaultFilePick = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file || !activeDrawerLead) return;
-    setIsUploadingVault(true);
-    try {
-      await uploadProspectFile(activeDrawerLead.id, file);
-    } finally {
-      setIsUploadingVault(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-    }
-  };
-
   return (
     <div className="min-h-screen bg-[#0B0D10] text-white flex flex-col">
-      {/* =========================================================
-          AGENCY CLIENT CELL CONTEXT BAR (ONLY WHEN INSIDE A CLIENT SUB-CELL)
-          ========================================================= */}
+      {/* AGENCY CLIENT CELL CONTEXT BAR */}
       {isViewingClientCell && houseCell && (
         <div
-          className="border-b border-white/10 px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2"
+          className="border-b border-white/10 px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0"
           style={{
             backgroundColor: `${activeCell.accentHex}14`,
           }}
@@ -247,13 +227,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* =========================================================
-          STICKY TOP WORKSPACE BAR (NO TOP MESSAGE BAR CLUTTER):
-          - Live Account: Pinned Voicel Logo + Cell Switcher | Scrollable Nav | Wallet + Dial + Log out
-          - Demo Visitor Only: Subtle "Exit Demo" & "Sign In" on right
-          ========================================================= */}
-      <header className="sticky top-0 z-40 h-15 bg-[#0B0D10]/95 backdrop-blur-md border-b border-white/10 px-3 sm:px-5 flex items-center gap-3">
-        {/* 1. STATIONARY LEFT ZONE (shrink-0 — NEVER SCROLLS) */}
+      {/* STICKY TOP WORKSPACE BAR */}
+      <header className="sticky top-0 z-40 h-15 bg-[#0B0D10]/95 backdrop-blur-md border-b border-white/10 px-3 sm:px-5 flex items-center gap-3 shrink-0">
+        {/* 1. STATIONARY LEFT ZONE */}
         <div className="flex items-center gap-2.5 shrink-0 pr-2.5 border-r border-white/10">
           <Link
             href="/dashboard"
@@ -381,7 +357,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* 3. STATIONARY RIGHT ACTION ZONE */}
         <div className="flex items-center gap-2 shrink-0 pl-2 border-l border-white/10">
-          {/* Live Usage Wallet Badge */}
           <Link
             href="/settings"
             title="Manage Stripe Billing & Usage Wallet"
@@ -391,7 +366,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span className="tabular-nums">${wallet.balanceUsd.toFixed(2)}</span>
           </Link>
 
-          {/* Quick Dial Keypad Trigger */}
           <button
             type="button"
             onClick={() => openDialModal("")}
@@ -402,7 +376,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span className="hidden lg:inline">Dial</span>
           </button>
 
-          {/* + Campaign Trigger */}
           <button
             type="button"
             onClick={() => setNewCampaignModalOpen(true)}
@@ -414,7 +387,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
 
           {isLiveAccount ? (
-            /* REAL SIGNED-IN OPERATOR: Clean Log out button ONLY */
             <button
               type="button"
               disabled={isLoggingOut}
@@ -430,7 +402,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <span className="hidden sm:inline">Log out</span>
             </button>
           ) : (
-            /* DEMO VISITOR ONLY (NOT SIGNED IN): Sign In + Exit Demo back to "/" */
             <>
               <Link
                 href="/login"
@@ -451,14 +422,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      {/* =========================================================
-          MAIN PAGE CONTENT
-          ========================================================= */}
-      <main className="flex-1">{children}</main>
+      {/* MAIN PAGE CONTENT */}
+      <main className="flex-1 min-h-0 flex flex-col">{children}</main>
 
-      {/* =========================================================
-          FLOATING QUICK DIAL KEYPAD MODAL
-          ========================================================= */}
+      {/* FLOATING QUICK DIAL KEYPAD MODAL (TWILIO + MY PHONE $0) */}
       {dialModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-2xl border border-white/12 bg-[#11151A] p-5 space-y-4 shadow-2xl">
@@ -502,26 +469,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 ))}
               </div>
 
-              <button
-                type="submit"
-                disabled={isDialingKeypad || !effectiveDialInput.trim()}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-50 py-3 font-extrabold text-xs text-[#0B0D10] cursor-pointer"
-              >
-                {isDialingKeypad ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Phone className="w-4 h-4" />
-                )}
-                <span>Call via Local Cell Pool</span>
-              </button>
+              <div className="grid grid-cols-1 gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={!effectiveDialInput.trim()}
+                  onClick={handleQuickKeypadPersonalPhone}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-50 py-2.5 font-extrabold text-xs text-[#0B0D10] cursor-pointer"
+                >
+                  <Smartphone className="w-4 h-4" />
+                  <span>Call via My Phone ($0 Credits · No 10DLC)</span>
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={isDialingKeypad || !effectiveDialInput.trim()}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-50 py-2.5 font-extrabold text-xs text-[#0B0D10] cursor-pointer"
+                >
+                  {isDialingKeypad ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Phone className="w-4 h-4" />
+                  )}
+                  <span>Call via Twilio Local Cell Pool</span>
+                </button>
+              </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* =========================================================
-          + NEW CAMPAIGN MODAL
-          ========================================================= */}
+      {/* + NEW CAMPAIGN MODAL */}
       {newCampaignModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
           <form
@@ -630,198 +607,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* =========================================================
-          SLIDE-OVER LEAD CARD & 25 MB CLOUD FILE VAULT DRAWER
-          ========================================================= */}
-      {activeDrawerLead && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex justify-end">
-          <div className="w-full max-w-lg bg-[#11151A] border-l border-white/12 h-full overflow-y-auto p-5 sm:p-6 space-y-5">
-            <div className="flex items-start justify-between gap-3 pb-4 border-b border-white/10">
-              <div>
-                <span className="font-mono text-[10px] uppercase tracking-wider text-[#2DD4BF]">
-                  Living Lead Card · {activeDrawerLead.lineType}
-                </span>
-                <h2 className="text-lg font-bold text-white mt-0.5">
-                  {activeDrawerLead.name}
-                </h2>
-                <p className="text-xs text-slate-400">
-                  {activeDrawerLead.company} ·{" "}
-                  <span className="font-mono text-slate-200">
-                    {activeDrawerLead.phone}
-                  </span>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveLeadDrawerId(null)}
-                className="p-1.5 rounded-lg bg-[#0B0D10] text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {/* FULL UNICORN LIVING LEAD CARD DRAWER */}
+      <LeadDetailDrawer />
 
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <div>
-                <label className="block font-mono text-[10px] uppercase text-slate-400 mb-1">
-                  Email
-                </label>
-                <input
-                  type="email"
-                  value={activeDrawerLead.email || ""}
-                  onChange={(e) =>
-                    updateProspect(activeDrawerLead.id, {
-                      email: e.target.value,
-                    })
-                  }
-                  placeholder="owner@company.com"
-                  className="w-full rounded-xl border border-white/10 bg-[#0B0D10] px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
-                />
-              </div>
-              <div>
-                <label className="block font-mono text-[10px] uppercase text-slate-400 mb-1">
-                  Instagram Handle
-                </label>
-                <input
-                  type="text"
-                  value={activeDrawerLead.socials?.instagram || ""}
-                  onChange={(e) =>
-                    updateProspect(activeDrawerLead.id, {
-                      socials: {
-                        ...activeDrawerLead.socials,
-                        instagram: e.target.value,
-                      },
-                    })
-                  }
-                  placeholder="@handle"
-                  className="w-full rounded-xl border border-white/10 bg-[#0B0D10] px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
-                />
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-[#0B0D10] p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase text-[#2DD4BF]">
-                  <Paperclip className="w-3.5 h-3.5" />
-                  25 MB Cloud File Vault (
-                  {(activeDrawerLead.attachments || []).length})
-                </span>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  onChange={handleVaultFilePick}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={isUploadingVault}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-50 px-2.5 py-1 text-[11px] font-extrabold text-[#0B0D10] cursor-pointer"
-                >
-                  {isUploadingVault ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                  ) : (
-                    <Upload className="w-3 h-3" />
-                  )}
-                  <span>Upload File</span>
-                </button>
-              </div>
-
-              {(activeDrawerLead.attachments || []).length === 0 ? (
-                <p className="text-xs text-slate-500">
-                  Attach roof/solar audits, proposals, contracts, or screenshots
-                  up to 25 MB.
-                </p>
-              ) : (
-                <div className="space-y-1.5">
-                  {(activeDrawerLead.attachments || []).map((att) => (
-                    <div
-                      key={att.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-white/8 bg-[#11151A] px-3 py-2 text-xs"
-                    >
-                      <div className="min-w-0 truncate">
-                        {att.dataUrl ? (
-                          <a
-                            href={att.dataUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-semibold text-[#2DD4BF] hover:underline truncate block"
-                          >
-                            {att.name}
-                          </a>
-                        ) : (
-                          <span className="font-semibold text-white truncate block">
-                            {att.name}
-                          </span>
-                        )}
-                        <span className="font-mono text-[10px] text-slate-400">
-                          {att.typeLabel} · {att.sizeLabel} · {att.uploadedAt}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          removeProspectAttachment(activeDrawerLead.id, att.id)
-                        }
-                        className="text-slate-500 hover:text-rose-400 shrink-0 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-3">
-              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase text-white">
-                <FileText className="w-3.5 h-3.5 text-[#2DD4BF]" />
-                Timestamped Touch &amp; Call Notes
-              </span>
-
-              <form onSubmit={handleSaveDrawerNote} className="flex gap-2">
-                <input
-                  type="text"
-                  value={noteDraft}
-                  onChange={(e) => setNoteDraft(e.target.value)}
-                  placeholder="Add a note to this Lead Card..."
-                  className="flex-1 rounded-xl border border-white/10 bg-[#0B0D10] px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
-                />
-                <button
-                  type="submit"
-                  disabled={!noteDraft.trim()}
-                  className="inline-flex items-center gap-1 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-40 px-3.5 py-2 text-xs font-extrabold text-[#0B0D10] cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Save</span>
-                </button>
-              </form>
-
-              <div className="space-y-2">
-                {(activeDrawerLead.noteHistory || []).map((n) => (
-                  <div
-                    key={n.id}
-                    className="rounded-xl border border-white/8 bg-[#0B0D10] p-3 text-xs space-y-1"
-                  >
-                    <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
-                      <span className="text-[#2DD4BF] font-bold uppercase">
-                        {n.channel} · {n.author}
-                      </span>
-                      <span>{n.createdAt}</span>
-                    </div>
-                    <p className="text-slate-200 whitespace-pre-line">
-                      {n.text}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================
-          GLOBAL TOAST NOTIFICATION
-          ========================================================= */}
+      {/* GLOBAL TOAST NOTIFICATION */}
       {toastMessage && (
         <div className="fixed bottom-5 right-5 z-50 rounded-xl border border-[#2DD4BF]/45 bg-[#11151A] px-4 py-3 shadow-2xl flex items-center gap-2.5 text-xs font-semibold text-white">
           <span className="w-2 h-2 rounded-full bg-[#2DD4BF]" />

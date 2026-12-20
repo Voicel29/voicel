@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   Zap,
   Sparkles,
@@ -16,7 +17,10 @@ import {
   ShieldCheck,
   FileText,
   Phone,
+  PhoneCall,
+  Smartphone,
   Mail,
+  Globe,
   MessageSquare,
   ExternalLink,
   Loader2,
@@ -24,7 +28,13 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { useVoicel, type CookedMessageResult } from "@/context/VoicelContext";
-import type { BlitzChannel, BlitzStage, BlitzAngle, Prospect } from "@/lib/types";
+import type {
+  BlitzChannel,
+  BlitzStage,
+  BlitzAngle,
+  CallOutcome,
+  Prospect,
+} from "@/lib/types";
 
 const CHANNELS: Array<{
   id: BlitzChannel;
@@ -36,7 +46,7 @@ const CHANNELS: Array<{
     id: "sms",
     label: "Direct SMS",
     short: "SMS",
-    hint: "Mobile-Verified Only",
+    hint: "My Phone ($0) or Twilio",
   },
   {
     id: "whatsapp",
@@ -83,6 +93,23 @@ const ANGLES: Array<{ id: BlitzAngle; label: string }> = [
   { id: "direct_ask", label: "Direct Ask" },
 ];
 
+const QUICK_BLITZ_CALL_OUTCOMES: CallOutcome[] = [
+  "Meeting booked",
+  "Interested",
+  "Call back",
+  "Left message",
+  "No answer",
+];
+
+const VALID_CHANNELS: BlitzChannel[] = [
+  "sms",
+  "whatsapp",
+  "instagram",
+  "facebook",
+  "tiktok",
+  "email",
+];
+
 function isLeadEligibleForChannel(lead: Prospect, ch: BlitzChannel): boolean {
   if (ch === "sms") {
     return (
@@ -109,9 +136,22 @@ function isLeadEligibleForChannel(lead: Prospect, ch: BlitzChannel): boolean {
   return true;
 }
 
-export default function BlitzStudioPage() {
+function matchesSelectedList(lead: Prospect, listFilter: string): boolean {
+  if (!listFilter || listFilter === "All") return true;
+  if (lead.listName === listFilter) return true;
+  return (
+    Array.isArray(lead.channelLists) && lead.channelLists.includes(listFilter)
+  );
+}
+
+function BlitzStudioInner() {
+  const searchParams = useSearchParams();
+
   const {
     prospects,
+    availableLists,
+    selectedListFilter,
+    setSelectedListFilter,
     activeCell,
     activeNucleus,
     socialGuards,
@@ -120,21 +160,43 @@ export default function BlitzStudioPage() {
     cookBlitzMessageLive,
     batchCookBlitzMessages,
     logBlitzTouch,
+    logDirectChannelLaunch,
+    placeOutboundCall,
+    launchPersonalPhoneCall,
+    logCallDisposition,
     pickNextSmsDevice,
     setActiveLeadDrawerId,
     resetSocialGuardCounts,
     showToast,
   } = useVoicel();
 
-  const [channel, setChannel] = useState<BlitzChannel>("sms");
+  const urlChannel = searchParams.get("channel") as BlitzChannel | null;
+  const urlList = searchParams.get("list");
+  const urlLeadId = searchParams.get("leadId");
+
+  const [channel, setChannel] = useState<BlitzChannel>(() =>
+    urlChannel && VALID_CHANNELS.includes(urlChannel) ? urlChannel : "sms"
+  );
   const [stage, setStage] = useState<BlitzStage>("opener");
   const [angle, setAngle] = useState<BlitzAngle>("curiosity");
-  const [selectedList, setSelectedList] = useState<string>("All");
-  const [eligibleOnly, setEligibleOnly] = useState<boolean>(true);
-  const [leadIdx, setLeadIdx] = useState<number>(0);
+  const [selectedList, setSelectedList] = useState<string>(() =>
+    urlLeadId ? "All" : urlList || selectedListFilter || "All"
+  );
+  const [eligibleOnly, setEligibleOnly] = useState<boolean>(() =>
+    urlLeadId ? false : true
+  );
+  const [leadIdx, setLeadIdx] = useState<number>(() => {
+    if (!urlLeadId) return 0;
+    const foundIdx = prospects.findIndex(
+      (p) =>
+        p.status !== "Do not call" &&
+        p.status !== "Bad number" &&
+        p.id === urlLeadId
+    );
+    return foundIdx >= 0 ? foundIdx : 0;
+  });
   const [variationSeed, setVariationSeed] = useState<number>(0);
 
-  // Keyed cache for Gemini 3.8 Flash live/batch cooked results + manual inline edits
   const [aiCache, setAiCache] = useState<Record<string, CookedMessageResult>>(
     {}
   );
@@ -144,21 +206,18 @@ export default function BlitzStudioPage() {
 
   const [isCookingSingle, setIsCookingSingle] = useState(false);
   const [isBatchCooking, setIsBatchCooking] = useState(false);
+  const [isDialingTwilio, setIsDialingTwilio] = useState(false);
   const [copied, setCopied] = useState(false);
   const [showQr, setShowQr] = useState(false);
-
-  const listNames = useMemo(() => {
-    const names = new Set<string>(["All"]);
-    for (const p of prospects) {
-      if (p.listName) names.add(p.listName);
-    }
-    return Array.from(names);
-  }, [prospects]);
+  const [showCallQr, setShowCallQr] = useState(false);
+  const [activeCallOutcomeBar, setActiveCallOutcomeBar] = useState<
+    "personal_phone" | "twilio" | null
+  >(null);
 
   const queue = useMemo(() => {
     return prospects.filter((p) => {
       if (p.status === "Do not call" || p.status === "Bad number") return false;
-      if (selectedList !== "All" && p.listName !== selectedList) return false;
+      if (!matchesSelectedList(p, selectedList)) return false;
       if (eligibleOnly && !isLeadEligibleForChannel(p, channel)) return false;
       return true;
     });
@@ -166,6 +225,14 @@ export default function BlitzStudioPage() {
 
   const safeIdx = queue.length > 0 ? leadIdx % queue.length : 0;
   const activeLead = queue[safeIdx] || null;
+
+  const activePhoneDigits = (activeLead?.phone || "").replace(/\D/g, "");
+  const activeE164 =
+    activePhoneDigits.length === 10
+      ? `+1${activePhoneDigits}`
+      : activePhoneDigits
+        ? `+${activePhoneDigits}`
+        : "";
 
   const cacheKey = activeLead
     ? `${activeLead.id}::${channel}::${stage}::${angle}::${variationSeed}`
@@ -205,13 +272,12 @@ export default function BlitzStudioPage() {
 
   const nextSimDevice = useMemo(() => pickNextSmsDevice(), [pickNextSmsDevice]);
 
-  // Rebuild launch URL dynamically if rep edited text inline
   const finalLaunchUrl = useMemo(() => {
     if (!activeLead) return "#";
     const digits = (activeLead.phone || "").replace(/\D/g, "");
     if (channel === "sms") {
       return digits
-        ? `sms:${digits}?body=${encodeURIComponent(displayBody)}`
+        ? `sms:${digits}?&body=${encodeURIComponent(displayBody)}`
         : "#";
     }
     if (channel === "whatsapp") {
@@ -230,6 +296,70 @@ export default function BlitzStudioPage() {
     }
     return baseCooked.launchUrl;
   }, [activeLead, channel, displayBody, displaySubject, baseCooked.launchUrl]);
+
+  const handleBlitzCallViaMyPhone = () => {
+    if (!activeLead?.phone) {
+      showToast("This lead has no phone number on file");
+      return;
+    }
+    launchPersonalPhoneCall({
+      prospectId: activeLead.id,
+      phone: activeLead.phone,
+      prospectName: activeLead.name,
+      company: activeLead.company,
+    });
+    setActiveCallOutcomeBar("personal_phone");
+  };
+
+  const handleBlitzCallViaTwilio = async () => {
+    if (!activeLead?.phone) {
+      showToast("This lead has no phone number on file");
+      return;
+    }
+    setIsDialingTwilio(true);
+    try {
+      const res = await placeOutboundCall({ toPhone: activeLead.phone });
+      logDirectChannelLaunch({
+        prospectId: activeLead.id,
+        kind: "call_twilio",
+        label: `Blitz Twilio Call (${res.fromNumber})`,
+        destination: activeLead.phone,
+      });
+      showToast(
+        res.mode === "twilio"
+          ? `Dialing ${activeLead.name} via Twilio (${res.fromNumber})`
+          : `Dialing ${activeLead.name} (${res.fromNumber} Softphone Preview)`
+      );
+      setActiveCallOutcomeBar("twilio");
+    } finally {
+      setIsDialingTwilio(false);
+    }
+  };
+
+  const handleLogBlitzCallAndAdvance = (outcome: CallOutcome) => {
+    if (!activeLead) return;
+    logCallDisposition({
+      prospectId: activeLead.id,
+      phone: activeLead.phone,
+      prospectName: activeLead.name,
+      company: activeLead.company,
+      fromNumber:
+        activeCallOutcomeBar === "personal_phone"
+          ? "My Personal Phone"
+          : "(Local Cell Pool)",
+      outcome,
+      durationSec: outcome === "No answer" ? 18 : 95,
+      callMode: activeCallOutcomeBar || "personal_phone",
+      notes: `Called directly inside AI Blitz (${
+        activeCallOutcomeBar === "personal_phone" ? "My Phone $0" : "Twilio"
+      })`,
+    });
+    setActiveCallOutcomeBar(null);
+    setShowCallQr(false);
+    if (queue.length > 1) {
+      setLeadIdx((idx) => (idx + 1) % queue.length);
+    }
+  };
 
   const handleLiveCookCurrent = async () => {
     if (!activeLead) return;
@@ -304,7 +434,10 @@ export default function BlitzStudioPage() {
       ...prev,
       [cacheKey]: {
         subject: displaySubject,
-        body: trimmed.endsWith("?") || trimmed.endsWith(".") ? trimmed : `${trimmed}?`,
+        body:
+          trimmed.endsWith("?") || trimmed.endsWith(".")
+            ? trimmed
+            : `${trimmed}?`,
       },
     }));
   };
@@ -323,7 +456,6 @@ export default function BlitzStudioPage() {
   const handleLaunchAndLog = async () => {
     if (!activeLead) return;
 
-    // Auto-copy message so IG / FB / TikTok DMs paste in 1 keystroke
     try {
       await navigator.clipboard.writeText(displayBody);
     } catch {
@@ -331,7 +463,14 @@ export default function BlitzStudioPage() {
     }
 
     if (finalLaunchUrl && finalLaunchUrl !== "#") {
-      window.open(finalLaunchUrl, "_blank", "noopener,noreferrer");
+      if (
+        finalLaunchUrl.startsWith("sms:") ||
+        finalLaunchUrl.startsWith("mailto:")
+      ) {
+        window.location.href = finalLaunchUrl;
+      } else {
+        window.open(finalLaunchUrl, "_blank", "noopener,noreferrer");
+      }
     }
 
     logBlitzTouch({
@@ -358,21 +497,21 @@ export default function BlitzStudioPage() {
   const guardPct = activeGuard
     ? Math.min(
         100,
-        Math.round((activeGuard.sentToday / Math.max(activeGuard.dailyCap, 1)) * 100)
+        Math.round(
+          (activeGuard.sentToday / Math.max(activeGuard.dailyCap, 1)) * 100
+        )
       )
     : 0;
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-      {/* =========================================================
-          TOP HEADER + ACTIVE CELL OFFER NUCLEUS PILL + PRE-COOK 25
-          ========================================================= */}
+      {/* TOP HEADER + ACTIVE CELL OFFER NUCLEUS PILL + PRE-COOK 25 */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[#11151A] border border-white/8 rounded-2xl p-5">
         <div className="space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#2DD4BF]/15 border border-[#2DD4BF]/35 text-[#2DD4BF] font-mono text-[10px] font-bold uppercase tracking-wider">
               <Zap className="w-3 h-3" />
-              6-Channel AI Blitz Studio
+              6-Channel AI Blitz + Direct Phone Runner
             </span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/6 border border-white/10 text-slate-300 font-mono text-[10px]">
               <BrainCircuit className="w-3 h-3 text-[#2DD4BF]" />
@@ -386,7 +525,7 @@ export default function BlitzStudioPage() {
             )}
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-            Cook 1-of-1 platform-native outreach across SMS, WhatsApp, Social DMs &amp; Email
+            Blitz Calls (My Phone $0 or Twilio), SMS, WhatsApp, Social DMs &amp; Email
           </h1>
           <p className="text-xs text-slate-400">
             Active Cell:{" "}
@@ -433,9 +572,7 @@ export default function BlitzStudioPage() {
         </div>
       </div>
 
-      {/* =========================================================
-          6-CHANNEL SELECTOR BAR WITH LIVE DAILY MEMBRANE METERS
-          ========================================================= */}
+      {/* 6-CHANNEL SELECTOR BAR WITH LIVE DAILY MEMBRANE METERS */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         {CHANNELS.map((ch) => {
           const isActive = channel === ch.id;
@@ -446,7 +583,7 @@ export default function BlitzStudioPage() {
             (p) =>
               p.status !== "Do not call" &&
               p.status !== "Bad number" &&
-              (selectedList === "All" || p.listName === selectedList) &&
+              matchesSelectedList(p, selectedList) &&
               isLeadEligibleForChannel(p, ch.id)
           ).length;
 
@@ -472,7 +609,7 @@ export default function BlitzStudioPage() {
                 >
                   {ch.label}
                 </span>
-                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#0B0D10] border border-white/10 text-slate-300">
+                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#0B0D10] border border-white/10 text-slate-300 tabular-nums">
                   {eligibleCount}
                 </span>
               </div>
@@ -482,7 +619,7 @@ export default function BlitzStudioPage() {
               <div className="mt-2.5 space-y-1">
                 <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
                   <span>Membrane</span>
-                  <span className="text-slate-200">
+                  <span className="text-slate-200 tabular-nums">
                     {sent}/{cap}
                   </span>
                 </div>
@@ -494,7 +631,10 @@ export default function BlitzStudioPage() {
                         : "bg-[#2DD4BF]"
                     }`}
                     style={{
-                      width: `${Math.min(100, Math.round((sent / Math.max(cap, 1)) * 100))}%`,
+                      width: `${Math.min(
+                        100,
+                        Math.round((sent / Math.max(cap, 1)) * 100)
+                      )}%`,
                     }}
                   />
                 </div>
@@ -504,19 +644,17 @@ export default function BlitzStudioPage() {
         })}
       </div>
 
-      {/* =========================================================
-          MAIN BLITZ WORKBENCH (LEFT QUEUE + RIGHT AI MESSAGE COOKER)
-          ========================================================= */}
+      {/* MAIN BLITZ WORKBENCH */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* LEFT COLUMN (4 cols): List Segment Filter + Active Queue */}
+        {/* LEFT COLUMN (4 cols): Master + Auto-Segmented Channel Lists + Queue */}
         <div className="lg:col-span-4 bg-[#11151A] border border-white/8 rounded-2xl p-4 flex flex-col space-y-4">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF] inline-flex items-center gap-1.5">
                 <SlidersHorizontal className="w-3.5 h-3.5" />
-                List &amp; Channel Filter
+                List &amp; Auto-Segment Filter
               </span>
-              <span className="font-mono text-[11px] text-slate-400">
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
                 {queue.length} eligible
               </span>
             </div>
@@ -525,15 +663,32 @@ export default function BlitzStudioPage() {
               value={selectedList}
               onChange={(e) => {
                 setSelectedList(e.target.value);
+                setSelectedListFilter(e.target.value);
                 setLeadIdx(0);
               }}
               className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF]"
             >
-              {listNames.map((name) => (
-                <option key={name} value={name}>
-                  {name === "All" ? "All Segmented Lists" : `List: ${name}`}
-                </option>
-              ))}
+              <option value="All">
+                All Segmented Lists ({prospects.length})
+              </option>
+              {availableLists.masterLists.length > 0 && (
+                <optgroup label="Master Uploaded Lists">
+                  {availableLists.masterLists.map((name) => (
+                    <option key={name} value={name}>
+                      List: {name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {availableLists.channelSubLists.length > 0 && (
+                <optgroup label="Auto-Segmented Channel Lists">
+                  {availableLists.channelSubLists.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
 
             <label className="flex items-center justify-between text-xs text-slate-300 bg-[#0B0D10] border border-white/8 rounded-xl px-3 py-2 cursor-pointer">
@@ -551,7 +706,7 @@ export default function BlitzStudioPage() {
           </div>
 
           {/* Queue List */}
-          <div className="flex-1 max-h-105 overflow-y-auto space-y-2 pr-1">
+          <div className="flex-1 max-h-115 overflow-y-auto space-y-2 pr-1">
             {queue.length === 0 ? (
               <div className="text-center py-10 px-3 space-y-2">
                 <p className="text-xs font-semibold text-slate-300">
@@ -578,7 +733,10 @@ export default function BlitzStudioPage() {
                 return (
                   <div
                     key={item.id}
-                    onClick={() => setLeadIdx(idx)}
+                    onClick={() => {
+                      setLeadIdx(idx);
+                      setActiveCallOutcomeBar(null);
+                    }}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => {
@@ -592,7 +750,9 @@ export default function BlitzStudioPage() {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-white truncate">
-                        {item.name}
+                        {item.company && item.company !== "Imported Lead"
+                          ? item.company
+                          : item.name}
                       </span>
                       <div className="flex items-center gap-1 shrink-0">
                         {hasGemini && (
@@ -609,7 +769,9 @@ export default function BlitzStudioPage() {
                       </div>
                     </div>
                     <div className="flex items-center justify-between mt-1 text-[11px] text-slate-400">
-                      <span className="truncate">{item.company}</span>
+                      <span className="truncate">
+                        {item.name} · {item.phone || item.email || item.listName}
+                      </span>
                       <button
                         type="button"
                         onClick={(e) => {
@@ -628,7 +790,7 @@ export default function BlitzStudioPage() {
           </div>
         </div>
 
-        {/* RIGHT COLUMN (8 cols): Live AI Message Cooker Studio */}
+        {/* RIGHT COLUMN (8 cols): Live AI Message Cooker + Dual Phone Call Runner */}
         <div className="lg:col-span-8 bg-[#11151A] border border-white/8 rounded-2xl p-5 sm:p-6 space-y-5">
           {!activeLead ? (
             <div className="py-20 text-center space-y-3">
@@ -636,91 +798,237 @@ export default function BlitzStudioPage() {
                 Queue empty for {channel.toUpperCase()}
               </p>
               <p className="text-xs text-slate-400 max-w-md mx-auto">
-                Select another channel tab above or add social handles / mobile
-                numbers on your Lead Cards in Prospects.
+                Select another channel tab above, switch to &ldquo;All Segmented
+                Lists&rdquo;, or import a CSV in Prospects.
               </p>
             </div>
           ) : (
             <>
-              {/* Active Lead Strip + Open Lead Card Button */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/8">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-xs text-[#2DD4BF] font-bold">
-                      #{safeIdx + 1} of {queue.length}
-                    </span>
-                    <h2 className="text-lg font-bold text-white">
-                      {activeLead.name}
-                    </h2>
-                    <span className="text-xs text-slate-400">
-                      · {activeLead.company}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-white/6 border border-white/10 font-mono text-[10px] uppercase text-slate-300">
-                      {activeLead.lineType}
-                    </span>
+              <div className="space-y-3 pb-4 border-b border-white/8">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono text-xs text-[#2DD4BF] font-bold">
+                        #{safeIdx + 1} of {queue.length}
+                      </span>
+                      <h2 className="text-lg font-bold text-white">
+                        {activeLead.company &&
+                        activeLead.company !== "Imported Lead"
+                          ? activeLead.company
+                          : activeLead.name}
+                      </h2>
+                      {activeLead.name !== activeLead.company && (
+                        <span className="text-xs text-slate-400">
+                          · {activeLead.name}
+                        </span>
+                      )}
+                      <span className="px-2 py-0.5 rounded-full bg-white/6 border border-white/10 font-mono text-[10px] uppercase text-slate-300">
+                        {activeLead.lineType}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-400 pt-0.5">
+                      {activeLead.phone && (
+                        <button
+                          type="button"
+                          onClick={handleBlitzCallViaMyPhone}
+                          title="Click to dial via your device phone ($0)"
+                          className="inline-flex items-center gap-1 font-mono text-[#2DD4BF] hover:underline cursor-pointer"
+                        >
+                          <Phone className="w-3 h-3" />
+                          {activeLead.phone}
+                        </button>
+                      )}
+                      {activeLead.email && (
+                        <a
+                          href={`mailto:${activeLead.email}`}
+                          className="inline-flex items-center gap-1 font-mono text-slate-300 hover:text-white hover:underline"
+                        >
+                          <Mail className="w-3 h-3 text-[#2DD4BF]" />
+                          {activeLead.email}
+                        </a>
+                      )}
+                      {activeLead.website && (
+                        <a
+                          href={
+                            /^https?:\/\//i.test(activeLead.website)
+                              ? activeLead.website
+                              : `https://${activeLead.website}`
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-mono text-sky-300 hover:underline"
+                        >
+                          <Globe className="w-3 h-3" />
+                          Website
+                        </a>
+                      )}
+                      {activeLead.socials?.instagram && (
+                        <span className="font-mono text-pink-300">
+                          IG: {activeLead.socials.instagram}
+                        </span>
+                      )}
+                      {activeLead.socials?.facebook && (
+                        <span className="font-mono text-blue-300">FB ✓</span>
+                      )}
+                      {activeLead.socials?.tiktok && (
+                        <span className="font-mono text-cyan-200">
+                          TT: {activeLead.socials.tiktok}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
-                    {activeLead.phone && (
-                      <span className="inline-flex items-center gap-1 font-mono">
-                        <Phone className="w-3 h-3 text-[#2DD4BF]" />
-                        {activeLead.phone}
-                      </span>
-                    )}
-                    {activeLead.email && (
-                      <span className="inline-flex items-center gap-1 font-mono">
-                        <Mail className="w-3 h-3 text-[#2DD4BF]" />
-                        {activeLead.email}
-                      </span>
-                    )}
-                    {activeLead.socials?.instagram && (
-                      <span className="font-mono text-slate-300">
-                        IG: {activeLead.socials.instagram}
-                      </span>
-                    )}
-                    {activeLead.socials?.tiktok && (
-                      <span className="font-mono text-slate-300">
-                        TT: {activeLead.socials.tiktok}
-                      </span>
-                    )}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveLeadDrawerId(activeLead.id)}
+                      className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/12 text-white text-xs font-semibold px-3 py-2 rounded-xl cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                      <span>Unicorn Card</span>
+                    </button>
+
+                    <div className="inline-flex items-center rounded-xl border border-white/10 bg-[#0B0D10] p-0.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLeadIdx(
+                            (idx) => (idx - 1 + queue.length) % queue.length
+                          )
+                        }
+                        className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                        title="Previous lead"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLeadIdx((idx) => (idx + 1) % queue.length)
+                        }
+                        className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                        title="Next lead"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setActiveLeadDrawerId(activeLead.id)}
-                    className="inline-flex items-center gap-1.5 bg-[#0B0D10] hover:bg-[#1A2027] border border-white/12 text-white text-xs font-semibold px-3 py-2 rounded-xl cursor-pointer"
-                  >
-                    <FileText className="w-3.5 h-3.5 text-[#2DD4BF]" />
-                    <span>Lead Card &amp; Files</span>
-                  </button>
+                {/* DUAL VOICE RUNNER: CALL VIA MY PHONE ($0) + CALL VIA TWILIO */}
+                {activeLead.phone && (
+                  <div className="rounded-xl bg-[#0B0D10] border border-white/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs text-slate-300">
+                      <strong className="text-white">
+                        Instant Voice Blitz:
+                      </strong>{" "}
+                      <span className="text-slate-400">
+                        Call from your own phone ($0 credits / no 10DLC) or via
+                        Twilio
+                      </span>
+                    </div>
 
-                  <div className="inline-flex items-center rounded-xl border border-white/10 bg-[#0B0D10] p-0.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLeadIdx(
-                          (idx) => (idx - 1 + queue.length) % queue.length
-                        )
-                      }
-                      className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
-                      title="Previous lead"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLeadIdx((idx) => (idx + 1) % queue.length)
-                      }
-                      className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
-                      title="Next lead"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleBlitzCallViaMyPhone}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-slate-100 text-[#0B0D10] text-xs font-extrabold px-3 py-1.5 cursor-pointer"
+                      >
+                        <Smartphone className="w-3.5 h-3.5" />
+                        <span>Call via My Phone ($0)</span>
+                      </button>
+
+                      {activeE164 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowCallQr((v) => !v)}
+                          title="Scan QR with your phone camera to dial via your SIM"
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
+                            showCallQr
+                              ? "bg-[#2DD4BF]/20 border-[#2DD4BF] text-[#2DD4BF]"
+                              : "bg-[#11151A] border-white/12 text-slate-300 hover:text-white"
+                          }`}
+                        >
+                          <QrCode className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                          <span>Call QR</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={isDialingTwilio}
+                        onClick={() => void handleBlitzCallViaTwilio()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#11151A] hover:bg-[#1A2027] border border-[#2DD4BF]/40 text-[#2DD4BF] text-xs font-bold px-3 py-1.5 cursor-pointer"
+                      >
+                        {isDialingTwilio ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <PhoneCall className="w-3.5 h-3.5" />
+                        )}
+                        <span>Call via Twilio</span>
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
+
+                {showCallQr && activeE164 && (
+                  <div className="rounded-xl border border-[#2DD4BF]/35 bg-[#0B0D10] p-3 flex flex-col sm:flex-row items-center gap-3">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=${encodeURIComponent(
+                        `tel:${activeE164}`
+                      )}`}
+                      alt={`Scan to call ${activeLead.phone}`}
+                      className="w-16 h-16 rounded-lg bg-white p-1 shrink-0"
+                    />
+                    <div className="space-y-1 text-xs flex-1">
+                      <p className="font-bold text-white">
+                        Scan with your phone camera to dial {activeLead.phone}{" "}
+                        from your personal cell ($0 credits)
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {QUICK_BLITZ_CALL_OUTCOMES.map((out) => (
+                          <button
+                            key={out}
+                            type="button"
+                            onClick={() => {
+                              setActiveCallOutcomeBar("personal_phone");
+                              handleLogBlitzCallAndAdvance(out);
+                            }}
+                            className="px-2.5 py-1 rounded-md bg-white/8 hover:bg-[#2DD4BF] text-[11px] font-bold text-white hover:text-[#0B0D10] cursor-pointer"
+                          >
+                            Log {out} &amp; Next →
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {activeCallOutcomeBar && (
+                  <div className="rounded-xl border border-[#2DD4BF]/40 bg-[#0E191B] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-mono text-[11px] font-bold text-[#2DD4BF]">
+                      Log Call &amp; Advance (
+                      {activeCallOutcomeBar === "personal_phone"
+                        ? "My Phone"
+                        : "Twilio"}
+                      ):
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {QUICK_BLITZ_CALL_OUTCOMES.map((out) => (
+                        <button
+                          key={out}
+                          type="button"
+                          onClick={() => handleLogBlitzCallAndAdvance(out)}
+                          className="px-2.5 py-1 rounded-lg bg-[#11151A] hover:bg-[#2DD4BF] border border-white/10 text-[11px] font-bold text-white hover:text-[#0B0D10] cursor-pointer"
+                        >
+                          {out} →
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Stage & Persuasion Angle Controls */}
@@ -869,19 +1177,21 @@ export default function BlitzStudioPage() {
                   <span>
                     {displayBody.length} chars
                     {channel === "sms"
-                      ? ` · ${Math.max(1, Math.ceil(displayBody.length / 160))} SMS segment(s)`
+                      ? ` · ${Math.max(
+                          1,
+                          Math.ceil(displayBody.length / 160)
+                        )} SMS segment(s)`
                       : ""}
                   </span>
                   {channel === "sms" && nextSimDevice && (
                     <span className="text-[#2DD4BF]">
-                      Active Line: {nextSimDevice.label} ({nextSimDevice.sentToday}/
-                      {nextSimDevice.dailyCap} today)
+                      Active Line: {nextSimDevice.label} (
+                      {nextSimDevice.sentToday}/{nextSimDevice.dailyCap} today)
                     </span>
                   )}
                 </div>
               </div>
 
-              {/* QR Phone Handoff Drawer (for physical phone SMS / WhatsApp sending) */}
               {showQr && finalLaunchUrl !== "#" && (
                 <div className="bg-[#0B0D10] border border-[#2DD4BF]/30 rounded-2xl p-4 flex flex-col sm:flex-row items-center gap-4">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -897,17 +1207,16 @@ export default function BlitzStudioPage() {
                   <div className="space-y-1 text-xs">
                     <p className="font-bold text-white">
                       Scan with your phone camera to send from your native{" "}
-                      {channel.toUpperCase()} app
+                      {channel.toUpperCase()} app ($0 Twilio credits)
                     </p>
                     <p className="text-slate-400">
                       Pre-fills recipient &amp; cooked 1-of-1 message
-                      automatically—zero carrier A2P registration delay.
+                      automatically—zero carrier A2P / 10DLC registration delay.
                     </p>
                   </div>
                 </div>
               )}
 
-              {/* Bottom Launch & Advance Controls */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <div className="flex items-center gap-2">
                   {(channel === "sms" || channel === "whatsapp") && (
@@ -969,20 +1278,20 @@ export default function BlitzStudioPage() {
                 </div>
               </div>
 
-              {/* Membrane Safety Strip */}
               <div className="flex items-center justify-between text-[11px] text-slate-400 bg-[#0B0D10] border border-white/6 rounded-xl px-3.5 py-2">
                 <span className="inline-flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-[#2DD4BF]" />
                   <span>
                     Cell Membrane Velocity:{" "}
                     <strong className="text-white">
-                      {activeGuard?.sentToday ?? 0}/{activeGuard?.dailyCap ?? 50}
+                      {activeGuard?.sentToday ?? 0}/
+                      {activeGuard?.dailyCap ?? 50}
                     </strong>{" "}
                     {channel.toUpperCase()} touches today ({guardPct}%)
                   </span>
                 </span>
                 <span className="font-mono text-[10px] text-slate-500">
-                  Auto-logs touch to Supabase Lead Card
+                  Auto-logs touch to Unicorn Lead Card
                 </span>
               </div>
             </>
@@ -990,7 +1299,6 @@ export default function BlitzStudioPage() {
         </div>
       </div>
 
-      {/* SMS Multi-Line Rotation Strip (Visible when SMS tab is selected) */}
       {channel === "sms" && (
         <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4">
           <div className="flex items-center justify-between mb-3">
@@ -1011,7 +1319,9 @@ export default function BlitzStudioPage() {
                 className="bg-[#0B0D10] border border-white/8 rounded-xl px-3.5 py-2.5 flex items-center justify-between"
               >
                 <div>
-                  <div className="text-xs font-bold text-white">{dev.label}</div>
+                  <div className="text-xs font-bold text-white">
+                    {dev.label}
+                  </div>
                   <div className="font-mono text-[10px] text-slate-400">
                     {dev.sentToday}/{dev.dailyCap} SMS today
                   </div>
@@ -1031,5 +1341,19 @@ export default function BlitzStudioPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function BlitzStudioPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-8 text-center text-xs font-mono text-slate-400">
+          Loading 6-Channel AI Blitz Studio...
+        </div>
+      }
+    >
+      <BlitzStudioInner />
+    </Suspense>
   );
 }

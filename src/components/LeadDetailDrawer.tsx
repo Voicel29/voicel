@@ -4,10 +4,13 @@ import React, { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   X,
-  Phone,
-  Mail,
+  PhoneCall,
+  Smartphone,
+  MessageSquare,
   Globe,
   MapPin,
+  Clock,
+  Star,
   Upload,
   FileText,
   Trash2,
@@ -19,9 +22,21 @@ import {
   Loader2,
   Check,
   Building2,
+  Headphones,
+  Bot,
+  QrCode,
+  Sparkles,
+  CalendarClock,
+  Activity,
+  Edit3,
+  Copy,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
-import type { ProspectStatus } from "@/lib/types";
+import type {
+  CallOutcome,
+  ProspectStatus,
+  TouchpointKind,
+} from "@/lib/types";
 
 const STATUS_OPTIONS: ProspectStatus[] = [
   "New",
@@ -32,16 +47,92 @@ const STATUS_OPTIONS: ProspectStatus[] = [
   "Bad number",
 ];
 
+const QUICK_OUTCOMES: CallOutcome[] = [
+  "Meeting booked",
+  "Interested",
+  "Call back",
+  "Left message",
+  "No answer",
+];
+
 const NOTE_CHANNELS = [
   "Note",
   "VOICE",
+  "MY PHONE",
   "SMS",
   "WHATSAPP",
   "INSTAGRAM",
   "FACEBOOK",
   "TIKTOK",
+  "LINKEDIN",
+  "X",
   "EMAIL",
 ];
+
+function cleanWebsiteHref(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "#";
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+function buildSocialHref(
+  platform:
+    | "instagram"
+    | "facebook"
+    | "tiktok"
+    | "whatsapp"
+    | "linkedin"
+    | "x"
+    | "youtube",
+  rawVal: string,
+  fallbackPhone = ""
+): string {
+  const val = rawVal.trim();
+  if (!val && platform !== "whatsapp") return "#";
+
+  if (/^https?:\/\//i.test(val)) return val;
+
+  if (platform === "instagram") {
+    const h = val.replace(/^@/, "").split(/[/?#]/)[0];
+    return h ? `https://ig.me/m/${h}` : "https://instagram.com";
+  }
+  if (platform === "facebook") {
+    const slug = val
+      .replace(/^(www\.)?(facebook\.com|fb\.com)\//i, "")
+      .split(/[/?#]/)[0];
+    return slug ? `https://www.facebook.com/${slug}` : "https://facebook.com";
+  }
+  if (platform === "tiktok") {
+    const h = val.replace(/^@/, "").split(/[/?#]/)[0];
+    return h ? `https://www.tiktok.com/@${h}` : "https://www.tiktok.com";
+  }
+  if (platform === "whatsapp") {
+    const digits = (val || fallbackPhone).replace(/\D/g, "");
+    const e164 = digits.length === 10 ? `1${digits}` : digits;
+    return e164 ? `https://wa.me/${e164}` : "https://web.whatsapp.com";
+  }
+  if (platform === "linkedin") {
+    return val.includes("linkedin.com")
+      ? `https://${val.replace(/^https?:\/\//i, "")}`
+      : `https://www.linkedin.com/in/${val.replace(/^@/, "")}`;
+  }
+  if (platform === "x") {
+    const h = val
+      .replace(/^@/, "")
+      .replace(/^(www\.)?(x\.com|twitter\.com)\//i, "")
+      .split(/[/?#]/)[0];
+    return h ? `https://x.com/${h}` : "https://x.com";
+  }
+  return val.includes("youtube.com") || val.includes("youtu.be")
+    ? `https://${val.replace(/^https?:\/\//i, "")}`
+    : `https://www.youtube.com/@${val.replace(/^@/, "")}`;
+}
+
+function formatDuration(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return m > 0 ? `${m}m ${String(s).padStart(2, "0")}s` : `${s}s`;
+}
 
 export default function LeadDetailDrawer() {
   const router = useRouter();
@@ -54,10 +145,17 @@ export default function LeadDetailDrawer() {
     setActiveLeadDrawerId,
     updateProspect,
     addProspectNote,
+    logDirectChannelLaunch,
+    getProspectCallHistory,
+    getProspectZoeCalls,
     uploadProspectFile,
     removeProspectAttachment,
-    openDialModal,
+    placeOutboundCall,
+    launchPersonalPhoneCall,
+    logCallDisposition,
+    setSelectedListFilter,
     isCloudSynced,
+    showToast,
   } = useVoicel();
 
   const lead = useMemo(() => {
@@ -69,52 +167,198 @@ export default function LeadDetailDrawer() {
     );
   }, [activeLeadDrawerId, prospects, allProspects]);
 
-  const [activeTab, setActiveTab] = useState<"overview" | "notes" | "files">(
-    "overview"
-  );
+  const [activeTab, setActiveTab] = useState<
+    "unicorn" | "calls" | "timeline" | "files"
+  >("unicorn");
+
   const [noteDraft, setNoteDraft] = useState("");
   const [noteChannel, setNoteChannel] = useState("Note");
   const [isUploading, setIsUploading] = useState(false);
+  const [isDialingTwilio, setIsDialingTwilio] = useState(false);
+  const [showPhoneQr, setShowPhoneQr] = useState(false);
+  const [expandedZoeId, setExpandedZoeId] = useState<string | null>(null);
+  const [quickOutcomeMode, setQuickOutcomeMode] = useState<
+    "personal_phone" | "twilio" | null
+  >(null);
 
-  // Track inline handle edits keyed by lead.id so we never trigger setState-in-useEffect
   const [editingLeadId, setEditingLeadId] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState("");
+  const [draftCompany, setDraftCompany] = useState("");
+  const [draftPhone, setDraftPhone] = useState("");
   const [draftEmail, setDraftEmail] = useState("");
   const [draftWebsite, setDraftWebsite] = useState("");
   const [draftAddress, setDraftAddress] = useState("");
+  const [draftRating, setDraftRating] = useState("");
+  const [draftReviews, setDraftReviews] = useState("");
+  const [draftHoursText, setDraftHoursText] = useState("");
+  const [draftNextStep, setDraftNextStep] = useState("");
+  const [draftFollowUpAt, setDraftFollowUpAt] = useState("");
   const [draftIg, setDraftIg] = useState("");
   const [draftFb, setDraftFb] = useState("");
   const [draftTt, setDraftTt] = useState("");
   const [draftWa, setDraftWa] = useState("");
+  const [draftLi, setDraftLi] = useState("");
+  const [draftX, setDraftX] = useState("");
+  const [draftYt, setDraftYt] = useState("");
 
   if (!lead) return null;
 
   const isEditingThisLead = editingLeadId === lead.id;
+  const callHistory = getProspectCallHistory(lead);
+  const zoeCalls = getProspectZoeCalls(lead);
+  const attachments = lead.attachments || [];
+  const noteHistory = lead.noteHistory || [];
+  const touchpoints = lead.touchpoints || [];
+  const totalRecordingsCount =
+    callHistory.filter((c) => c.hasRecording || Boolean(c.recordingUrl)).length +
+    zoeCalls.length;
 
-  const startEditingHandles = () => {
+  const phoneDigits = (lead.phone || "").replace(/\D/g, "");
+  const e164Phone =
+    phoneDigits.length === 10
+      ? `+1${phoneDigits}`
+      : phoneDigits
+        ? `+${phoneDigits}`
+        : "";
+
+  const startEditingLead = () => {
     setEditingLeadId(lead.id);
+    setDraftName(lead.name || "");
+    setDraftCompany(lead.company || "");
+    setDraftPhone(lead.phone || "");
     setDraftEmail(lead.email || "");
     setDraftWebsite(lead.website || "");
     setDraftAddress(lead.address || "");
+    setDraftRating(lead.rating || "4.8");
+    setDraftReviews(String(lead.reviewCount ?? 0));
+    setDraftHoursText((lead.openingHours || []).join("\n"));
+    setDraftNextStep(lead.nextStep || "");
+    setDraftFollowUpAt(lead.followUpAt || "");
     setDraftIg(lead.socials?.instagram || "");
     setDraftFb(lead.socials?.facebook || "");
     setDraftTt(lead.socials?.tiktok || "");
     setDraftWa(lead.socials?.whatsapp || "");
+    setDraftLi(lead.socials?.linkedin || "");
+    setDraftX(lead.socials?.x || "");
+    setDraftYt(lead.socials?.youtube || "");
   };
 
-  const saveContactAndSocials = (e: React.FormEvent) => {
+  const saveLeadEdits = (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedHours = draftHoursText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
     updateProspect(lead.id, {
+      name: draftName.trim() || "(no name)",
+      company: draftCompany.trim() || "Imported Business",
+      phone: draftPhone.trim(),
       email: draftEmail.trim(),
       website: draftWebsite.trim(),
       address: draftAddress.trim(),
+      rating: draftRating.trim() || "4.8",
+      reviewCount: Math.max(0, parseInt(draftReviews, 10) || 0),
+      openingHours:
+        parsedHours.length > 0
+          ? parsedHours
+          : ["Mon–Fri: 8:00 AM – 6:00 PM"],
+      nextStep: draftNextStep.trim(),
+      followUpAt: draftFollowUpAt.trim() || undefined,
       socials: {
         instagram: draftIg.trim() || undefined,
         facebook: draftFb.trim() || undefined,
         tiktok: draftTt.trim() || undefined,
         whatsapp: draftWa.trim() || undefined,
+        linkedin: draftLi.trim() || undefined,
+        x: draftX.trim() || undefined,
+        youtube: draftYt.trim() || undefined,
       },
     });
     setEditingLeadId(null);
+    showToast("Updated Living Lead Card");
+  };
+
+  const handleCallViaMyPhone = () => {
+    if (!lead.phone) {
+      showToast("Add a phone number on this Lead Card first");
+      return;
+    }
+    launchPersonalPhoneCall({
+      prospectId: lead.id,
+      phone: lead.phone,
+      prospectName: lead.name,
+      company: lead.company,
+    });
+    setQuickOutcomeMode("personal_phone");
+  };
+
+  const handleCallViaTwilio = async () => {
+    if (!lead.phone) {
+      showToast("Add a phone number on this Lead Card first");
+      return;
+    }
+    setIsDialingTwilio(true);
+    try {
+      const res = await placeOutboundCall({ toPhone: lead.phone });
+      logDirectChannelLaunch({
+        prospectId: lead.id,
+        kind: "call_twilio",
+        label: `Twilio Dial Placed (${res.fromNumber})`,
+        destination: `Mode: ${res.mode === "twilio" ? "Live Twilio Carrier" : "Browser Softphone Preview"}`,
+      });
+      showToast(
+        res.mode === "twilio"
+          ? `Dialing ${lead.name} via Twilio (${res.fromNumber})`
+          : `Dialing ${lead.name} from ${res.fromNumber} (Softphone Preview)`
+      );
+      setQuickOutcomeMode("twilio");
+    } finally {
+      setIsDialingTwilio(false);
+    }
+  };
+
+  const handleQuickLogOutcome = (outcome: CallOutcome) => {
+    logCallDisposition({
+      prospectId: lead.id,
+      phone: lead.phone,
+      prospectName: lead.name,
+      company: lead.company,
+      fromNumber:
+        quickOutcomeMode === "personal_phone"
+          ? "My Personal Phone"
+          : "(Local Cell Pool)",
+      outcome,
+      durationSec: outcome === "No answer" ? 18 : 95,
+      callMode: quickOutcomeMode || "personal_phone",
+      notes: `Logged from Living Lead Card (${
+        quickOutcomeMode === "personal_phone" ? "My Phone" : "Twilio"
+      })`,
+    });
+    setQuickOutcomeMode(null);
+  };
+
+  const handleLaunchExternal = (
+    kind: TouchpointKind,
+    label: string,
+    href: string
+  ) => {
+    if (!href || href === "#") return;
+    logDirectChannelLaunch({
+      prospectId: lead.id,
+      kind,
+      label,
+      destination: href,
+    });
+    if (
+      href.startsWith("mailto:") ||
+      href.startsWith("sms:") ||
+      href.startsWith("tel:")
+    ) {
+      window.location.href = href;
+    } else {
+      window.open(href, "_blank", "noopener,noreferrer");
+    }
   };
 
   const handleAddNote = (e: React.FormEvent) => {
@@ -134,9 +378,7 @@ export default function LeadDetailDrawer() {
       }
     } finally {
       setIsUploading(false);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
+      if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
 
@@ -149,57 +391,208 @@ export default function LeadDetailDrawer() {
           ? "bg-rose-500/15 border-rose-500/40 text-rose-300"
           : "bg-white/6 border-white/12 text-slate-300";
 
-  const attachments = lead.attachments || [];
-  const noteHistory = lead.noteHistory || [];
+  const socialChannelsList = [
+    {
+      key: "sms" as const,
+      kind: "sms" as TouchpointKind,
+      label: "Native SMS ($0 Phone)",
+      value: lead.phone || "",
+      href: e164Phone ? `sms:${e164Phone}` : "#",
+      accent: "border-[#2DD4BF]/35 text-[#2DD4BF] bg-[#2DD4BF]/10",
+    },
+    {
+      key: "whatsapp" as const,
+      kind: "whatsapp" as TouchpointKind,
+      label: "WhatsApp Direct",
+      value: lead.socials?.whatsapp || (e164Phone ? e164Phone : ""),
+      href: buildSocialHref("whatsapp", lead.socials?.whatsapp || "", lead.phone),
+      accent: "border-emerald-400/35 text-emerald-300 bg-emerald-500/10",
+    },
+    {
+      key: "instagram" as const,
+      kind: "instagram" as TouchpointKind,
+      label: "Instagram DM",
+      value: lead.socials?.instagram || "",
+      href: buildSocialHref("instagram", lead.socials?.instagram || ""),
+      accent: "border-pink-400/35 text-pink-300 bg-pink-500/10",
+    },
+    {
+      key: "facebook" as const,
+      kind: "facebook" as TouchpointKind,
+      label: "Facebook / Messenger",
+      value: lead.socials?.facebook || "",
+      href: buildSocialHref("facebook", lead.socials?.facebook || ""),
+      accent: "border-sky-400/35 text-sky-300 bg-sky-500/10",
+    },
+    {
+      key: "tiktok" as const,
+      kind: "tiktok" as TouchpointKind,
+      label: "TikTok Profile / DM",
+      value: lead.socials?.tiktok || "",
+      href: buildSocialHref("tiktok", lead.socials?.tiktok || ""),
+      accent: "border-purple-400/35 text-purple-300 bg-purple-500/10",
+    },
+    {
+      key: "linkedin" as const,
+      kind: "linkedin" as TouchpointKind,
+      label: "LinkedIn",
+      value: lead.socials?.linkedin || "",
+      href: buildSocialHref("linkedin", lead.socials?.linkedin || ""),
+      accent: "border-blue-400/35 text-blue-300 bg-blue-500/10",
+    },
+    {
+      key: "x" as const,
+      kind: "x" as TouchpointKind,
+      label: "X / Twitter",
+      value: lead.socials?.x || "",
+      href: buildSocialHref("x", lead.socials?.x || ""),
+      accent: "border-slate-400/35 text-slate-200 bg-white/8",
+    },
+    {
+      key: "youtube" as const,
+      kind: "youtube" as TouchpointKind,
+      label: "YouTube Channel",
+      value: lead.socials?.youtube || "",
+      href: buildSocialHref("youtube", lead.socials?.youtube || ""),
+      accent: "border-rose-400/35 text-rose-300 bg-rose-500/10",
+    },
+    {
+      key: "email" as const,
+      kind: "email" as TouchpointKind,
+      label: "Direct Email",
+      value: lead.email || "",
+      href: lead.email ? `mailto:${lead.email}` : "#",
+      accent: "border-amber-400/35 text-amber-300 bg-amber-500/10",
+    },
+    {
+      key: "website" as const,
+      kind: "website_visit" as TouchpointKind,
+      label: "Business Website",
+      value: lead.website || "",
+      href: lead.website ? cleanWebsiteHref(lead.website) : "#",
+      accent: "border-cyan-400/35 text-cyan-300 bg-cyan-500/10",
+    },
+  ];
+
+  const unifiedFeedCount =
+    touchpoints.length + noteHistory.length + callHistory.length + zoeCalls.length;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/65 backdrop-blur-xs">
-      {/* Click backdrop to close */}
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-xs">
       <button
         type="button"
-        aria-label="Close Lead Card"
+        aria-label="Close Unicorn Lead Card"
         onClick={() => setActiveLeadDrawerId(null)}
         className="flex-1 cursor-default focus:outline-none"
       />
 
-      {/* Slide-Over Panel */}
-      <aside className="relative w-full max-w-xl bg-[#0B0D10] border-l border-white/10 h-full flex flex-col shadow-2xl overflow-hidden">
-        {/* Top Lead Header */}
-        <div className="px-6 py-5 bg-[#11151A] border-b border-white/8 space-y-3">
+      <aside className="relative w-full max-w-2xl bg-[#0B0D10] border-l border-white/12 h-full flex flex-col shadow-2xl overflow-hidden">
+        <div className="px-5 sm:px-6 py-4 bg-[#11151A] border-b border-white/10 space-y-3 shrink-0">
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-lg font-bold text-white truncate">
-                  {lead.name}
-                </h2>
+                <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF]">
+                  Unicorn Living Lead Card
+                </span>
                 <span
                   className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-mono font-bold uppercase ${lineBadgeClass}`}
                 >
                   {lead.lineType}
                   {lead.carrier ? ` · ${lead.carrier}` : ""}
                 </span>
-              </div>
-              <p className="text-xs text-slate-400 flex items-center gap-1.5 truncate">
-                <Building2 className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
-                <span className="truncate">{lead.company}</span>
-                <span className="text-slate-600">·</span>
-                <span className="font-mono text-slate-300">
-                  {lead.phone || "No phone"}
+                {lead.rating && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/12 border border-amber-500/30 text-[10px] font-mono font-bold text-amber-300">
+                    <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                    {lead.rating}
+                    {lead.reviewCount > 0 ? ` (${lead.reviewCount})` : ""}
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2DD4BF]/12 border border-[#2DD4BF]/30 text-[10px] font-mono font-bold text-[#2DD4BF]">
+                  <Sparkles className="w-2.5 h-2.5" />
+                  Fit {lead.leadScore ?? 85}/99
                 </span>
-              </p>
+              </div>
+
+              <h2 className="text-lg sm:text-xl font-extrabold text-white truncate">
+                {lead.company && lead.company !== "Imported Lead"
+                  ? lead.company
+                  : lead.name}
+              </h2>
+
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400">
+                <span className="inline-flex items-center gap-1 text-slate-200 font-medium">
+                  <Building2 className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                  {lead.name}
+                </span>
+                {lead.phone && (
+                  <>
+                    <span className="text-slate-600">·</span>
+                    <button
+                      type="button"
+                      onClick={handleCallViaMyPhone}
+                      title="Click to dial via your device phone ($0 credits)"
+                      className="font-mono text-[#2DD4BF] hover:underline cursor-pointer"
+                    >
+                      {lead.phone}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(lead.phone);
+                        showToast("Copied phone number");
+                      }}
+                      title="Copy phone"
+                      className="text-slate-500 hover:text-white cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                    </button>
+                  </>
+                )}
+                {lead.website && (
+                  <>
+                    <span className="text-slate-600">·</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleLaunchExternal(
+                          "website_visit",
+                          `Visited Website → ${lead.website}`,
+                          cleanWebsiteHref(lead.website)
+                        )
+                      }
+                      className="inline-flex items-center gap-1 font-mono text-sky-300 hover:underline cursor-pointer truncate max-w-48"
+                    >
+                      <Globe className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{lead.website}</span>
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setActiveLeadDrawerId(null)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/6 transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  isEditingThisLead ? setEditingLeadId(null) : startEditingLead()
+                }
+                title="Edit all Lead Card fields"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0B0D10] hover:bg-[#1A2027] border border-white/12 text-xs font-semibold text-slate-200 cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                <span>{isEditingThisLead ? "Close Edit" : "Edit"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveLeadDrawerId(null)}
+                className="p-1.5 rounded-lg bg-[#0B0D10] text-slate-400 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
-          {/* Action Bar: Status + 1-Click Call + 1-Click Blitz Waterfall */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={lead.status}
               onChange={(e) =>
@@ -207,61 +600,174 @@ export default function LeadDetailDrawer() {
                   status: e.target.value as ProspectStatus,
                 })
               }
-              className="bg-[#0B0D10] border border-white/12 rounded-lg px-2.5 py-1.5 text-xs font-medium text-white outline-none focus:border-[#2DD4BF]"
+              className="bg-[#0B0D10] border border-white/12 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF]"
             >
               {STATUS_OPTIONS.map((st) => (
                 <option key={st} value={st}>
-                  Status: {st}
+                  {st}
                 </option>
               ))}
             </select>
 
-            <div className="flex items-center gap-2">
-              {lead.phone && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const targetPhone = lead.phone;
-                    setActiveLeadDrawerId(null);
-                    openDialModal(targetPhone);
-                  }}
-                  className="inline-flex items-center gap-1.5 bg-[#1A2027] hover:bg-[#232B35] border border-white/10 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
-                >
-                  <Phone className="w-3.5 h-3.5 text-[#2DD4BF]" />
-                  <span>Dial Now</span>
-                </button>
-              )}
+            <button
+              type="button"
+              onClick={handleCallViaMyPhone}
+              disabled={!lead.phone}
+              title="Dial directly from your personal phone/SIM or Mac FaceTime — $0 Twilio credits & zero 10DLC needed"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-40 text-[#0B0D10] text-xs font-extrabold px-3 py-1.5 transition-colors cursor-pointer"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-[#0B0D10]" />
+              <span>Call via My Phone ($0)</span>
+            </button>
 
+            {e164Phone && (
               <button
                 type="button"
-                onClick={() => {
-                  setActiveLeadDrawerId(null);
-                  router.push("/blitz");
-                }}
-                className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] text-xs font-bold px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+                onClick={() => setShowPhoneQr((v) => !v)}
+                title="On a Windows/Desktop PC? Scan QR with your iPhone/Android camera to dial or text from your personal SIM immediately"
+                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
+                  showPhoneQr
+                    ? "bg-[#2DD4BF]/20 border-[#2DD4BF] text-[#2DD4BF]"
+                    : "bg-[#0B0D10] border-white/12 text-slate-300 hover:text-white"
+                }`}
               >
-                <Zap className="w-3.5 h-3.5" />
-                <span>
-                  {lead.lineType === "landline"
-                    ? "Waterfall → DM Blitz"
-                    : "Open in AI Blitz"}
-                </span>
+                <QrCode className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                <span className="hidden sm:inline">QR Sim</span>
               </button>
-            </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void handleCallViaTwilio()}
+              disabled={!lead.phone || isDialingTwilio}
+              title="Call using your Voicel Twilio Local Cell Pool with automatic recording"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B0D10] hover:bg-[#1A2027] disabled:opacity-40 border border-[#2DD4BF]/40 text-[#2DD4BF] text-xs font-bold px-3 py-1.5 transition-colors cursor-pointer"
+            >
+              {isDialingTwilio ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <PhoneCall className="w-3.5 h-3.5" />
+              )}
+              <span>Call via Twilio</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (lead.listName) setSelectedListFilter(lead.listName);
+                setActiveLeadDrawerId(null);
+                router.push("/blitz");
+              }}
+              className="ml-auto inline-flex items-center gap-1.5 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] text-xs font-extrabold px-3.5 py-1.5 transition-colors cursor-pointer"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>AI Blitz</span>
+            </button>
           </div>
 
-          {/* Sub-Navigation Tabs */}
-          <div className="flex items-center gap-1 pt-1">
+          {showPhoneQr && e164Phone && (
+            <div className="rounded-xl border border-[#2DD4BF]/35 bg-[#0B0D10] p-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={`https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=${encodeURIComponent(
+                    `tel:${e164Phone}`
+                  )}`}
+                  alt={`Scan to call ${lead.phone}`}
+                  className="w-16 h-16 rounded-lg bg-white p-1 shrink-0"
+                />
+                <div className="space-y-1 text-xs">
+                  <p className="font-bold text-white">
+                    Scan with your phone camera to dial {lead.phone}
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Uses your own cell plan ($0 Twilio credits, zero 10DLC needed).
+                    Click an outcome below right after you hang up!
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {QUICK_OUTCOMES.map((out) => (
+                      <button
+                        key={out}
+                        type="button"
+                        onClick={() => {
+                          setQuickOutcomeMode("personal_phone");
+                          logCallDisposition({
+                            prospectId: lead.id,
+                            phone: lead.phone,
+                            prospectName: lead.name,
+                            company: lead.company,
+                            fromNumber: "My Personal Phone",
+                            outcome: out,
+                            durationSec: 90,
+                            callMode: "personal_phone",
+                            notes: "Dialed via Mobile QR Handoff",
+                          });
+                          setShowPhoneQr(false);
+                        }}
+                        className="px-2 py-0.5 rounded-md bg-white/8 hover:bg-[#2DD4BF]/20 text-[10px] font-semibold text-slate-200 hover:text-[#2DD4BF] cursor-pointer"
+                      >
+                        Log: {out}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPhoneQr(false)}
+                className="text-slate-400 hover:text-white self-start cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {quickOutcomeMode && (
+            <div className="rounded-xl border border-[#2DD4BF]/40 bg-[#0E191B] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-mono text-[11px] font-bold text-[#2DD4BF]">
+                Log Call Outcome (
+                {quickOutcomeMode === "personal_phone" ? "My Phone" : "Twilio"}
+                ):
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {QUICK_OUTCOMES.map((out) => (
+                  <button
+                    key={out}
+                    type="button"
+                    onClick={() => handleQuickLogOutcome(out)}
+                    className="px-2.5 py-1 rounded-lg bg-[#11151A] hover:bg-[#2DD4BF] border border-white/10 text-[11px] font-bold text-white hover:text-[#0B0D10] transition-colors cursor-pointer"
+                  >
+                    {out}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setQuickOutcomeMode(null)}
+                  className="text-slate-400 hover:text-white px-1 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pt-0.5">
             {(
               [
-                { id: "overview", label: "Contact & Socials" },
+                { id: "unicorn", label: "Business & All Channels" },
                 {
-                  id: "notes",
-                  label: `Touch Notes (${noteHistory.length})`,
+                  id: "calls",
+                  label: `Calls & Audio (${totalRecordingsCount}/${
+                    callHistory.length + zoeCalls.length
+                  })`,
+                },
+                {
+                  id: "timeline",
+                  label: `Notes & Touchpoints (${unifiedFeedCount})`,
                 },
                 {
                   id: "files",
-                  label: `Cloud File Vault (${attachments.length})`,
+                  label: `25 MB File Vault (${attachments.length})`,
                 },
               ] as const
             ).map((t) => (
@@ -269,10 +775,10 @@ export default function LeadDetailDrawer() {
                 key={t.id}
                 type="button"
                 onClick={() => setActiveTab(t.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   activeTab === t.id
                     ? "bg-[#2DD4BF]/15 text-[#2DD4BF] border border-[#2DD4BF]/35"
-                    : "text-slate-400 hover:text-white hover:bg-white/4"
+                    : "text-slate-400 hover:text-white hover:bg-white/5 border border-transparent"
                 }`}
               >
                 {t.label}
@@ -281,244 +787,644 @@ export default function LeadDetailDrawer() {
           </div>
         </div>
 
-        {/* Drawer Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
-          {/* =========================================================
-              TAB 1: CONTACT & 6-CHANNEL SOCIAL HANDLES
-              ========================================================= */}
-          {activeTab === "overview" && (
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
+          {isEditingThisLead && (
+            <form
+              onSubmit={saveLeadEdits}
+              className="rounded-2xl border border-[#2DD4BF]/40 bg-[#11151A] p-4 space-y-3 text-xs"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                  Edit Unicorn Lead Card Fields
+                </span>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold px-3 py-1.5 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Save All Changes</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-slate-400 block mb-1">
+                    Business / Title
+                  </label>
+                  <input
+                    type="text"
+                    value={draftCompany}
+                    onChange={(e) => setDraftCompany(e.target.value)}
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">
+                    Contact / Owner Name
+                  </label>
+                  <input
+                    type="text"
+                    value={draftName}
+                    onChange={(e) => setDraftName(e.target.value)}
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Phone</label>
+                  <input
+                    type="tel"
+                    value={draftPhone}
+                    onChange={(e) => setDraftPhone(e.target.value)}
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Email</label>
+                  <input
+                    type="email"
+                    value={draftEmail}
+                    onChange={(e) => setDraftEmail(e.target.value)}
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Website</label>
+                  <input
+                    type="text"
+                    value={draftWebsite}
+                    onChange={(e) => setDraftWebsite(e.target.value)}
+                    placeholder="https://company.com"
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">
+                    Address / Street
+                  </label>
+                  <input
+                    type="text"
+                    value={draftAddress}
+                    onChange={(e) => setDraftAddress(e.target.value)}
+                    placeholder="1620 E Sahara Ave, Las Vegas, NV"
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-slate-400 block mb-1">
+                      Google Rating
+                    </label>
+                    <input
+                      type="text"
+                      value={draftRating}
+                      onChange={(e) => setDraftRating(e.target.value)}
+                      placeholder="4.9"
+                      className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-400 block mb-1">Reviews</label>
+                    <input
+                      type="number"
+                      value={draftReviews}
+                      onChange={(e) => setDraftReviews(e.target.value)}
+                      placeholder="64"
+                      className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">
+                    Next Step / Callback Reminder
+                  </label>
+                  <input
+                    type="text"
+                    value={draftNextStep}
+                    onChange={(e) => setDraftNextStep(e.target.value)}
+                    placeholder="Thu 2:00 PM walkthrough"
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-slate-400 block mb-1">
+                  Business Opening Hours (one line per schedule block)
+                </label>
+                <textarea
+                  rows={3}
+                  value={draftHoursText}
+                  onChange={(e) => setDraftHoursText(e.target.value)}
+                  placeholder={
+                    "Mon–Fri: 8:00 AM – 6:00 PM\nSat: 9:00 AM – 2:00 PM\nSun: Closed"
+                  }
+                  className="w-full bg-[#0B0D10] border border-white/12 rounded-lg p-2.5 text-white outline-none focus:border-[#2DD4BF]"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-white/8 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-slate-400 block mb-1">Instagram</label>
+                  <input
+                    type="text"
+                    value={draftIg}
+                    onChange={(e) => setDraftIg(e.target.value)}
+                    placeholder="@handle or instagram.com/..."
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Facebook</label>
+                  <input
+                    type="text"
+                    value={draftFb}
+                    onChange={(e) => setDraftFb(e.target.value)}
+                    placeholder="facebook.com/..."
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">TikTok</label>
+                  <input
+                    type="text"
+                    value={draftTt}
+                    onChange={(e) => setDraftTt(e.target.value)}
+                    placeholder="@handle or tiktok.com/@..."
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">WhatsApp</label>
+                  <input
+                    type="text"
+                    value={draftWa}
+                    onChange={(e) => setDraftWa(e.target.value)}
+                    placeholder="+1702..."
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">LinkedIn</label>
+                  <input
+                    type="text"
+                    value={draftLi}
+                    onChange={(e) => setDraftLi(e.target.value)}
+                    placeholder="linkedin.com/in/..."
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">
+                    X / Twitter
+                  </label>
+                  <input
+                    type="text"
+                    value={draftX}
+                    onChange={(e) => setDraftX(e.target.value)}
+                    placeholder="@handle or x.com/..."
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-slate-400 block mb-1">YouTube</label>
+                  <input
+                    type="text"
+                    value={draftYt}
+                    onChange={(e) => setDraftYt(e.target.value)}
+                    placeholder="youtube.com/@..."
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+              </div>
+            </form>
+          )}
+
+          {activeTab === "unicorn" && (
             <div className="space-y-5">
               <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#2DD4BF]">
-                    Contact &amp; 6-Channel Handles
+                  <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                    1-Click Direct Channel Launchpad (Auto-Logs Touch)
                   </span>
-                  {!isEditingThisLead && (
-                    <button
-                      type="button"
-                      onClick={startEditingHandles}
-                      className="text-xs font-semibold text-[#2DD4BF] hover:underline cursor-pointer"
-                    >
-                      Edit Handles
-                    </button>
-                  )}
+                  <span className="text-[11px] text-slate-400">
+                    Click any active channel to open immediately
+                  </span>
                 </div>
 
-                {isEditingThisLead ? (
-                  <form onSubmit={saveContactAndSocials} className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                      <div>
-                        <label className="text-slate-400 block mb-1">
-                          Email
-                        </label>
-                        <input
-                          type="email"
-                          value={draftEmail}
-                          onChange={(e) => setDraftEmail(e.target.value)}
-                          placeholder="owner@company.com"
-                          className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-slate-400 block mb-1">
-                          Website
-                        </label>
-                        <input
-                          type="text"
-                          value={draftWebsite}
-                          onChange={(e) => setDraftWebsite(e.target.value)}
-                          placeholder="https://company.com"
-                          className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-slate-400 block mb-1">
-                          Instagram Handle
-                        </label>
-                        <input
-                          type="text"
-                          value={draftIg}
-                          onChange={(e) => setDraftIg(e.target.value)}
-                          placeholder="@handle"
-                          className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-slate-400 block mb-1">
-                          Facebook Page / Messenger
-                        </label>
-                        <input
-                          type="text"
-                          value={draftFb}
-                          onChange={(e) => setDraftFb(e.target.value)}
-                          placeholder="page.slug"
-                          className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-slate-400 block mb-1">
-                          TikTok Handle
-                        </label>
-                        <input
-                          type="text"
-                          value={draftTt}
-                          onChange={(e) => setDraftTt(e.target.value)}
-                          placeholder="@tiktokhandle"
-                          className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-slate-400 block mb-1">
-                          WhatsApp Number
-                        </label>
-                        <input
-                          type="text"
-                          value={draftWa}
-                          onChange={(e) => setDraftWa(e.target.value)}
-                          placeholder="+17025550199"
-                          className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="text-xs">
-                      <label className="text-slate-400 block mb-1">
-                        Location / Market Address
-                      </label>
-                      <input
-                        type="text"
-                        value={draftAddress}
-                        onChange={(e) => setDraftAddress(e.target.value)}
-                        placeholder="Las Vegas, NV"
-                        className="w-full bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-end gap-2 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {socialChannelsList.map((ch) => {
+                    const active = Boolean(ch.value && ch.href !== "#");
+                    return (
                       <button
+                        key={ch.key}
                         type="button"
-                        onClick={() => setEditingLeadId(null)}
-                        className="px-3 py-1.5 rounded-lg text-xs text-slate-400 hover:text-white cursor-pointer"
+                        disabled={!active}
+                        onClick={() =>
+                          handleLaunchExternal(
+                            ch.kind,
+                            `Opened ${ch.label} → ${ch.value}`,
+                            ch.href
+                          )
+                        }
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-all ${
+                          active
+                            ? `${ch.accent} hover:brightness-110 cursor-pointer`
+                            : "border-white/6 bg-[#0B0D10]/60 text-slate-500 opacity-55 cursor-not-allowed"
+                        }`}
                       >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-bold text-xs px-3.5 py-1.5 rounded-lg cursor-pointer"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Save Handles</span>
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <div className="space-y-2.5 text-xs">
-                    <div className="flex items-center justify-between py-1 border-b border-white/6">
-                      <span className="text-slate-400 inline-flex items-center gap-1.5">
-                        <Mail className="w-3.5 h-3.5 text-[#2DD4BF]" /> Email
-                      </span>
-                      <span className="text-white font-mono">
-                        {lead.email || "—"}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between py-1 border-b border-white/6">
-                      <span className="text-slate-400 inline-flex items-center gap-1.5">
-                        <Globe className="w-3.5 h-3.5 text-[#2DD4BF]" /> Website
-                      </span>
-                      <span className="text-white font-mono truncate max-w-64">
-                        {lead.website || "—"}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between py-1 border-b border-white/6">
-                      <span className="text-slate-400 inline-flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-[#2DD4BF]" /> Market
-                      </span>
-                      <span className="text-white truncate max-w-64">
-                        {lead.address || "—"}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 pt-2">
-                      {[
-                        {
-                          label: "Instagram",
-                          val: lead.socials?.instagram,
-                        },
-                        {
-                          label: "Facebook",
-                          val: lead.socials?.facebook,
-                        },
-                        {
-                          label: "TikTok",
-                          val: lead.socials?.tiktok,
-                        },
-                        {
-                          label: "WhatsApp",
-                          val: lead.socials?.whatsapp,
-                        },
-                      ].map((s) => (
-                        <div
-                          key={s.label}
-                          className="bg-[#0B0D10] border border-white/8 rounded-xl px-3 py-2"
-                        >
-                          <div className="text-[10px] font-mono uppercase text-slate-500">
-                            {s.label}
+                        <div className="min-w-0">
+                          <div className="font-mono text-[10px] uppercase tracking-wider opacity-85">
+                            {ch.label}
                           </div>
-                          <div className="text-xs font-semibold text-white truncate">
-                            {s.val || "Not set"}
+                          <div className="text-xs font-bold text-white truncate mt-0.5">
+                            {ch.value || "Not set — click Edit"}
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                        {active && (
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {/* Telemetry Summary */}
-              <div className="grid grid-cols-3 gap-2.5 text-center">
-                <div className="bg-[#11151A] border border-white/8 rounded-xl p-3">
-                  <div className="text-[10px] font-mono uppercase text-slate-400">
-                    Total Dials
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                      <Clock className="w-3.5 h-3.5" />
+                      Business Opening Hours
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-mono text-[10px] font-bold">
+                      Active Hours
+                    </span>
                   </div>
-                  <div className="text-base font-bold text-white mt-0.5">
+
+                  <div className="space-y-1 text-xs text-slate-200">
+                    {(lead.openingHours && lead.openingHours.length > 0
+                      ? lead.openingHours
+                      : ["Mon–Fri: 8:00 AM – 6:00 PM"]
+                    ).map((line, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between rounded-lg bg-[#0B0D10] border border-white/6 px-2.5 py-1.5 font-mono text-[11px]"
+                      >
+                        <span>{line}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-2.5 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                    <MapPin className="w-3.5 h-3.5" />
+                    Location, Rating &amp; Next Step
+                  </span>
+
+                  <div className="space-y-2">
+                    <div className="rounded-lg bg-[#0B0D10] border border-white/6 p-2.5">
+                      <div className="text-[10px] font-mono uppercase text-slate-400">
+                        Street / Market Address
+                      </div>
+                      {lead.address ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleLaunchExternal(
+                              "website_visit",
+                              `Opened Google Maps → ${lead.address}`,
+                              `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                                `${lead.company} ${lead.address}`
+                              )}`
+                            )
+                          }
+                          className="text-left text-xs font-semibold text-[#2DD4BF] hover:underline mt-0.5 cursor-pointer flex items-center gap-1"
+                        >
+                          <span>{lead.address}</span>
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                        </button>
+                      ) : (
+                        <p className="text-slate-500 mt-0.5">No address set</p>
+                      )}
+                    </div>
+
+                    <div className="rounded-lg bg-[#0B0D10] border border-white/6 p-2.5 flex items-center justify-between">
+                      <div>
+                        <div className="text-[10px] font-mono uppercase text-slate-400">
+                          Next Action
+                        </div>
+                        <div className="text-xs font-bold text-white mt-0.5">
+                          {lead.nextStep || "Initial multi-channel touch"}
+                        </div>
+                      </div>
+                      <CalendarClock className="w-4 h-4 text-[#2DD4BF] shrink-0" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 gap-2 text-center">
+                <div className="bg-[#11151A] border border-white/8 rounded-xl p-2.5">
+                  <div className="text-[10px] font-mono uppercase text-slate-400">
+                    Dials
+                  </div>
+                  <div className="text-base font-extrabold text-white mt-0.5 tabular-nums">
                     {lead.dials}
                   </div>
                 </div>
-                <div className="bg-[#11151A] border border-white/8 rounded-xl p-3">
+                <div className="bg-[#11151A] border border-white/8 rounded-xl p-2.5">
                   <div className="text-[10px] font-mono uppercase text-slate-400">
-                    List Segment
+                    Recordings
                   </div>
-                  <div className="text-xs font-bold text-[#2DD4BF] mt-1 truncate">
-                    {lead.listName}
+                  <div className="text-base font-extrabold text-[#2DD4BF] mt-0.5 tabular-nums">
+                    {totalRecordingsCount}
                   </div>
                 </div>
-                <div className="bg-[#11151A] border border-white/8 rounded-xl p-3">
+                <div className="bg-[#11151A] border border-white/8 rounded-xl p-2.5">
+                  <div className="text-[10px] font-mono uppercase text-slate-400">
+                    Touches
+                  </div>
+                  <div className="text-base font-extrabold text-white mt-0.5 tabular-nums">
+                    {unifiedFeedCount}
+                  </div>
+                </div>
+                <div className="bg-[#11151A] border border-white/8 rounded-xl p-2.5">
                   <div className="text-[10px] font-mono uppercase text-slate-400">
                     Last Outcome
                   </div>
-                  <div className="text-xs font-bold text-white mt-1 truncate">
+                  <div className="text-[11px] font-bold text-white mt-1 truncate">
                     {lead.lastCallOutcome}
                   </div>
                 </div>
               </div>
 
-              {lead.notes && (
-                <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-1.5">
-                  <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#2DD4BF]">
-                    Latest Pinned Context (Fed to Gemini 3.8 Cooker)
-                  </div>
-                  <p className="text-xs text-slate-300 whitespace-pre-line leading-relaxed">
-                    {lead.notes}
-                  </p>
+              <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Master List &amp; Auto-Segmented Blitz Lists
+                  </span>
+                  <span className="font-mono text-[11px] font-bold text-[#2DD4BF]">
+                    {lead.listName}
+                  </span>
                 </div>
-              )}
+                <div className="flex flex-wrap gap-1.5">
+                  {(lead.channelLists && lead.channelLists.length > 0
+                    ? lead.channelLists
+                    : [lead.listName]
+                  ).map((cl) => (
+                    <button
+                      key={cl}
+                      type="button"
+                      onClick={() => {
+                        setSelectedListFilter(cl);
+                        setActiveLeadDrawerId(null);
+                        router.push("/blitz");
+                      }}
+                      title="Jump straight to AI Blitz filtered to this segmented channel list"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0B0D10] hover:bg-[#2DD4BF]/15 border border-white/10 hover:border-[#2DD4BF]/40 text-[11px] font-medium text-slate-200 hover:text-[#2DD4BF] cursor-pointer"
+                    >
+                      <Zap className="w-2.5 h-2.5 text-[#2DD4BF]" />
+                      <span>{cl}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-3">
+                <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF] flex items-center gap-1.5">
+                  <StickyNote className="w-3.5 h-3.5" />
+                  Quick Note &amp; Gemini 3.8 Context
+                </span>
+
+                <form onSubmit={handleAddNote} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={noteDraft}
+                    onChange={(e) => setNoteDraft(e.target.value)}
+                    placeholder="Type discovery notes, gatekeeper name, or personal hook..."
+                    className="flex-1 rounded-xl border border-white/10 bg-[#0B0D10] px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!noteDraft.trim()}
+                    className="inline-flex items-center gap-1 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-40 px-3.5 py-2 text-xs font-extrabold text-[#0B0D10] cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Save</span>
+                  </button>
+                </form>
+
+                {lead.notes && (
+                  <div className="rounded-xl bg-[#0B0D10] border border-white/8 p-3 text-xs text-slate-200 whitespace-pre-line leading-relaxed">
+                    {lead.notes}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
-          {/* =========================================================
-              TAB 2: TIMESTAMPED MULTI-CHANNEL TOUCH NOTES
-              ========================================================= */}
-          {activeTab === "notes" && (
+          {activeTab === "calls" && (
+            <div className="space-y-4">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                    <Bot className="w-3.5 h-3.5" />
+                    Vapi / AI Zoe Voice Calls ({zoeCalls.length})
+                  </span>
+                </div>
+
+                {zoeCalls.length === 0 ? (
+                  <div className="rounded-2xl border border-white/8 bg-[#11151A] p-4 text-xs text-slate-400">
+                    No Vapi / AI Zoe speed-to-lead calls matched to{" "}
+                    {lead.phone || lead.name} yet.
+                  </div>
+                ) : (
+                  zoeCalls.map((zc) => {
+                    const isOpen = expandedZoeId === zc.id;
+                    return (
+                      <div
+                        key={zc.id}
+                        className="rounded-2xl border border-[#2DD4BF]/30 bg-[#11151A] p-4 space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="px-2 py-0.5 rounded bg-[#2DD4BF]/15 text-[#2DD4BF] font-mono text-[10px] font-bold">
+                                VAPI · AI ZOE ({zc.responseTimeSec}s ring)
+                              </span>
+                              <span className="text-xs font-bold text-white">
+                                {zc.status}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-400 mt-0.5">
+                              {zc.source} · {formatDuration(zc.durationSec)} ·{" "}
+                              {zc.receivedAt}
+                            </p>
+                          </div>
+                          {zc.appointmentSlot && (
+                            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-bold text-emerald-300">
+                              {zc.appointmentSlot}
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          {zc.summary}
+                        </p>
+
+                        {zc.recordingUrl && (
+                          <div className="rounded-xl bg-[#0B0D10] border border-white/8 p-2.5 space-y-1">
+                            <div className="font-mono text-[10px] uppercase text-[#2DD4BF] flex items-center gap-1">
+                              <Headphones className="w-3 h-3" />
+                              Vapi Dual-Channel Audio Recording
+                            </div>
+                            <audio
+                              controls
+                              src={zc.recordingUrl}
+                              className="w-full h-8"
+                            />
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedZoeId(isOpen ? null : zc.id)
+                          }
+                          className="text-[11px] font-semibold text-[#2DD4BF] hover:underline cursor-pointer"
+                        >
+                          {isOpen
+                            ? "Hide Voice Transcript"
+                            : `View Full Transcript (${zc.transcript.length} turns)`}
+                        </button>
+
+                        {isOpen && (
+                          <div className="space-y-1.5 pt-1">
+                            {zc.transcript.map((turn, i) => (
+                              <div
+                                key={i}
+                                className="rounded-xl bg-[#0B0D10] border border-white/8 p-2.5 text-xs"
+                              >
+                                <span className="font-mono text-[10px] font-bold uppercase text-[#2DD4BF] block">
+                                  {turn.speaker}
+                                </span>
+                                <span className="text-slate-200">
+                                  {turn.text}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="space-y-2.5 pt-2">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-white">
+                  <Headphones className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                  Power Dialer &amp; Personal Phone Calls ({callHistory.length})
+                </span>
+
+                {callHistory.length === 0 ? (
+                  <div className="rounded-2xl border border-white/8 bg-[#11151A] p-6 text-center space-y-2">
+                    <p className="text-xs text-slate-400">
+                      No outbound calls logged for this lead yet.
+                    </p>
+                    <div className="flex justify-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleCallViaMyPhone}
+                        className="px-3 py-1.5 rounded-lg bg-white text-[#0B0D10] text-xs font-bold cursor-pointer"
+                      >
+                        Call via My Phone ($0)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCallViaTwilio()}
+                        className="px-3 py-1.5 rounded-lg bg-[#2DD4BF] text-[#0B0D10] text-xs font-bold cursor-pointer"
+                      >
+                        Call via Twilio
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  callHistory.map((c) => (
+                    <div
+                      key={c.id}
+                      className="rounded-2xl border border-white/8 bg-[#11151A] p-4 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded bg-white/8 font-mono text-[10px] font-bold uppercase text-[#2DD4BF]">
+                            {c.callMode === "personal_phone"
+                              ? "MY PHONE"
+                              : "TWILIO DIALER"}
+                          </span>
+                          <span className="text-xs font-bold text-white">
+                            {c.outcome}
+                          </span>
+                          <span className="font-mono text-[11px] text-slate-400">
+                            · {formatDuration(c.durationSec)}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[10px] text-slate-500">
+                          {new Date(c.createdAt).toLocaleDateString()}
+                        </span>
+                      </div>
+
+                      <div className="text-[11px] text-slate-400">
+                        From:{" "}
+                        <span className="font-mono text-slate-200">
+                          {c.fromNumber}
+                        </span>{" "}
+                        · Rep: {c.rep}
+                      </div>
+
+                      {c.notes && (
+                        <p className="text-xs text-slate-200 bg-[#0B0D10] border border-white/6 rounded-xl p-2.5">
+                          {c.notes}
+                        </p>
+                      )}
+
+                      {(c.recordingUrl || c.hasRecording) && (
+                        <div className="rounded-xl bg-[#0B0D10] border border-white/8 p-2.5 space-y-1.5">
+                          <div className="font-mono text-[10px] uppercase text-[#2DD4BF] flex items-center gap-1">
+                            <Headphones className="w-3 h-3" />
+                            Answer-Only Call Recording
+                          </div>
+                          {c.recordingUrl ? (
+                            <audio
+                              controls
+                              src={c.recordingUrl}
+                              className="w-full h-8"
+                            />
+                          ) : (
+                            <p className="text-[11px] text-slate-400">
+                              Recording synced in Twilio Call Log
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {c.transcriptText && (
+                        <div className="rounded-xl bg-[#0B0D10] border border-white/8 p-2.5 text-xs text-slate-300 leading-relaxed">
+                          <span className="font-mono text-[10px] font-bold uppercase text-[#2DD4BF] block mb-1">
+                            Call Transcript Snippet
+                          </span>
+                          {c.transcriptText}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "timeline" && (
             <div className="space-y-4">
               <form
                 onSubmit={handleAddNote}
@@ -526,7 +1432,7 @@ export default function LeadDetailDrawer() {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#2DD4BF]">
-                    Log Timestamped Note
+                    Log Note or Manual Channel Touch
                   </span>
                   <select
                     value={noteChannel}
@@ -535,7 +1441,7 @@ export default function LeadDetailDrawer() {
                   >
                     {NOTE_CHANNELS.map((ch) => (
                       <option key={ch} value={ch}>
-                        Tag: {ch}
+                        Channel: {ch}
                       </option>
                     ))}
                   </select>
@@ -545,7 +1451,7 @@ export default function LeadDetailDrawer() {
                   rows={3}
                   value={noteDraft}
                   onChange={(e) => setNoteDraft(e.target.value)}
-                  placeholder="Add call discovery notes, roof/ad-spend details, or personal bio hooks (Gemini 3.8 automatically uses this in /blitz!)..."
+                  placeholder="Write call notes, DM replies, pricing objections, or follow-up context..."
                   className="w-full bg-[#0B0D10] border border-white/10 rounded-xl p-3 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF]"
                 />
 
@@ -553,45 +1459,74 @@ export default function LeadDetailDrawer() {
                   <button
                     type="submit"
                     disabled={!noteDraft.trim()}
-                    className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-40 text-[#0B0D10] font-bold text-xs px-4 py-2 rounded-lg cursor-pointer"
+                    className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-40 text-[#0B0D10] font-extrabold text-xs px-4 py-2 rounded-lg cursor-pointer"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>Save Note</span>
+                    <span>Save Touchpoint Note</span>
                   </button>
                 </div>
               </form>
 
-              {noteHistory.length === 0 ? (
-                <div className="text-center py-10 text-xs text-slate-500">
-                  No timestamped notes logged on this Lead Card yet.
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {noteHistory.map((item) => (
-                    <div
-                      key={item.id}
-                      className="bg-[#11151A] border border-white/8 rounded-xl p-3.5 space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between text-[10px] font-mono">
-                        <span className="inline-flex items-center gap-1 text-[#2DD4BF] font-bold uppercase">
-                          <StickyNote className="w-3 h-3" />
-                          {item.channel} · {item.author}
-                        </span>
-                        <span className="text-slate-500">{item.createdAt}</span>
+              <div className="space-y-2.5">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-white">
+                  <Activity className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                  Complete Omnichannel Touchpoint History
+                </span>
+
+                {touchpoints.length === 0 && noteHistory.length === 0 ? (
+                  <div className="rounded-2xl border border-white/8 bg-[#11151A] py-8 text-center text-xs text-slate-500">
+                    Every call, SMS, WhatsApp, IG/FB/TikTok DM, email click,
+                    file upload, and note appears here automatically.
+                  </div>
+                ) : (
+                  <>
+                    {touchpoints.map((tp) => (
+                      <div
+                        key={tp.id}
+                        className="rounded-xl border border-white/8 bg-[#11151A] p-3.5 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between text-[10px] font-mono">
+                          <span className="text-[#2DD4BF] font-bold uppercase">
+                            {tp.kind.replace("_", " ")} · {tp.author}
+                          </span>
+                          <span className="text-slate-500">{tp.createdAt}</span>
+                        </div>
+                        <p className="text-xs font-bold text-white">
+                          {tp.title}
+                        </p>
+                        {tp.detail && (
+                          <p className="text-xs text-slate-300 whitespace-pre-line break-all">
+                            {tp.detail}
+                          </p>
+                        )}
                       </div>
-                      <p className="text-xs text-slate-200 whitespace-pre-line leading-relaxed">
-                        {item.text}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    ))}
+
+                    {noteHistory.map((item) => (
+                      <div
+                        key={item.id}
+                        className="rounded-xl border border-white/8 bg-[#11151A] p-3.5 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between text-[10px] font-mono">
+                          <span className="inline-flex items-center gap-1 text-[#2DD4BF] font-bold uppercase">
+                            <MessageSquare className="w-3 h-3" />
+                            {item.channel} · {item.author}
+                          </span>
+                          <span className="text-slate-500">
+                            {item.createdAt}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-200 whitespace-pre-line leading-relaxed">
+                          {item.text}
+                        </p>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
             </div>
           )}
 
-          {/* =========================================================
-              TAB 3: SUPABASE CLOUD FILE VAULT (25 MB PER FILE)
-              ========================================================= */}
           {activeTab === "files" && (
             <div className="space-y-4">
               <div className="bg-[#11151A] border border-dashed border-[#2DD4BF]/40 rounded-2xl p-5 text-center space-y-3">
@@ -613,13 +1548,13 @@ export default function LeadDetailDrawer() {
                   <p className="text-xs font-bold text-white">
                     {isUploading
                       ? "Encrypting & uploading to Supabase Lead Vault..."
-                      : "Attach proposals, roof/solar audits, PDFs, or screenshots"}
+                      : "Attach proposals, roof/solar audits, PDFs, contracts, or screenshots"}
                   </p>
                   <p className="text-[11px] text-slate-400">
                     Up to 25 MB per file ·{" "}
                     {isCloudSynced
                       ? "Synced to private Supabase Storage (lead-files)"
-                      : "Local sandbox preview (sign in for 25 MB Cloud Vault)"}
+                      : "Local workspace preview (sign in for 25 MB Cloud Vault)"}
                   </p>
                 </div>
                 <button
@@ -635,7 +1570,7 @@ export default function LeadDetailDrawer() {
 
               {attachments.length === 0 ? (
                 <div className="text-center py-8 text-xs text-slate-500">
-                  No files attached to {lead.name} yet.
+                  No files attached to {lead.company || lead.name} yet.
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -653,7 +1588,7 @@ export default function LeadDetailDrawer() {
                             {att.name}
                           </p>
                           <p className="text-[10px] font-mono text-slate-400">
-                            {att.sizeLabel} · {att.uploadedAt}
+                            {att.typeLabel} · {att.sizeLabel} · {att.uploadedAt}
                           </p>
                         </div>
                       </div>
@@ -690,8 +1625,7 @@ export default function LeadDetailDrawer() {
           )}
         </div>
 
-        {/* Footer Membrane Sync Indicator */}
-        <div className="px-6 py-3 bg-[#11151A] border-t border-white/8 flex items-center justify-between text-[11px] text-slate-400">
+        <div className="px-6 py-3 bg-[#11151A] border-t border-white/8 flex items-center justify-between text-[11px] text-slate-400 shrink-0">
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-[#2DD4BF]" />
             <span>

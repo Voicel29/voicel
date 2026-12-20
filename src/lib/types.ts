@@ -22,6 +22,8 @@ export type BlitzChannel =
   | "tiktok"
   | "email";
 
+export type VoiceCallMethod = "twilio" | "personal_phone";
+
 export type BlitzStage = "opener" | "followup" | "closer";
 
 export type BlitzAngle =
@@ -35,12 +37,58 @@ export interface ProspectSocials {
   facebook?: string;
   tiktok?: string;
   whatsapp?: string;
+  x?: string;
+  linkedin?: string;
+  youtube?: string;
 }
+
+export type SocialChannelFilterKey =
+  | "all"
+  | "phone"
+  | "sms"
+  | "whatsapp"
+  | "instagram"
+  | "facebook"
+  | "tiktok"
+  | "email"
+  | "linkedin"
+  | "x"
+  | "youtube"
+  | "website";
 
 export interface ProspectNoteItem {
   id: string;
   text: string;
   channel?: string;
+  author: string;
+  createdAt: string;
+}
+
+export type TouchpointKind =
+  | "call_twilio"
+  | "call_phone"
+  | "vapi_zoe"
+  | "sms"
+  | "whatsapp"
+  | "instagram"
+  | "facebook"
+  | "tiktok"
+  | "linkedin"
+  | "x"
+  | "youtube"
+  | "email"
+  | "website_visit"
+  | "file_upload"
+  | "note";
+
+export interface ProspectTouchpoint {
+  id: string;
+  kind: TouchpointKind;
+  title: string;
+  detail?: string;
+  outcome?: string;
+  durationSec?: number;
+  recordingUrl?: string;
   author: string;
   createdAt: string;
 }
@@ -54,6 +102,29 @@ export interface ProspectAttachment {
   dataUrl?: string;
 }
 
+export interface LeadImportColumnMapping {
+  title: string;
+  name: string;
+  address: string;
+  street: string;
+  rating: string;
+  reviewCount: string;
+  email: string;
+  phone: string;
+  website: string;
+  openingHours: string;
+  socials: string;
+  instagram: string;
+  facebook: string;
+  tiktok: string;
+  whatsapp: string;
+  linkedin: string;
+  x: string;
+  youtube: string;
+  notes: string;
+  tags: string;
+}
+
 export interface Prospect {
   id: string;
   workspaceId?: string;
@@ -63,13 +134,18 @@ export interface Prospect {
   email: string;
   website: string;
   address: string;
+  street?: string;
   rating: string;
   reviewCount: number;
   openingHours: string[];
   status: ProspectStatus;
   campaign: string;
   listName: string;
+  /** Auto-segmented channel lists (e.g. "Las Vegas REI · Instagram", "Las Vegas REI · Facebook") */
+  channelLists?: string[];
   nextStep: string;
+  followUpAt?: string;
+  leadScore?: number;
   owner: string;
   lastCallAt: string;
   lastCallOutcome: string;
@@ -81,10 +157,18 @@ export interface Prospect {
   carrier: string;
   validatedAt?: string;
   // Restored & Unicorn Multi-Channel Fields
+  rawSocialsText?: string;
   socials?: ProspectSocials;
   noteHistory?: ProspectNoteItem[];
+  touchpoints?: ProspectTouchpoint[];
   attachments?: ProspectAttachment[];
-  lastChannelTouched?: BlitzChannel | "voice";
+  lastChannelTouched?:
+    | BlitzChannel
+    | "voice"
+    | "personal_phone"
+    | "linkedin"
+    | "x"
+    | "youtube";
 }
 
 export type CallOutcome =
@@ -119,6 +203,10 @@ export interface CallRecord {
   outcome: CallOutcome;
   durationSec: number;
   hasRecording: boolean;
+  recordingUrl?: string;
+  recordingSource?: "twilio" | "vapi" | "personal_phone";
+  callMode?: VoiceCallMethod;
+  transcriptText?: string;
   notes: string;
   createdAt: string;
 }
@@ -218,6 +306,7 @@ export type ZoeCallStatus =
 export interface ZoeInboundLead {
   id: string;
   workspaceId: string;
+  prospectId?: string;
   name: string;
   company: string;
   phone: string;
@@ -231,6 +320,8 @@ export interface ZoeInboundLead {
   appointmentSlot?: string;
   qualificationScore: number;
   summary: string;
+  recordingUrl?: string;
+  vapiCallId?: string;
   transcript: { speaker: "Zoe AI" | "Lead"; text: string }[];
   costUsd: number;
 }
@@ -239,7 +330,10 @@ export interface ZoeConfig {
   enabled: boolean;
   agentName: string;
   voiceStyle: "Warm & Consultative" | "Fast & Direct" | "Executive Concierge";
-  primaryGoal: "Qualify & Book Calendar" | "Live Transfer to Rep" | "Confirm Form & Set Callback";
+  primaryGoal:
+    | "Qualify & Book Calendar"
+    | "Live Transfer to Rep"
+    | "Confirm Form & Set Callback";
   maxRingDelaySec: number;
   autoSmsOnMissed: boolean;
   calendarUrl: string;
@@ -271,6 +365,20 @@ export interface ClientCell {
   bookedMeetings: number;
   nucleus: OfferNucleus;
 }
+
+export const VOICEL_SAMPLE_GOOGLE_SHEET_URL =
+  "https://docs.google.com/spreadsheets/d/1BJpcu0_BzLCTJs-3ap2KmWKLPigzRgLAdOJHv4jVPRY/edit?usp=sharing";
+
+export const VOICEL_SAMPLE_GOOGLE_SHEET_COPY_URL =
+  "https://docs.google.com/spreadsheets/d/1BJpcu0_BzLCTJs-3ap2KmWKLPigzRgLAdOJHv4jVPRY/copy";
+
+export const SAMPLE_SCRAPER_LEAD_CSV = [
+  "title,address,street,rating,email,phone,website,opening_hours,socials,notes",
+  'Limestone Investments,"1620 E Sahara Ave, Las Vegas, NV",1620 E Sahara Ave,4.7,jim@limestone.vegas,+17024307900,https://limestoneinvestments.com,"Mon-Fri 8:00 AM - 6:00 PM, Sat 9:00 AM - 2:00 PM","https://www.facebook.com/LimestoneInvestments, https://www.linkedin.com/in/eaganjim",Active Las Vegas cash buyer & portfolio investor',
+  'Plot Property Group,"5030 Paradise Rd, Las Vegas, NV",5030 Paradise Rd,4.9,vlad@plotpropertygroup.com,+17028257860,https://www.plotpropertygroup.com,"Mon-Fri 8:30 AM - 5:30 PM","https://www.facebook.com/plotpropertygroup, https://www.instagram.com/plotpropertygroup",High-volume multi-family & residential acquisitions',
+  'RjRebel Real Estate Investments,"2208 Fair Ave, Las Vegas, NV",2208 Fair Ave,5.0,offers@rjrebelbuyshouses.com,+17027104450,https://rjrebelbuyshouses.com,"Mon-Sat 8:00 AM - 7:00 PM","https://www.facebook.com/RjRebelRealEstateInvestments, https://www.instagram.com/rjrebelrei, https://www.tiktok.com/@rjrebelrei",Runs local seller campaigns across IG & FB',
+  'Timberwood Realty Group,"3225 McLeod Dr Ste 100, Las Vegas, NV",3225 McLeod Dr Ste 100,4.8,info@timberwoodlv.com,+17025257782,https://www.timberwoodlv.com,"Mon-Fri 9:00 AM - 6:00 PM","https://www.facebook.com/timberwoodlv, https://www.instagram.com/timberwoodlv, https://x.com/timberwoodlv, https://www.youtube.com/@timberwoodlv",Full-channel social presence',
+].join("\n");
 
 export const INITIAL_HOUSE_NUCLEUS: OfferNucleus = {
   businessName: "Voicel House Ops",
@@ -315,12 +423,16 @@ export const INITIAL_CLIENT_CELLS: ClientCell[] = [
     nucleus: {
       businessName: "Silver State Roofing & Solar",
       niche: "Roofing & Solar",
-      icpSummary: "Clark County homeowners with roofs 12+ years old or storm damage",
-      coreOffer: "Free 15-minute drone roof inspection + zero-down insurance claim check",
-      painPointSolved: "Hidden wind/hail leaks before monsoon season spikes repair costs",
+      icpSummary:
+        "Clark County homeowners with roofs 12+ years old or storm damage",
+      coreOffer:
+        "Free 15-minute drone roof inspection + zero-down insurance claim check",
+      painPointSolved:
+        "Hidden wind/hail leaks before monsoon season spikes repair costs",
       proofPoint: "420+ 5-star Nevada installs with full warranty coverage",
       bookingLink: "https://cal.com/silverstate/inspection",
-      ctaQuestion: "Want our tech to run a free 15-min roof check while we're on your street?",
+      ctaQuestion:
+        "Want our tech to run a free 15-min roof check while we're on your street?",
       brandTone: "Casual Peer",
     },
   },
@@ -338,12 +450,15 @@ export const INITIAL_CLIENT_CELLS: ClientCell[] = [
     nucleus: {
       businessName: "Alamo Luxe MedSpa",
       niche: "Medical Aesthetics",
-      icpSummary: "San Antonio women & men inquiring on IG/FB ads for facials & laser",
+      icpSummary:
+        "San Antonio women & men inquiring on IG/FB ads for facials & laser",
       coreOffer: "$99 VIP New-Patient Skin Assessment + $150 treatment credit",
-      painPointSolved: "Leads ghosting Facebook forms when front desks wait 4+ hours to call",
+      painPointSolved:
+        "Leads ghosting Facebook forms when front desks wait 4+ hours to call",
       proofPoint: "4.9-star clinical team with 1,100+ local transformations",
       bookingLink: "https://cal.com/alamoluxe/vip",
-      ctaQuestion: "Do mornings or late afternoons work better to lock in your VIP voucher?",
+      ctaQuestion:
+        "Do mornings or late afternoons work better to lock in your VIP voucher?",
       brandTone: "Direct Executive",
     },
   },
@@ -362,11 +477,14 @@ export const INITIAL_CLIENT_CELLS: ClientCell[] = [
       businessName: "Vegas Desert Home Buyers",
       niche: "Off-Market Acquisitions",
       icpSummary: "Absentee & tired landlords in Las Vegas & Henderson",
-      coreOffer: "As-is cash offer in 24 hours with zero realtor commissions or repairs",
-      painPointSolved: "Months of showings, tenant headaches, and costly rehab out of pocket",
+      coreOffer:
+        "As-is cash offer in 24 hours with zero realtor commissions or repairs",
+      painPointSolved:
+        "Months of showings, tenant headaches, and costly rehab out of pocket",
       proofPoint: "Closed 85+ Clark County homes directly with local title",
       bookingLink: "https://cal.com/vegasdesert/offer",
-      ctaQuestion: "Open to hearing a no-pressure cash number on the property just to compare?",
+      ctaQuestion:
+        "Open to hearing a no-pressure cash number on the property just to compare?",
       brandTone: "Casual Peer",
     },
   },
@@ -382,6 +500,7 @@ export const INITIAL_PROSPECTS: Prospect[] = [
     email: "marcus@vegasdeserthomes.com",
     website: "vegasdeserthomes.com",
     address: "410 S Rampart Blvd, Las Vegas, NV",
+    street: "410 S Rampart Blvd",
     rating: "4.9",
     reviewCount: 64,
     openingHours: [
@@ -392,12 +511,23 @@ export const INITIAL_PROSPECTS: Prospect[] = [
     status: "Connected",
     campaign: "Southwest Acquisitions",
     listName: "Vegas Acquisitions",
+    channelLists: [
+      "Vegas Acquisitions · SMS Mobile",
+      "Vegas Acquisitions · WhatsApp",
+      "Vegas Acquisitions · Instagram",
+      "Vegas Acquisitions · Facebook",
+      "Vegas Acquisitions · TikTok",
+      "Vegas Acquisitions · LinkedIn",
+      "Vegas Acquisitions · Email",
+    ],
     nextStep: "Thu 2:00 PM walkthrough",
+    leadScore: 96,
     owner: "arnold lemuz",
     lastCallAt: "Today",
     lastCallOutcome: "Meeting booked",
     dials: 2,
-    notes: "Runs 35+ seller leads/mo off Facebook ads. Wants AI Zoe speed-to-lead + Direct Mobile SMS.",
+    notes:
+      "Runs 35+ seller leads/mo off Facebook ads. Wants AI Zoe speed-to-lead + Direct Mobile SMS.",
     tags: ["High Intent", "FB Ads Active"],
     lineType: "mobile",
     smsEligible: true,
@@ -408,6 +538,8 @@ export const INITIAL_PROSPECTS: Prospect[] = [
       facebook: "fb.com/vegasdeserthomes",
       tiktok: "@marcusvance.rei",
       whatsapp: "+17028612056",
+      linkedin: "linkedin.com/in/marcusvance-rei",
+      x: "@marcusbuysvegas",
     },
     noteHistory: [
       {
@@ -416,6 +548,28 @@ export const INITIAL_PROSPECTS: Prospect[] = [
         channel: "Voice",
         author: "arnold lemuz",
         createdAt: "Today · 2:14 PM",
+      },
+    ],
+    touchpoints: [
+      {
+        id: "tp-1",
+        kind: "call_twilio",
+        title: "Outbound Call · Meeting booked (3m 04s)",
+        detail:
+          "Spoke live — losing 40% of FB seller leads overnight. Booked Thu 2:00 PM walkthrough.",
+        outcome: "Meeting booked",
+        durationSec: 184,
+        author: "arnold lemuz",
+        createdAt: "Today · 2:14 PM",
+      },
+      {
+        id: "tp-2",
+        kind: "sms",
+        title: "SMS Confirmation Sent",
+        detail:
+          "Sent calendar confirmation + 15-second AI Zoe live demo link.",
+        author: "arnold lemuz",
+        createdAt: "Today · 2:16 PM",
       },
     ],
     attachments: [
@@ -437,13 +591,21 @@ export const INITIAL_PROSPECTS: Prospect[] = [
     email: "elena@silverstateroofing.com",
     website: "silverstateroofing.com",
     address: "2280 Corporate Cir, Henderson, NV",
+    street: "2280 Corporate Cir",
     rating: "4.8",
     reviewCount: 118,
     openingHours: ["Mon–Fri: 7:30 AM – 5:30 PM", "Sat–Sun: Closed"],
     status: "Contacted",
     campaign: "Roofing & Solar",
     listName: "Southwest Contractors",
+    channelLists: [
+      "Southwest Contractors · Instagram",
+      "Southwest Contractors · Facebook",
+      "Southwest Contractors · LinkedIn",
+      "Southwest Contractors · Email",
+    ],
     nextStep: "Send IG DM video audit",
+    leadScore: 84,
     owner: "arnold lemuz",
     lastCallAt: "Today",
     lastCallOutcome: "Left message",
@@ -457,12 +619,33 @@ export const INITIAL_PROSPECTS: Prospect[] = [
     socials: {
       instagram: "@silverstateroofing",
       facebook: "fb.com/silverstateroofingnv",
+      linkedin: "linkedin.com/company/silverstateroofing",
     },
     noteHistory: [
       {
         id: "n-2",
         text: "Front desk landline — queued personal IG opener to Elena.",
         channel: "IG DM",
+        author: "arnold lemuz",
+        createdAt: "Today · 11:05 AM",
+      },
+    ],
+    touchpoints: [
+      {
+        id: "tp-3",
+        kind: "call_twilio",
+        title: "Outbound Call · Left message (41s)",
+        detail: "Reached front desk landline, dropped quick voicemail.",
+        outcome: "Left message",
+        durationSec: 41,
+        author: "arnold lemuz",
+        createdAt: "Today · 11:02 AM",
+      },
+      {
+        id: "tp-4",
+        kind: "instagram",
+        title: "Instagram DM Opener Queued → @silverstateroofing",
+        detail: "Routed via Landline → IG DM waterfall.",
         author: "arnold lemuz",
         createdAt: "Today · 11:05 AM",
       },
@@ -478,13 +661,24 @@ export const INITIAL_PROSPECTS: Prospect[] = [
     email: "josh@houstonoffmarket.io",
     website: "houstonoffmarket.io",
     address: "1900 West Loop S, Houston, TX",
+    street: "1900 West Loop S",
     rating: "4.7",
     reviewCount: 41,
     openingHours: ["Mon–Fri: 8:30 AM – 6:00 PM"],
     status: "New",
     campaign: "Texas Acquisitions",
     listName: "Texas Closers",
+    channelLists: [
+      "Texas Closers · SMS Mobile",
+      "Texas Closers · WhatsApp",
+      "Texas Closers · Instagram",
+      "Texas Closers · TikTok",
+      "Texas Closers · Facebook",
+      "Texas Closers · YouTube",
+      "Texas Closers · Email",
+    ],
     nextStep: "SMS Opener + TikTok DM",
+    leadScore: 88,
     owner: "arnold lemuz",
     lastCallAt: "-",
     lastCallOutcome: "No dials yet",
@@ -500,8 +694,10 @@ export const INITIAL_PROSPECTS: Prospect[] = [
       tiktok: "@joshflipshtx",
       whatsapp: "+17134715408",
       facebook: "fb.com/houstonoffmarket",
+      youtube: "youtube.com/@joshflipshtx",
     },
     noteHistory: [],
+    touchpoints: [],
     attachments: [],
   },
   {
@@ -513,13 +709,22 @@ export const INITIAL_PROSPECTS: Prospect[] = [
     email: "dan@alamometrorestoration.com",
     website: "alamometrorestoration.com",
     address: "8400 Blanco Rd, San Antonio, TX",
+    street: "8400 Blanco Rd",
     rating: "5.0",
     reviewCount: 89,
     openingHours: ["24/7 Emergency Dispatch"],
     status: "Call back",
     campaign: "Texas Contractors",
     listName: "Texas Closers",
+    channelLists: [
+      "Texas Closers · SMS Mobile",
+      "Texas Closers · WhatsApp",
+      "Texas Closers · Instagram",
+      "Texas Closers · Facebook",
+      "Texas Closers · Email",
+    ],
     nextStep: "WhatsApp closer + calendar link",
+    leadScore: 91,
     owner: "arnold lemuz",
     lastCallAt: "Yesterday",
     lastCallOutcome: "Call back",
@@ -536,6 +741,7 @@ export const INITIAL_PROSPECTS: Prospect[] = [
       whatsapp: "+12108924419",
     },
     noteHistory: [],
+    touchpoints: [],
     attachments: [],
   },
   {
@@ -547,13 +753,21 @@ export const INITIAL_PROSPECTS: Prospect[] = [
     email: "sofia@bellaskinmiami.com",
     website: "bellaskinmiami.com",
     address: "1450 Brickell Ave, Miami, FL",
+    street: "1450 Brickell Ave",
     rating: "4.9",
     reviewCount: 204,
-    openingHours: ["Tue–Sat: 9:00 AM – 7:00 PM"],
+    openingHours: ["Tue–Sat: 9:00 AM – 7:00 PM", "Sun–Mon: Closed"],
     status: "New",
     campaign: "MedSpa Speed-to-Lead",
     listName: "MedSpa Creators",
+    channelLists: [
+      "MedSpa Creators · Instagram",
+      "MedSpa Creators · TikTok",
+      "MedSpa Creators · Facebook",
+      "MedSpa Creators · Email",
+    ],
     nextStep: "IG DM Opener",
+    leadScore: 89,
     owner: "arnold lemuz",
     lastCallAt: "-",
     lastCallOutcome: "No dials yet",
@@ -569,6 +783,7 @@ export const INITIAL_PROSPECTS: Prospect[] = [
       facebook: "fb.com/bellaskinmiami",
     },
     noteHistory: [],
+    touchpoints: [],
     attachments: [],
   },
   // Sample Client Cell Leads (Isolated to Silver State Roofing)
@@ -581,13 +796,21 @@ export const INITIAL_PROSPECTS: Prospect[] = [
     email: "g.patterson@gmail.com",
     website: "",
     address: "1142 Anthem Pkwy, Henderson, NV",
+    street: "1142 Anthem Pkwy",
     rating: "5.0",
     reviewCount: 1,
     openingHours: ["Homeowner"],
     status: "New",
     campaign: "Monsoon Roof Check",
     listName: "Henderson Storm Map",
+    channelLists: [
+      "Henderson Storm Map · SMS Mobile",
+      "Henderson Storm Map · WhatsApp",
+      "Henderson Storm Map · Facebook",
+      "Henderson Storm Map · Email",
+    ],
     nextStep: "SMS Drone Inspection Offer",
+    leadScore: 82,
     owner: "Silver State Rep",
     lastCallAt: "-",
     lastCallOutcome: "No dials yet",
@@ -603,6 +826,7 @@ export const INITIAL_PROSPECTS: Prospect[] = [
       whatsapp: "+17025183321",
     },
     noteHistory: [],
+    touchpoints: [],
     attachments: [],
   },
   // Sample Client Cell Lead (Alamo Luxe MedSpa)
@@ -615,13 +839,21 @@ export const INITIAL_PROSPECTS: Prospect[] = [
     email: "camila.reyes@icloud.com",
     website: "",
     address: "Stone Oak, San Antonio, TX",
+    street: "Stone Oak",
     rating: "5.0",
     reviewCount: 1,
     openingHours: ["VIP Patient Lead"],
     status: "Connected",
     campaign: "IG Voucher Reactivation",
     listName: "December IG Leads",
+    channelLists: [
+      "December IG Leads · SMS Mobile",
+      "December IG Leads · WhatsApp",
+      "December IG Leads · Instagram",
+      "December IG Leads · Email",
+    ],
     nextStep: "Friday 3:30 PM Consult",
+    leadScore: 95,
     owner: "MedSpa Concierge",
     lastCallAt: "Today",
     lastCallOutcome: "Meeting booked",
@@ -637,6 +869,7 @@ export const INITIAL_PROSPECTS: Prospect[] = [
       whatsapp: "+12107749201",
     },
     noteHistory: [],
+    touchpoints: [],
     attachments: [],
   },
 ];
@@ -815,7 +1048,8 @@ export const INITIAL_ZOE_LEADS: ZoeInboundLead[] = [
     phone: "(210) 643-8812",
     email: "ryan@apexstormtx.com",
     source: "Facebook Lead Ad",
-    inquiryNote: "Clicked '15-Second AI Speed-to-Lead Demo' — spends $8k/mo on FB ads.",
+    inquiryNote:
+      "Clicked '15-Second AI Speed-to-Lead Demo' — spends $8k/mo on FB ads.",
     receivedAt: "4 mins ago",
     responseTimeSec: 11,
     status: "Booked Appointment",
@@ -888,6 +1122,7 @@ export const INITIAL_ZOE_LEADS: ZoeInboundLead[] = [
   {
     id: "zoe-3",
     workspaceId: "cell-alamo-medspa",
+    prospectId: "lead-client-2",
     name: "Camila Reyes",
     company: "$99 VIP HydraFacial Ad",
     phone: "(210) 774-9201",

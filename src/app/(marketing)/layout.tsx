@@ -20,6 +20,7 @@ import {
   Zap,
 } from "lucide-react";
 import ThemeToggle from "@/components/ThemeToggle";
+import FounderTextWidget from "@/components/FounderTextWidget";
 
 const PRODUCT_MENU_ITEMS = [
   {
@@ -452,7 +453,9 @@ export default function MarketingLayout({
             </p>
             <div className="inline-flex items-center gap-2 rounded-lg border border-white/8 bg-[#11151A] px-3 py-1.5 font-mono text-[11px] text-slate-300">
               <Sparkles className="h-3.5 w-3.5 text-[#2DD4BF]" />
-              <span>AI Zoe Included · Pay Only Raw Minutes &amp; Rented Cells</span>
+              <span>
+                AI Zoe Included · Pay Only Raw Minutes &amp; Rented Cells
+              </span>
             </div>
           </div>
 
@@ -564,6 +567,9 @@ export default function MarketingLayout({
           </div>
         </div>
       </footer>
+
+      {/* FLOATING "TEXT THE FOUNDER" BUTTON & NATIVE SMS CARD (+17028612056) */}
+      <FounderTextWidget />
     </div>
   );
 }
