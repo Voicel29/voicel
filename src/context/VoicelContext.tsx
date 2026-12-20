@@ -457,10 +457,6 @@ function mapUiNucleusToDbPayload(nuc: OfferNucleus, repName: string) {
   };
 }
 
-/**
- * Splits a multi-URL `socials` cell (e.g. "https://www.facebook.com/foo, https://www.linkedin.com/in/bar, https://www.instagram.com/baz")
- * and merges with explicit per-platform columns.
- */
 export function extractSocialsFromRawCell(
   rawSocialsCell: string,
   explicit: Partial<ProspectSocials> = {},
@@ -537,7 +533,11 @@ export function buildAutoChannelLists(
   const lists: string[] = [];
   const s = params.socials || {};
 
-  if (params.phone && params.lineType !== "landline" && params.lineType !== "invalid") {
+  if (
+    params.phone &&
+    params.lineType !== "landline" &&
+    params.lineType !== "invalid"
+  ) {
     lists.push(`${cleanBase} · Phone & SMS`);
   } else if (params.phone) {
     lists.push(`${cleanBase} · Phone Call`);
@@ -603,7 +603,10 @@ function splitCsvRows(csvText: string): string[][] {
 function autoDetectColumnMapping(headers: string[]): LeadImportColumnMapping {
   const lower = headers.map((h) => h.toLowerCase().trim());
 
-  const findExactOrPartial = (exactList: string[], partialList: string[]): string => {
+  const findExactOrPartial = (
+    exactList: string[],
+    partialList: string[]
+  ): string => {
     for (const ex of exactList) {
       const idx = lower.findIndex((h) => h === ex);
       if (idx >= 0) return headers[idx];
@@ -667,18 +670,12 @@ function autoDetectColumnMapping(headers: string[]): LeadImportColumnMapping {
     ),
     tiktok: findExactOrPartial(["tiktok", "tt", "tiktok_url"], ["tiktok"]),
     whatsapp: findExactOrPartial(["whatsapp", "wa"], ["whatsapp"]),
-    linkedin: findExactOrPartial(
-      ["linkedin", "linkedin_url"],
-      ["linkedin"]
-    ),
+    linkedin: findExactOrPartial(["linkedin", "linkedin_url"], ["linkedin"]),
     x: findExactOrPartial(
       ["x_twitter", "twitter", "x", "twitter_url"],
       ["twitter", "x_twitter"]
     ),
-    youtube: findExactOrPartial(
-      ["youtube", "youtube_url", "yt"],
-      ["youtube"]
-    ),
+    youtube: findExactOrPartial(["youtube", "youtube_url", "yt"], ["youtube"]),
     notes: findExactOrPartial(
       ["notes", "note", "description", "bio", "category", "categoryname"],
       ["note", "bio", "context", "comment", "description", "category"]
@@ -710,7 +707,6 @@ function parseMappedCsvToProspects(params: {
     ...(params.mappingOverride || {}),
   };
 
-  // Prevent `name` and `title` colliding onto the exact same `title` column unless no contact column exists
   const colIndex = (headerName: string): number => {
     if (!headerName) return -1;
     return headers.findIndex(
@@ -764,9 +760,10 @@ function parseMappedCsvToProspects(params: {
     const rawName =
       idxName >= 0 && idxName !== idxTitle ? getVal(idxName) : "";
     const rawPhone = getVal(idxPhone);
-    const rawEmail = getVal(idxEmail)
-      .split(/[,;\s]+/)
-      .find((e) => e.includes("@")) || getVal(idxEmail);
+    const rawEmail =
+      getVal(idxEmail)
+        .split(/[,;\s]+/)
+        .find((e) => e.includes("@")) || getVal(idxEmail);
     const rawWebsite = getVal(idxWebsite);
     const rawAddress = getVal(idxAddress);
     const rawStreet = getVal(idxStreet);
@@ -861,7 +858,6 @@ function parseMappedCsvToProspects(params: {
         : "";
     const parsedReviewCount = parseInt(rawReviews.replace(/\D/g, ""), 10);
 
-    // Score lead richness (0–99) based on channels + rating + website
     const channelScoreCount =
       (formattedPhone ? 18 : 0) +
       (rawEmail ? 14 : 0) +
@@ -1089,7 +1085,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // 2. Cloud Hydration from Supabase (/api/workspaces + /api/prospects) when signed in
+  // 2. Cloud Hydration from Supabase (/api/workspaces + /api/prospects + /api/calls)
   const refreshCloudWorkspace = useCallback(async () => {
     const sb = getBrowserSupabase();
     if (!sb) return;
@@ -1109,9 +1105,10 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         Authorization: `Bearer ${token}`,
       };
 
-      const [wsRes, prRes] = await Promise.all([
+      const [wsRes, prRes, callsRes] = await Promise.all([
         fetch("/api/workspaces", { headers: authHeaders }),
         fetch("/api/prospects", { headers: authHeaders }),
+        fetch("/api/calls", { headers: authHeaders }),
       ]);
 
       if (!wsRes.ok) return;
@@ -1177,6 +1174,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
                       "Sat: 9:00 AM – 2:00 PM",
                       "Sun: Closed",
                     ],
+              touchpoints: Array.isArray(cp.touchpoints) ? cp.touchpoints : [],
               channelLists:
                 Array.isArray(cp.channelLists) && cp.channelLists.length > 0
                   ? cp.channelLists
@@ -1189,6 +1187,14 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
                     }),
             }))
           : [];
+      }
+
+      let cloudCalls: CallRecord[] | null = null;
+      if (callsRes.ok) {
+        const callsJson = await callsRes.json();
+        if (Array.isArray(callsJson.calls)) {
+          cloudCalls = callsJson.calls;
+        }
       }
 
       if (cloudProspects.length === 0 && !cloudBootstrappedRef.current) {
@@ -1229,13 +1235,18 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
               : item
           );
 
+        const resolvedCalls =
+          cloudCalls && cloudCalls.length > 0
+            ? cloudCalls
+            : remapWs(prev.allCalls);
+
         return {
           ...prev,
           clientCells: mappedCells,
           activeCellId: keepActive,
           allProspects:
             cloudProspects.length > 0 ? cloudProspects : prev.allProspects,
-          allCalls: remapWs(prev.allCalls),
+          allCalls: resolvedCalls,
           allPoolNumbers: remapWs(prev.allPoolNumbers),
           allZoeLeads: remapWs(prev.allZoeLeads),
           wallet: {
@@ -1378,7 +1389,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     [allZoeLeads, activeCell.id]
   );
 
-  // Live Social Media & Contact Channel Counts for Pills
   const socialChannelCounts = useMemo<
     Record<SocialChannelFilterKey, number>
   >(() => {
@@ -1414,7 +1424,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     return counts;
   }, [prospects]);
 
-  // Master lists + Auto-Segmented Channel Lists for Blitz & Prospects filter
   const availableLists = useMemo(() => {
     const masters = new Set<string>();
     const subLists = new Set<string>();
@@ -1714,6 +1723,17 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         minute: "2-digit",
       });
       const createdAt = `Today · ${stamp}`;
+      const existing = allProspects.find((p) => p.id === prospectId);
+      const nextTouch: ProspectTouchpoint = {
+        id: `tp-note-${Date.now()}`,
+        kind: "note",
+        title: `${channel} Added`,
+        detail: clean,
+        author: goals.repName,
+        createdAt,
+      };
+      const nextTouchpoints = [nextTouch, ...(existing?.touchpoints || [])];
+
       setStore((prev) => ({
         ...prev,
         allProspects: prev.allProspects.map((p) => {
@@ -1728,14 +1748,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
             },
             ...(p.noteHistory || []),
           ];
-          const nextTouch: ProspectTouchpoint = {
-            id: `tp-note-${Date.now()}`,
-            kind: "note",
-            title: `${channel} Added`,
-            detail: clean,
-            author: prev.goals.repName,
-            createdAt,
-          };
           return {
             ...p,
             notes: clean,
@@ -1763,12 +1775,13 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
               text: clean,
               channel,
               author: goals.repName,
+              touchpoints: nextTouchpoints,
             }),
           });
         })();
       }
     },
-    [activeCell.id, goals.repName, showToast]
+    [activeCell.id, allProspects, goals.repName, showToast]
   );
 
   const logDirectChannelLaunch = useCallback(
@@ -1783,38 +1796,65 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         minute: "2-digit",
       });
       const createdAt = `Today · ${stamp}`;
+      const target = allProspects.find((p) => p.id === params.prospectId);
+      const tp: ProspectTouchpoint = {
+        id: `tp-launch-${Date.now()}`,
+        kind: params.kind,
+        title: params.label,
+        detail: params.destination || undefined,
+        author: goals.repName,
+        createdAt,
+      };
+      const nextTouchpoints = [tp, ...(target?.touchpoints || [])];
+      const nextStatus: ProspectStatus =
+        target?.status === "New" && params.kind !== "website_visit"
+          ? "Contacted"
+          : target?.status || "Contacted";
+      const nextLastCallAt =
+        params.kind === "website_visit"
+          ? target?.lastCallAt || "-"
+          : "Today";
+      const nextLastOutcome =
+        params.kind === "website_visit"
+          ? target?.lastCallOutcome || "No dials yet"
+          : params.label;
 
       setStore((prev) => ({
         ...prev,
         allProspects: prev.allProspects.map((p) => {
           if (p.id !== params.prospectId) return p;
-          const tp: ProspectTouchpoint = {
-            id: `tp-launch-${Date.now()}`,
-            kind: params.kind,
-            title: params.label,
-            detail: params.destination || undefined,
-            author: prev.goals.repName,
-            createdAt,
-          };
-          const nextStatus: ProspectStatus =
-            p.status === "New" && params.kind !== "website_visit"
-              ? "Contacted"
-              : p.status;
           return {
             ...p,
             status: nextStatus,
-            lastCallAt:
-              params.kind === "website_visit" ? p.lastCallAt : "Today",
-            lastCallOutcome:
-              params.kind === "website_visit"
-                ? p.lastCallOutcome
-                : params.label,
+            lastCallAt: nextLastCallAt,
+            lastCallOutcome: nextLastOutcome,
             touchpoints: [tp, ...(p.touchpoints || [])],
           };
         }),
       }));
+
+      if (isUuid(params.prospectId)) {
+        void (async () => {
+          const token = await getAccessToken();
+          if (!token) return;
+          await fetch("/api/prospects", {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              id: params.prospectId,
+              status: nextStatus,
+              lastCallAt: nextLastCallAt,
+              lastCallOutcome: nextLastOutcome,
+              touchpoints: nextTouchpoints,
+            }),
+          });
+        })();
+      }
     },
-    []
+    [allProspects, goals.repName]
   );
 
   const addProspectAttachment = useCallback(
@@ -1900,6 +1940,16 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
             minute: "2-digit",
           });
 
+          const fileTp: ProspectTouchpoint = {
+            id: `tp-cf-${Date.now()}`,
+            kind: "file_upload",
+            title: `Uploaded "${cloudAttachment.name}" to 25 MB Cloud Vault`,
+            author: goals.repName,
+            createdAt: `Today · ${stamp}`,
+          };
+          const existing = allProspects.find((p) => p.id === prospectId);
+          const nextTouchpoints = [fileTp, ...(existing?.touchpoints || [])];
+
           setStore((prev) => ({
             ...prev,
             allProspects: prev.allProspects.map((p) =>
@@ -1907,20 +1957,24 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
                 ? {
                     ...p,
                     attachments: [cloudAttachment, ...(p.attachments || [])],
-                    touchpoints: [
-                      {
-                        id: `tp-cf-${Date.now()}`,
-                        kind: "file_upload",
-                        title: `Uploaded "${cloudAttachment.name}" to 25 MB Cloud Vault`,
-                        author: prev.goals.repName,
-                        createdAt: `Today · ${stamp}`,
-                      },
-                      ...(p.touchpoints || []),
-                    ],
+                    touchpoints: [fileTp, ...(p.touchpoints || [])],
                   }
                 : p
             ),
           }));
+
+          void fetch("/api/prospects", {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              id: prospectId,
+              touchpoints: nextTouchpoints,
+            }),
+          });
+
           showToast(`Uploaded "${rawFile.name}" to Cloud File Vault`);
           return true;
         } catch {
@@ -1943,7 +1997,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       });
       return true;
     },
-    [addProspectAttachment, showToast]
+    [addProspectAttachment, allProspects, goals.repName, showToast]
   );
 
   const removeProspectAttachment = useCallback(
@@ -2092,47 +2146,59 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     [activeCell.id, activeCell.name, goals.repName, showToast]
   );
 
-  const updateProspect = useCallback((id: string, patch: Partial<Prospect>) => {
-    setStore((prev) => ({
-      ...prev,
-      allProspects: prev.allProspects.map((item) => {
-        if (item.id !== id) return item;
-        const merged: Prospect = {
-          ...item,
-          ...patch,
-          socials: patch.socials
-            ? { ...(item.socials || {}), ...patch.socials }
-            : item.socials,
-        };
-        merged.channelLists = buildAutoChannelLists(
-          merged.listName || "Default List",
-          {
-            phone: merged.phone,
-            email: merged.email,
-            smsEligible: merged.smsEligible,
-            lineType: merged.lineType,
-            socials: merged.socials,
-          }
-        );
-        return merged;
-      }),
-    }));
+  const updateProspect = useCallback(
+    (id: string, patch: Partial<Prospect>) => {
+      let computedChannelLists: string[] | undefined;
 
-    if (isUuid(id)) {
-      void (async () => {
-        const token = await getAccessToken();
-        if (!token) return;
-        await fetch("/api/prospects", {
-          method: "PATCH",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ id, ...patch }),
-        });
-      })();
-    }
-  }, []);
+      setStore((prev) => ({
+        ...prev,
+        allProspects: prev.allProspects.map((item) => {
+          if (item.id !== id) return item;
+          const merged: Prospect = {
+            ...item,
+            ...patch,
+            socials: patch.socials
+              ? { ...(item.socials || {}), ...patch.socials }
+              : item.socials,
+          };
+          merged.channelLists = buildAutoChannelLists(
+            merged.listName || "Default List",
+            {
+              phone: merged.phone,
+              email: merged.email,
+              smsEligible: merged.smsEligible,
+              lineType: merged.lineType,
+              socials: merged.socials,
+            }
+          );
+          computedChannelLists = merged.channelLists;
+          return merged;
+        }),
+      }));
+
+      if (isUuid(id)) {
+        void (async () => {
+          const token = await getAccessToken();
+          if (!token) return;
+          await fetch("/api/prospects", {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              id,
+              ...patch,
+              ...(computedChannelLists
+                ? { channelLists: computedChannelLists }
+                : {}),
+            }),
+          });
+        })();
+      }
+    },
+    []
+  );
 
   const deleteProspects = useCallback(
     (ids: string[]) => {
@@ -2360,6 +2426,16 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
               const validatedAt =
                 hit.phoneValidatedAt || new Date().toISOString();
               const smsEligible = Boolean(hit.smsEligible);
+              const nextChannelLists = buildAutoChannelLists(
+                p.listName || "Default List",
+                {
+                  phone: p.phone,
+                  email: p.email,
+                  smsEligible,
+                  lineType: normalizedType,
+                  socials: p.socials,
+                }
+              );
 
               if (isUuid(p.id)) {
                 cloudUpdates.push({
@@ -2369,6 +2445,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
                   carrier: hit.phoneCarrier || "Verified Carrier",
                   validatedAt,
                   status: nextStatus,
+                  channelLists: nextChannelLists,
                 });
               }
 
@@ -2379,16 +2456,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
                 carrier: hit.phoneCarrier || "Verified Carrier",
                 validatedAt,
                 status: nextStatus,
-                channelLists: buildAutoChannelLists(
-                  p.listName || "Default List",
-                  {
-                    phone: p.phone,
-                    email: p.email,
-                    smsEligible,
-                    lineType: normalizedType,
-                    socials: p.socials,
-                  }
-                ),
+                channelLists: nextChannelLists,
               };
             }),
           }));
@@ -2402,8 +2470,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           }
 
           const liveSummary: BatchVerifySummary = {
-            totalProcessed:
-              data.summary?.totalProcessed ?? resultsById.size,
+            totalProcessed: data.summary?.totalProcessed ?? resultsById.size,
             cacheHits: data.summary?.cacheHits ?? 0,
             liveLookups: data.summary?.liveLookups ?? resultsById.size,
             estimatedCostUsd: data.summary?.estimatedCostUsd ?? 0,
@@ -2620,7 +2687,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     [pickOutboundNumber, poolNumbers]
   );
 
-  // Zero-Twilio / $0 Credit Personal Phone Call Launcher (`tel:`)
   const launchPersonalPhoneCall = useCallback(
     (params: {
       prospectId?: string | null;
@@ -2646,7 +2712,8 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           prospectId: params.prospectId,
           kind: "call_phone",
           label: `Dialed via My Phone → ${formatUsPhone(params.phone)}`,
-          destination: "Personal SIM / Device ($0 Twilio Credits · No 10DLC needed)",
+          destination:
+            "Personal SIM / Device ($0 Twilio Credits · No 10DLC needed)",
         });
       }
 
@@ -2686,8 +2753,9 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           ? Boolean(input.recordingUrl)
           : Boolean(input.hasRecording ?? isConnected);
 
+      const tempCallId = `call-${Date.now()}`;
       const newCall: CallRecord = {
-        id: `call-${Date.now()}`,
+        id: tempCallId,
         workspaceId: activeCell.id,
         prospectId: input.prospectId,
         prospectName: input.prospectName || "(direct dial)",
@@ -2719,8 +2787,49 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         minute: "2-digit",
       });
 
+      const targetProspect = input.prospectId
+        ? allProspects.find((p) => p.id === input.prospectId)
+        : undefined;
+
       let nextStatusForCloud: ProspectStatus = "Contacted";
-      let nextDialsForCloud = 1;
+      if (
+        input.outcome === "Meeting booked" ||
+        input.outcome === "Interested" ||
+        input.outcome === "Customer"
+      ) {
+        nextStatusForCloud = "Connected";
+      } else if (input.outcome === "Call back") {
+        nextStatusForCloud = "Call back";
+      } else if (input.outcome === "Do not call") {
+        nextStatusForCloud = "Do not call";
+      } else if (input.outcome === "Wrong person") {
+        nextStatusForCloud = "Bad number";
+      }
+
+      const nextDialsForCloud = (targetProspect?.dials ?? 0) + 1;
+      const nextNotesForCloud = input.notes
+        ? `${input.notes}${targetProspect?.notes ? `\n${targetProspect.notes}` : ""}`
+        : targetProspect?.notes || "";
+      const lastChannelForCloud =
+        callMode === "personal_phone" ? "personal_phone" : "voice";
+
+      const tp: ProspectTouchpoint = {
+        id: `tp-call-${Date.now()}`,
+        kind: callMode === "personal_phone" ? "call_phone" : "call_twilio",
+        title: `${
+          callMode === "personal_phone" ? "My Phone Call" : "Twilio Call"
+        } · ${input.outcome}`,
+        detail: input.notes || undefined,
+        outcome: input.outcome,
+        durationSec: input.durationSec,
+        recordingUrl: newCall.recordingUrl,
+        author: goals.repName,
+        createdAt: `Today · ${stamp}`,
+      };
+      const nextTouchpointsForCloud = [
+        tp,
+        ...(targetProspect?.touchpoints || []),
+      ];
 
       setStore((prev) => ({
         ...prev,
@@ -2728,46 +2837,13 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         allProspects: input.prospectId
           ? prev.allProspects.map((p) => {
               if (p.id !== input.prospectId) return p;
-              let nextStatus: ProspectStatus = "Contacted";
-              if (
-                input.outcome === "Meeting booked" ||
-                input.outcome === "Interested" ||
-                input.outcome === "Customer"
-              ) {
-                nextStatus = "Connected";
-              } else if (input.outcome === "Call back") {
-                nextStatus = "Call back";
-              } else if (input.outcome === "Do not call") {
-                nextStatus = "Do not call";
-              } else if (input.outcome === "Wrong person") {
-                nextStatus = "Bad number";
-              }
-              nextStatusForCloud = nextStatus;
-              nextDialsForCloud = p.dials + 1;
-
-              const tp: ProspectTouchpoint = {
-                id: `tp-call-${Date.now()}`,
-                kind:
-                  callMode === "personal_phone" ? "call_phone" : "call_twilio",
-                title: `${
-                  callMode === "personal_phone" ? "My Phone Call" : "Twilio Call"
-                } · ${input.outcome}`,
-                detail: input.notes || undefined,
-                outcome: input.outcome,
-                durationSec: input.durationSec,
-                recordingUrl: newCall.recordingUrl,
-                author: prev.goals.repName,
-                createdAt: `Today · ${stamp}`,
-              };
-
               return {
                 ...p,
-                status: nextStatus,
+                status: nextStatusForCloud,
                 dials: p.dials + 1,
                 lastCallAt: "Today",
                 lastCallOutcome: input.outcome,
-                lastChannelTouched:
-                  callMode === "personal_phone" ? "personal_phone" : "voice",
+                lastChannelTouched: lastChannelForCloud,
                 notes: input.notes
                   ? `${input.notes}${p.notes ? `\n${p.notes}` : ""}`
                   : p.notes,
@@ -2793,24 +2869,57 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
             : prev.allPoolNumbers,
       }));
 
-      if (input.prospectId && isUuid(input.prospectId)) {
+      // Persist both the CallRecord (/api/calls) and Unicorn Lead Card touchpoints (/api/prospects)
+      if (isUuid(activeCell.id)) {
         void (async () => {
           const token = await getAccessToken();
           if (!token) return;
-          await fetch("/api/prospects", {
-            method: "PATCH",
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "application/json",
-            },
+          const headers = {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          };
+
+          const callSavePromise = fetch("/api/calls", {
+            method: "POST",
+            headers,
             body: JSON.stringify({
-              id: input.prospectId,
-              status: nextStatusForCloud,
-              dials: nextDialsForCloud,
-              lastCallAt: "Today",
-              lastCallOutcome: input.outcome,
+              workspaceId: activeCell.id,
+              call: { ...newCall, clientRefId: tempCallId },
             }),
-          });
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((savedData) => {
+              const realCallId = savedData?.call?.id;
+              if (realCallId) {
+                setStore((prev) => ({
+                  ...prev,
+                  allCalls: prev.allCalls.map((c) =>
+                    c.id === tempCallId ? { ...c, id: String(realCallId) } : c
+                  ),
+                }));
+              }
+            })
+            .catch(() => null);
+
+          const prospectSavePromise =
+            input.prospectId && isUuid(input.prospectId)
+              ? fetch("/api/prospects", {
+                  method: "PATCH",
+                  headers,
+                  body: JSON.stringify({
+                    id: input.prospectId,
+                    status: nextStatusForCloud,
+                    dials: nextDialsForCloud,
+                    lastCallAt: "Today",
+                    lastCallOutcome: input.outcome,
+                    lastChannelTouched: lastChannelForCloud,
+                    notes: nextNotesForCloud,
+                    touchpoints: nextTouchpointsForCloud,
+                  }),
+                }).catch(() => null)
+              : Promise.resolve(null);
+
+          await Promise.all([callSavePromise, prospectSavePromise]);
         })();
       }
 
@@ -2820,7 +2929,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         })`
       );
     },
-    [activeCell.id, activeCell.name, goals.repName, showToast]
+    [activeCell.id, activeCell.name, allProspects, goals.repName, showToast]
   );
 
   const pickNextSmsDevice = useCallback((): SmsDevice | null => {
@@ -3099,7 +3208,20 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       });
       const label = params.channel.toUpperCase();
 
-      let nextStatusForCloud: ProspectStatus = "Contacted";
+      const target = allProspects.find((p) => p.id === params.prospectId);
+      const nextStatusForCloud: ProspectStatus =
+        target?.status === "New"
+          ? "Contacted"
+          : target?.status || "Contacted";
+      const tp: ProspectTouchpoint = {
+        id: `tp-blitz-${Date.now()}`,
+        kind: params.channel,
+        title: `${label} Blitz Sent`,
+        detail: params.message,
+        author: goals.repName,
+        createdAt: `Today · ${stamp}`,
+      };
+      const nextTouchpointsForCloud = [tp, ...(target?.touchpoints || [])];
 
       setStore((prev) => ({
         ...prev,
@@ -3118,15 +3240,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         ),
         allProspects: prev.allProspects.map((p) => {
           if (p.id !== params.prospectId) return p;
-          nextStatusForCloud = p.status === "New" ? "Contacted" : p.status;
-          const tp: ProspectTouchpoint = {
-            id: `tp-blitz-${Date.now()}`,
-            kind: params.channel,
-            title: `${label} Blitz Sent`,
-            detail: params.message,
-            author: prev.goals.repName,
-            createdAt: `Today · ${stamp}`,
-          };
           return {
             ...p,
             status: nextStatusForCloud,
@@ -3168,6 +3281,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
                 text: params.message,
                 channel: label,
                 author: goals.repName,
+                touchpoints: nextTouchpointsForCloud,
               }),
             }),
             fetch("/api/prospects", {
@@ -3178,6 +3292,8 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
                 status: nextStatusForCloud,
                 lastCallAt: "Today",
                 lastCallOutcome: `${label} Blitz Sent`,
+                lastChannelTouched: params.channel,
+                touchpoints: nextTouchpointsForCloud,
               }),
             }),
           ]);
@@ -3186,7 +3302,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
 
       showToast(`Logged ${label} touch & advanced Blitz queue`);
     },
-    [activeCell.id, goals.repName, showToast]
+    [activeCell.id, allProspects, goals.repName, showToast]
   );
 
   const logSmsSent = useCallback(

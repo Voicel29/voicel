@@ -13,6 +13,12 @@ const ALLOWED_LINE_TYPES = new Set([
   "unknown",
 ]);
 
+const DEFAULT_OPENING_HOURS = [
+  "Mon–Fri: 8:00 AM – 6:00 PM",
+  "Sat: 9:00 AM – 2:00 PM",
+  "Sun: Closed",
+];
+
 function getSupabaseEnv() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
   const anonKey =
@@ -115,6 +121,16 @@ function mapDbRowToUiProspect(
   files: Array<Record<string, unknown>> = []
 ) {
   const socials = (row.socials as Record<string, string> | null) || {};
+  const rawHours = row.opening_hours;
+  const openingHours =
+    Array.isArray(rawHours) && rawHours.length > 0
+      ? rawHours.map(String)
+      : DEFAULT_OPENING_HOURS;
+
+  const touchpoints = Array.isArray(row.touchpoints)
+    ? (row.touchpoints as Array<Record<string, unknown>>)
+    : [];
+
   return {
     id: String(row.id),
     clientRefId: row.client_ref_id ? String(row.client_ref_id) : undefined,
@@ -125,16 +141,24 @@ function mapDbRowToUiProspect(
     email: String(row.email || ""),
     website: String(row.website || ""),
     address: String(row.address || ""),
+    street: row.street ? String(row.street) : undefined,
     rating: String(row.rating || "4.8"),
     reviewCount: Number(row.review_count ?? 24),
-    openingHours: ["Mon–Fri: 8:00 AM – 6:00 PM"],
+    openingHours,
     status: String(row.status || "New"),
     campaign: String(row.campaign || "Not added"),
     listName: String(row.list_name || "Main List"),
+    channelLists: Array.isArray(row.channel_lists)
+      ? (row.channel_lists as string[])
+      : [],
     nextStep: String(row.next_step || "Initial outreach"),
+    leadScore: typeof row.lead_score === "number" ? row.lead_score : 78,
     owner: String(row.rep_owner || "Arnold"),
     lastCallAt: String(row.last_call_at || "-"),
     lastCallOutcome: String(row.last_call_outcome || "No dials yet"),
+    lastChannelTouched: row.last_channel_touched
+      ? String(row.last_channel_touched)
+      : undefined,
     dials: Number(row.dials ?? 0),
     notes: String(row.notes || ""),
     tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
@@ -146,12 +170,19 @@ function mapDbRowToUiProspect(
     validatedAt: row.phone_validated_at
       ? String(row.phone_validated_at)
       : undefined,
+    rawSocialsText: row.raw_socials_text
+      ? String(row.raw_socials_text)
+      : undefined,
     socials: {
       instagram: socials.instagram || undefined,
       facebook: socials.facebook || undefined,
       tiktok: socials.tiktok || undefined,
       whatsapp: socials.whatsapp || undefined,
+      linkedin: socials.linkedin || undefined,
+      x: socials.x || undefined,
+      youtube: socials.youtube || undefined,
     },
+    touchpoints,
     noteHistory: notes.map((n) => ({
       id: String(n.id),
       text: String(n.body || ""),
@@ -167,27 +198,35 @@ function mapDbRowToUiProspect(
           })
         : "Today",
     })),
-    attachments: files.map((f) => ({
-      id: String(f.id),
-      name: String(f.file_name || "Attachment"),
-      type: String(f.mime_type || "application/octet-stream"),
-      sizeLabel: formatBytes(Number(f.size_bytes || 0)),
-      dataUrl: String(f.public_or_signed_url || ""),
-      storagePath: String(f.storage_path || ""),
-      uploadedAt: f.created_at
-        ? new Date(String(f.created_at)).toLocaleDateString([], {
-            month: "short",
-            day: "numeric",
-          })
-        : "Saved",
-    })),
+    attachments: files.map((f) => {
+      const fileName = String(f.file_name || "Attachment");
+      const mimeType = String(f.mime_type || "application/octet-stream");
+      const extLabel =
+        fileName.split(".").pop()?.toUpperCase() ||
+        mimeType.split("/").pop()?.toUpperCase() ||
+        "FILE";
+      return {
+        id: String(f.id),
+        name: fileName,
+        type: mimeType,
+        typeLabel: extLabel,
+        sizeLabel: formatBytes(Number(f.size_bytes || 0)),
+        dataUrl: String(f.public_or_signed_url || ""),
+        storagePath: String(f.storage_path || ""),
+        uploadedAt: f.created_at
+          ? new Date(String(f.created_at)).toLocaleDateString([], {
+              month: "short",
+              day: "numeric",
+            })
+          : "Saved",
+      };
+    }),
   };
 }
 
 // ----------------------------------------------------------------------------
 // GET /api/prospects?workspaceId=<uuid>
-// Returns prospects + noteHistory + signed file vault URLs for active Cell
-// (or across all user Cells if workspaceId is omitted).
+// Returns prospects + touchpoints + noteHistory + signed file vault URLs
 // ----------------------------------------------------------------------------
 export async function GET(req: NextRequest) {
   const { db, userId, error } = await resolveAuthenticatedClient(req);
@@ -241,7 +280,6 @@ export async function GET(req: NextRequest) {
       .order("created_at", { ascending: false }),
   ]);
 
-  // Refresh 7-day signed URLs for stored files so drawer previews always open cleanly
   const refreshedFiles: Array<Record<string, unknown>> = [];
   for (const f of fileRows || []) {
     let signedUrl = String(f.public_or_signed_url || "");
@@ -290,7 +328,7 @@ export async function GET(req: NextRequest) {
 // POST /api/prospects
 // Supports:
 //  1) Single lead or bulk CSV batch upsert: { workspaceId, prospects: [...] }
-//  2) Appending a timestamped Lead Card note: { action: "add_note", workspaceId, prospectId, text, channel, author, pinned }
+//  2) Appending a timestamped Lead Card note (+ optional touchpoint sync)
 // ----------------------------------------------------------------------------
 export async function POST(req: NextRequest) {
   const { db, userId, error } = await resolveAuthenticatedClient(req);
@@ -311,7 +349,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Branch A: Append a timestamped note to cell_prospect_notes
+  // Branch A: Append a timestamped note to cell_prospect_notes (+ touchpoints)
   if (body.action === "add_note") {
     const prospectId = String(body.prospectId || "").trim();
     const noteText = String(body.text || body.body || "").trim();
@@ -343,10 +381,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Also mirror latest note summary onto parent prospect row
+    const parentPatch: Record<string, unknown> = { notes: noteText };
+    if (Array.isArray(body.touchpoints)) {
+      parentPatch.touchpoints = body.touchpoints;
+    }
+
     await db
       .from("cell_prospects")
-      .update({ notes: noteText })
+      .update(parentPatch)
       .eq("id", prospectId)
       .eq("owner_id", userId);
 
@@ -400,26 +442,43 @@ export async function POST(req: NextRequest) {
       email: String(item.email || "").trim(),
       website: String(item.website || "").trim(),
       address: String(item.address || "").trim(),
+      street: item.street ? String(item.street).trim() : null,
       rating: String(item.rating || "4.8"),
       review_count: Number(item.reviewCount ?? item.review_count ?? 24),
+      opening_hours:
+        Array.isArray(item.openingHours) && item.openingHours.length > 0
+          ? item.openingHours
+          : DEFAULT_OPENING_HOURS,
+      raw_socials_text: item.rawSocialsText
+        ? String(item.rawSocialsText)
+        : null,
       socials: {
         instagram: socialsObj.instagram || "",
         facebook: socialsObj.facebook || "",
         tiktok: socialsObj.tiktok || "",
         whatsapp: socialsObj.whatsapp || "",
+        linkedin: socialsObj.linkedin || "",
+        x: socialsObj.x || "",
+        youtube: socialsObj.youtube || "",
       },
       status: String(item.status || "New"),
       campaign: String(item.campaign || "Not added"),
       list_name: String(item.listName || item.list_name || "Main List"),
+      channel_lists: Array.isArray(item.channelLists) ? item.channelLists : [],
       next_step: String(item.nextStep || item.next_step || "Initial outreach"),
+      lead_score: Number(item.leadScore ?? item.lead_score ?? 78),
       rep_owner: String(item.owner || item.rep_owner || "Arnold"),
       last_call_at: String(item.lastCallAt || item.last_call_at || "-"),
       last_call_outcome: String(
         item.lastCallOutcome || item.last_call_outcome || "No dials yet"
       ),
+      last_channel_touched: item.lastChannelTouched
+        ? String(item.lastChannelTouched)
+        : null,
       dials: Number(item.dials ?? 0),
       notes: String(item.notes || ""),
       tags: Array.isArray(item.tags) ? item.tags : [],
+      touchpoints: Array.isArray(item.touchpoints) ? item.touchpoints : [],
     };
   });
 
@@ -445,7 +504,7 @@ export async function POST(req: NextRequest) {
 
 // ----------------------------------------------------------------------------
 // PATCH /api/prospects
-// Updates single prospect fields or batch verification carrier results
+// Updates single prospect fields (including touchpoints) or batch carrier sync
 // ----------------------------------------------------------------------------
 export async function PATCH(req: NextRequest) {
   const { db, userId, error } = await resolveAuthenticatedClient(req);
@@ -458,7 +517,6 @@ export async function PATCH(req: NextRequest) {
 
   const body = await req.json().catch(() => ({}));
 
-  // Optional batch carrier verification sync: { updates: [{ id, lineType, smsEligible, carrier, validatedAt, status }] }
   if (Array.isArray(body.updates)) {
     let updatedCount = 0;
     for (const u of body.updates) {
@@ -479,6 +537,9 @@ export async function PATCH(req: NextRequest) {
       }
       if (typeof u.status === "string") {
         patch.status = u.status;
+      }
+      if (Array.isArray(u.channelLists)) {
+        patch.channel_lists = u.channelLists;
       }
       if (Object.keys(patch).length > 0) {
         const { error: uErr } = await db
@@ -510,18 +571,34 @@ export async function PATCH(req: NextRequest) {
   if (typeof body.email === "string") patch.email = body.email.trim();
   if (typeof body.website === "string") patch.website = body.website.trim();
   if (typeof body.address === "string") patch.address = body.address.trim();
+  if (typeof body.street === "string") patch.street = body.street.trim();
+  if (typeof body.rating === "string") patch.rating = body.rating;
+  if (typeof body.reviewCount === "number") {
+    patch.review_count = body.reviewCount;
+  }
+  if (Array.isArray(body.openingHours)) {
+    patch.opening_hours = body.openingHours;
+  }
   if (typeof body.status === "string") patch.status = body.status;
   if (typeof body.campaign === "string") patch.campaign = body.campaign;
   if (typeof body.listName === "string") patch.list_name = body.listName;
+  if (Array.isArray(body.channelLists)) {
+    patch.channel_lists = body.channelLists;
+  }
   if (typeof body.nextStep === "string") patch.next_step = body.nextStep;
+  if (typeof body.leadScore === "number") patch.lead_score = body.leadScore;
   if (typeof body.owner === "string") patch.rep_owner = body.owner;
   if (typeof body.lastCallAt === "string") patch.last_call_at = body.lastCallAt;
   if (typeof body.lastCallOutcome === "string") {
     patch.last_call_outcome = body.lastCallOutcome;
   }
+  if (typeof body.lastChannelTouched === "string") {
+    patch.last_channel_touched = body.lastChannelTouched;
+  }
   if (typeof body.dials === "number") patch.dials = body.dials;
   if (typeof body.notes === "string") patch.notes = body.notes;
   if (Array.isArray(body.tags)) patch.tags = body.tags;
+  if (Array.isArray(body.touchpoints)) patch.touchpoints = body.touchpoints;
   if (body.socials && typeof body.socials === "object") {
     patch.socials = body.socials;
   }
@@ -591,7 +668,6 @@ export async function DELETE(req: NextRequest) {
     );
   }
 
-  // Clean up any associated Supabase Storage objects in lead-files first
   const { data: attachedFiles } = await db
     .from("cell_prospect_files")
     .select("storage_path")
