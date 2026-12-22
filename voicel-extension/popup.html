@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Voicel Lead Extractor</title>
+    <style>
+      :root,
+      body[data-theme="dark"] {
+        --bg-main: #0b0d10;
+        --bg-card: #11151b;
+        --bg-input: #0d1117;
+        --border-main: rgba(255, 255, 255, 0.1);
+        --border-accent: rgba(45, 212, 191, 0.38);
+        --text-primary: #f8fafc;
+        --text-secondary: #94a3b8;
+        --text-muted: #64748b;
+        --accent: #2dd4bf;
+        --accent-strong: #14b8a6;
+        --accent-fg: #042f2e;
+        --accent-soft: rgba(45, 212, 191, 0.13);
+        --danger-soft: rgba(244, 63, 94, 0.15);
+        --danger-text: #fda4af;
+      }
+
+      body[data-theme="light"] {
+        --bg-main: #f8fafc;
+        --bg-card: #ffffff;
+        --bg-input: #f1f5f9;
+        --border-main: rgba(15, 23, 42, 0.11);
+        --border-accent: rgba(13, 148, 136, 0.38);
+        --text-primary: #0f172a;
+        --text-secondary: #475569;
+        --text-muted: #64748b;
+        --accent: #0d9488;
+        --accent-strong: #0f766e;
+        --accent-fg: #ffffff;
+        --accent-soft: rgba(13, 148, 136, 0.1);
+        --danger-soft: rgba(225, 29, 72, 0.1);
+        --danger-text: #be123c;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        width: 376px;
+        background: var(--bg-main);
+        color: var(--text-primary);
+        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          sans-serif;
+        font-size: 12px;
+        transition: background 0.16s ease, color 0.16s ease;
+      }
+
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 13px 15px;
+        border-bottom: 1px solid var(--border-main);
+        background: var(--bg-card);
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+
+      .logo-box {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        background: var(--accent-soft);
+        border: 1px solid var(--border-accent);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .brand-title {
+        font-size: 13.5px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .badge {
+        font-size: 9.5px;
+        font-weight: 800;
+        padding: 2px 6px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        border: 1px solid var(--border-accent);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+
+      .conn-row {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 10.5px;
+        color: var(--text-secondary);
+        margin-top: 2px;
+      }
+
+      .dot {
+        width: 6.5px;
+        height: 6.5px;
+        border-radius: 999px;
+        background: var(--text-muted);
+      }
+
+      .dot.live {
+        background: var(--accent);
+        box-shadow: 0 0 8px var(--accent);
+      }
+
+      .head-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .icon-btn {
+        height: 28px;
+        min-width: 28px;
+        padding: 0 8px;
+        border-radius: 8px;
+        border: 1px solid var(--border-main);
+        background: var(--bg-input);
+        color: var(--text-secondary);
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        text-decoration: none;
+      }
+
+      .icon-btn:hover {
+        color: var(--text-primary);
+        border-color: var(--border-accent);
+      }
+
+      .container {
+        padding: 13px 15px 15px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .section-card {
+        background: var(--bg-card);
+        border: 1px solid var(--border-main);
+        border-radius: 13px;
+        padding: 10px 11px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .section-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 10px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-secondary);
+      }
+
+      .env-pills {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+
+      .env-pill {
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--border-main);
+        background: var(--bg-input);
+        color: var(--text-secondary);
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        text-align: center;
+      }
+
+      .env-pill.active {
+        background: var(--accent-soft);
+        color: var(--accent);
+        border-color: var(--border-accent);
+      }
+
+      .url-row {
+        display: flex;
+        gap: 6px;
+      }
+
+      .input,
+      .select {
+        width: 100%;
+        background: var(--bg-input);
+        color: var(--text-primary);
+        border: 1px solid var(--border-main);
+        border-radius: 9px;
+        padding: 7.5px 9px;
+        font-size: 11.5px;
+        font-family: inherit;
+        outline: none;
+      }
+
+      .input:focus,
+      .select:focus {
+        border-color: var(--accent);
+      }
+
+      .btn {
+        border: none;
+        border-radius: 9px;
+        padding: 8px 11px;
+        font-size: 11.5px;
+        font-weight: 700;
+        font-family: inherit;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        transition: opacity 0.14s ease, transform 0.1s ease;
+      }
+
+      .btn:active {
+        transform: scale(0.985);
+      }
+
+      .btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .btn-outline {
+        background: var(--bg-input);
+        color: var(--text-primary);
+        border: 1px solid var(--border-accent);
+      }
+
+      .btn-ghost {
+        background: var(--bg-input);
+        color: var(--text-secondary);
+        border: 1px solid var(--border-main);
+      }
+
+      .btn-ghost:hover {
+        color: var(--text-primary);
+      }
+
+      .btn-primary {
+        width: 100%;
+        padding: 10.5px 13px;
+        font-size: 12px;
+        font-weight: 800;
+        background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+        color: var(--accent-fg);
+      }
+
+      .plat-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 5px;
+      }
+
+      .xray-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 5px;
+      }
+
+      .plat-btn {
+        padding: 6.5px 5px;
+        border-radius: 8px;
+        border: 1px solid var(--border-main);
+        background: var(--bg-input);
+        color: var(--text-secondary);
+        font-size: 10.5px;
+        font-weight: 700;
+        cursor: pointer;
+        text-align: center;
+      }
+
+      .plat-btn.active {
+        background: var(--accent-soft);
+        color: var(--accent);
+        border-color: var(--border-accent);
+      }
+
+      .stats-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 6px;
+      }
+
+      .stat-box {
+        background: var(--bg-input);
+        border: 1px solid var(--border-main);
+        border-radius: 9px;
+        padding: 7px 4px;
+        text-align: center;
+      }
+
+      .stat-val {
+        font-size: 15px;
+        font-weight: 800;
+        color: var(--text-primary);
+      }
+
+      .stat-val.accent {
+        color: var(--accent);
+      }
+
+      .stat-lbl {
+        font-size: 9px;
+        font-weight: 700;
+        text-transform: uppercase;
+        color: var(--text-secondary);
+        margin-top: 2px;
+      }
+
+      .field-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 7px;
+      }
+
+      .field-lbl {
+        font-size: 9.5px;
+        font-weight: 700;
+        color: var(--text-secondary);
+        text-transform: uppercase;
+        margin-bottom: 3px;
+        display: block;
+      }
+
+      .toggle-line {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11px;
+        color: var(--text-secondary);
+        padding-top: 2px;
+      }
+
+      .toggle-line strong {
+        color: var(--text-primary);
+      }
+
+      .queue-actions {
+        display: flex;
+        gap: 6px;
+      }
+
+      .feedback {
+        border-radius: 10px;
+        padding: 8px 10px;
+        font-size: 11px;
+        line-height: 1.4;
+        display: none;
+      }
+
+      .feedback.ok {
+        display: block;
+        background: var(--accent-soft);
+        border: 1px solid var(--border-accent);
+        color: var(--text-primary);
+      }
+
+      .feedback.err {
+        display: block;
+        background: var(--danger-soft);
+        color: var(--danger-text);
+      }
+
+      .deep-links {
+        display: flex;
+        gap: 5px;
+        margin-top: 6px;
+        flex-wrap: wrap;
+      }
+
+      .deep-link {
+        text-decoration: none;
+        font-size: 10px;
+        font-weight: 800;
+        padding: 4px 7px;
+        border-radius: 6px;
+        background: var(--bg-card);
+        color: var(--accent);
+        border: 1px solid var(--border-accent);
+      }
+    </style>
+  </head>
+  <body data-theme="dark">
+    <header class="header">
+      <div class="brand">
+        <div class="logo-box">
+          <svg width="16" height="16" viewBox="0 0 512 512" fill="none">
+            <path
+              d="M46 132L256 446L466 132L256 346L46 132Z"
+              fill="currentColor"
+              style="color: var(--accent)"
+            />
+            <path
+              d="M142 186L264 62L196 190L256 250L392 178L256 308L142 186Z"
+              fill="currentColor"
+              style="color: var(--accent)"
+            />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">
+            <span>VOICEL</span>
+            <span class="badge">Zero-CSV</span>
+          </div>
+          <div class="conn-row">
+            <span class="dot" id="conn-dot"></span>
+            <span id="conn-label">Checking Voicel connection...</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="head-actions">
+        <button
+          class="icon-btn"
+          id="theme-toggle"
+          title="Toggle Obsidian Dark / Editorial Light Mode"
+        >
+          ☀
+        </button>
+        <a
+          class="icon-btn"
+          id="open-voicel-link"
+          href="https://voicel.xyz/prospects"
+          target="_blank"
+          rel="noopener"
+          title="Open Voicel Workspace"
+        >
+          ↗
+        </a>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- 1. VOICEL CONNECTION & ENVIRONMENT -->
+      <section class="section-card">
+        <div class="section-head">
+          <span>1 · Voicel Target Workspace</span>
+          <span id="mode-pill" style="color: var(--accent)">Auto-Sync</span>
+        </div>
+
+        <div class="env-pills">
+          <button type="button" class="env-pill active" id="env-live">
+            voicel.xyz (Live)
+          </button>
+          <button type="button" class="env-pill" id="env-local">
+            localhost:3000 (Dev)
+          </button>
+        </div>
+
+        <div class="url-row">
+          <input
+            type="text"
+            class="input"
+            id="base-url-input"
+            placeholder="https://voicel.xyz"
+          />
+          <button type="button" class="btn btn-outline" id="sync-btn">
+            Sync
+          </button>
+        </div>
+      </section>
+
+      <!-- 2. KEYWORD BULK EXTRACTOR LAUNCHER -->
+      <section class="section-card">
+        <div class="section-head">
+          <span>2 · Bulk Keyword Search Launcher</span>
+          <span>4 Platforms</span>
+        </div>
+
+        <input
+          type="text"
+          class="input"
+          id="kw-input"
+          placeholder="Keyword + City (e.g. roofers Houston TX)"
+        />
+
+        <div class="plat-grid">
+          <button
+            type="button"
+            class="plat-btn active"
+            data-plat="google_maps"
+          >
+            Maps
+          </button>
+          <button type="button" class="plat-btn" data-plat="facebook">
+            FB Pages
+          </button>
+          <button type="button" class="plat-btn" data-plat="tiktok">
+            TikTok
+          </button>
+          <button type="button" class="plat-btn" data-plat="instagram">
+            Instagram
+          </button>
+        </div>
+
+        <div class="xray-grid">
+          <button type="button" class="plat-btn" data-plat="xray_instagram">
+            ⚡ IG X-Ray
+          </button>
+          <button type="button" class="plat-btn" data-plat="xray_tiktok">
+            ⚡ TT X-Ray
+          </button>
+          <button type="button" class="plat-btn" data-plat="xray_facebook">
+            ⚡ FB X-Ray
+          </button>
+        </div>
+
+        <button type="button" class="btn btn-outline" id="launch-search-btn">
+          Launch Keyword Extractor Tab ↗
+        </button>
+      </section>
+
+      <!-- 3. QUEUED LEADS & DIRECT VOICEL PUSH -->
+      <section class="section-card">
+        <div class="section-head">
+          <span>3 · Direct Zero-CSV Push</span>
+          <span id="queue-platform-label">Ready</span>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <div class="stat-val accent" id="stat-leads">0</div>
+            <div class="stat-lbl">Leads</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-val" id="stat-phones">0</div>
+            <div class="stat-lbl">Phones</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-val" id="stat-emails">0</div>
+            <div class="stat-lbl">Emails</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-val" id="stat-socials">0</div>
+            <div class="stat-lbl">Socials</div>
+          </div>
+        </div>
+
+        <div class="field-grid">
+          <div>
+            <label class="field-lbl" for="ws-select">Living Cell</label>
+            <select class="select" id="ws-select">
+              <option value="house">🏠 Voicel House View</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-lbl" for="list-input">Master List Name</label>
+            <input
+              type="text"
+              class="input"
+              id="list-input"
+              placeholder="Med Spas · Miami"
+            />
+          </div>
+        </div>
+
+        <label class="toggle-line">
+          <span><strong>Auto-Enrich Websites</strong> (Emails + 7 Socials)</span>
+          <input
+            type="checkbox"
+            id="enrich-toggle"
+            checked
+            style="accent-color: #14b8a6; cursor: pointer"
+          />
+        </label>
+
+        <div id="feedback-box" class="feedback"></div>
+
+        <div class="queue-actions">
+          <button
+            type="button"
+            class="btn btn-primary"
+            id="import-btn"
+            style="flex: 1"
+          >
+            Import Directly to Voicel →
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost"
+            id="csv-btn"
+            title="Download optional CSV backup"
+          >
+            CSV
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost"
+            id="clear-btn"
+            title="Clear current queue"
+          >
+            ✕
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
