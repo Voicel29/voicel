@@ -85,8 +85,6 @@ async function resolveAuthenticatedClient(req: NextRequest): Promise<{
     };
   }
 
-  // Use service role if configured (strictly filtered by owner_id below),
-  // otherwise use an RLS-scoped client carrying the user's JWT.
   const db = serviceKey
     ? verifyClient
     : createClient(url, anonKey, {
@@ -114,7 +112,7 @@ function slugify(value: string): string {
 // ----------------------------------------------------------------------------
 // GET /api/workspaces
 // Lists all Living Cells + Usage Wallets for the signed-in user.
-// Auto-provisions their default House Cell + $50 Wallet on first login.
+// Auto-provisions their default House Cell + $0.00 Wallet on first login.
 // ----------------------------------------------------------------------------
 export async function GET(req: NextRequest) {
   const { db, userId, userEmail, error } = await resolveAuthenticatedClient(req);
@@ -141,7 +139,7 @@ export async function GET(req: NextRequest) {
 
   let cells = existingCells || [];
 
-  // Auto-provision default House Cell on first login
+  // Auto-provision default House Cell on first login with $0.00 starting balance
   if (cells.length === 0) {
     const emailPrefix = userEmail ? userEmail.split("@")[0] : "Arnold";
     const repLabel =
@@ -180,7 +178,7 @@ export async function GET(req: NextRequest) {
       {
         workspace_id: houseCell.id,
         owner_id: userId,
-        balance_usd: 50.0,
+        balance_usd: 0.0,
         auto_recharge_enabled: false,
         recharge_threshold_usd: 25.0,
         recharge_amount_usd: 50.0,
@@ -202,7 +200,7 @@ export async function GET(req: NextRequest) {
     (wallets || []).map((w) => [w.workspace_id, w])
   );
 
-  // Ensure every cell has a wallet record
+  // Ensure every cell has a wallet record defaulting to $0.00
   for (const cell of cells) {
     if (!walletMap.has(cell.id)) {
       const { data: createdWallet } = await db
@@ -211,7 +209,7 @@ export async function GET(req: NextRequest) {
           {
             workspace_id: cell.id,
             owner_id: userId,
-            balance_usd: 50.0,
+            balance_usd: 0.0,
           },
           { onConflict: "workspace_id" }
         )
@@ -227,7 +225,7 @@ export async function GET(req: NextRequest) {
     ...cell,
     wallet: walletMap.get(cell.id) || {
       workspace_id: cell.id,
-      balance_usd: 50.0,
+      balance_usd: 0.0,
       auto_recharge_enabled: false,
       recharge_threshold_usd: 25.0,
       recharge_amount_usd: 50.0,
@@ -245,7 +243,7 @@ export async function GET(req: NextRequest) {
 
 // ----------------------------------------------------------------------------
 // POST /api/workspaces
-// Creates or clones a new Agency Client Cell (+ isolated $50 Usage Wallet)
+// Creates or clones a new Agency Client Cell (+ isolated $0.00 Usage Wallet)
 // ----------------------------------------------------------------------------
 export async function POST(req: NextRequest) {
   const { db, userId, error } = await resolveAuthenticatedClient(req);
@@ -328,7 +326,9 @@ export async function POST(req: NextRequest) {
   }
 
   const initialBalance =
-    typeof body.initialBalanceUsd === "number" ? body.initialBalanceUsd : 25.0;
+    typeof body.initialBalanceUsd === "number"
+      ? Math.max(0, body.initialBalanceUsd)
+      : 0.0;
 
   const { data: wallet } = await db
     .from("cell_wallets")
@@ -417,7 +417,6 @@ export async function PATCH(req: NextRequest) {
     updatedCell = data;
   }
 
-  // Optional wallet update (auto-recharge toggle, manual credit adjustment)
   let updatedWallet = null;
   if (body.wallet && typeof body.wallet === "object") {
     const w = body.wallet as Record<string, unknown>;

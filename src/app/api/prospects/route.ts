@@ -3,6 +3,9 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 export const dynamic = "force-dynamic";
 
+const DELETE_CHUNK_SIZE = 50;
+const UPSERT_CHUNK_SIZE = 200;
+
 const ALLOWED_LINE_TYPES = new Set([
   "unverified",
   "mobile",
@@ -18,6 +21,14 @@ const DEFAULT_OPENING_HOURS = [
   "Sat: 9:00 AM – 2:00 PM",
   "Sun: Closed",
 ];
+
+function chunkArray<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
 
 function getSupabaseEnv() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
@@ -227,6 +238,7 @@ function mapDbRowToUiProspect(
 // ----------------------------------------------------------------------------
 // GET /api/prospects?workspaceId=<uuid>
 // Returns prospects + touchpoints + noteHistory + signed file vault URLs
+// Strictly isolated by owner_id = userId
 // ----------------------------------------------------------------------------
 export async function GET(req: NextRequest) {
   const { db, userId, error } = await resolveAuthenticatedClient(req);
@@ -263,21 +275,28 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, prospects: [] });
   }
 
-  const prospectIds = prospectRows.map((r) => String(r.id));
+  // Query notes & files directly by owner_id (and workspace_id if provided)
+  // so large accounts (200+ leads) never overflow PostgREST URL limits.
+  let notesQuery = db
+    .from("cell_prospect_notes")
+    .select("*")
+    .eq("owner_id", userId)
+    .order("created_at", { ascending: false });
+
+  let filesQuery = db
+    .from("cell_prospect_files")
+    .select("*")
+    .eq("owner_id", userId)
+    .order("created_at", { ascending: false });
+
+  if (workspaceId && isUuid(workspaceId)) {
+    notesQuery = notesQuery.eq("workspace_id", workspaceId);
+    filesQuery = filesQuery.eq("workspace_id", workspaceId);
+  }
 
   const [{ data: noteRows }, { data: fileRows }] = await Promise.all([
-    db
-      .from("cell_prospect_notes")
-      .select("*")
-      .eq("owner_id", userId)
-      .in("prospect_id", prospectIds)
-      .order("created_at", { ascending: false }),
-    db
-      .from("cell_prospect_files")
-      .select("*")
-      .eq("owner_id", userId)
-      .in("prospect_id", prospectIds)
-      .order("created_at", { ascending: false }),
+    notesQuery,
+    filesQuery,
   ]);
 
   const refreshedFiles: Array<Record<string, unknown>> = [];
@@ -482,19 +501,25 @@ export async function POST(req: NextRequest) {
     };
   });
 
-  const { data: savedRows, error: upsertErr } = await db
-    .from("cell_prospects")
-    .upsert(rowsToUpsert, { onConflict: "workspace_id,client_ref_id" })
-    .select("*");
+  const savedAll: Array<Record<string, unknown>> = [];
+  for (const batch of chunkArray(rowsToUpsert, UPSERT_CHUNK_SIZE)) {
+    const { data: savedRows, error: upsertErr } = await db
+      .from("cell_prospects")
+      .upsert(batch, { onConflict: "workspace_id,client_ref_id" })
+      .select("*");
 
-  if (upsertErr) {
-    return NextResponse.json(
-      { ok: false, error: upsertErr.message },
-      { status: 500 }
-    );
+    if (upsertErr) {
+      return NextResponse.json(
+        { ok: false, error: upsertErr.message },
+        { status: 500 }
+      );
+    }
+    if (savedRows) {
+      savedAll.push(...savedRows);
+    }
   }
 
-  const mapped = (savedRows || []).map((r) => mapDbRowToUiProspect(r));
+  const mapped = savedAll.map((r) => mapDbRowToUiProspect(r));
   return NextResponse.json({
     ok: true,
     count: mapped.length,
@@ -521,7 +546,7 @@ export async function PATCH(req: NextRequest) {
     let updatedCount = 0;
     for (const u of body.updates) {
       const pid = String(u.id || "");
-      if (!isUuid(pid)) continue;
+      if (!pid) continue;
       const patch: Record<string, unknown> = {};
       if (u.lineType && ALLOWED_LINE_TYPES.has(String(u.lineType))) {
         patch.line_type = String(u.lineType);
@@ -542,11 +567,13 @@ export async function PATCH(req: NextRequest) {
         patch.channel_lists = u.channelLists;
       }
       if (Object.keys(patch).length > 0) {
-        const { error: uErr } = await db
+        const updateQuery = db
           .from("cell_prospects")
           .update(patch)
-          .eq("id", pid)
           .eq("owner_id", userId);
+        const { error: uErr } = isUuid(pid)
+          ? await updateQuery.eq("id", pid)
+          : await updateQuery.eq("client_ref_id", pid);
         if (!uErr) updatedCount++;
       }
     }
@@ -554,9 +581,9 @@ export async function PATCH(req: NextRequest) {
   }
 
   const id = String(body.id || body.prospectId || "").trim();
-  if (!isUuid(id)) {
+  if (!id) {
     return NextResponse.json(
-      { ok: false, error: "Valid UUID prospect id is required." },
+      { ok: false, error: "Prospect id is required." },
       { status: 400 }
     );
   }
@@ -611,11 +638,16 @@ export async function PATCH(req: NextRequest) {
   if (typeof body.carrier === "string") patch.carrier = body.carrier;
   if (body.validatedAt) patch.phone_validated_at = body.validatedAt;
 
-  const { data: updated, error: updateErr } = await db
+  const baseQuery = db
     .from("cell_prospects")
     .update(patch)
-    .eq("id", id)
-    .eq("owner_id", userId)
+    .eq("owner_id", userId);
+
+  const { data: updated, error: updateErr } = await (
+    isUuid(id)
+      ? baseQuery.eq("id", id)
+      : baseQuery.eq("client_ref_id", id)
+  )
     .select("*")
     .single();
 
@@ -634,7 +666,9 @@ export async function PATCH(req: NextRequest) {
 
 // ----------------------------------------------------------------------------
 // DELETE /api/prospects
-// Accepts JSON { ids: string[] } or query ?ids=uuid1,uuid2
+// Accepts UUID `id`s AND non-UUID `client_ref_id`s (or deleteAllInWorkspace).
+// Chunks deletes in batches of 50 so 200+ bulk deletes never hit URL limits,
+// and cleans up files/notes/call links before deleting parent rows.
 // ----------------------------------------------------------------------------
 export async function DELETE(req: NextRequest) {
   const { db, userId, error } = await resolveAuthenticatedClient(req);
@@ -645,58 +679,159 @@ export async function DELETE(req: NextRequest) {
     );
   }
 
-  const queryIds = (req.nextUrl.searchParams.get("ids") || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(isUuid);
+  const body = await req.json().catch(() => ({}));
 
-  let bodyIds: string[] = [];
-  if (queryIds.length === 0) {
-    const body = await req.json().catch(() => ({}));
-    if (Array.isArray(body.ids)) {
-      bodyIds = body.ids.map(String).filter(isUuid);
-    } else if (body.id && isUuid(String(body.id))) {
-      bodyIds = [String(body.id)];
-    }
-  }
+  const rawTokens = Array.from(
+    new Set(
+      [
+        ...req.nextUrl.searchParams
+          .getAll("ids")
+          .flatMap((s) => s.split(",")),
+        ...req.nextUrl.searchParams.getAll("id"),
+        ...(Array.isArray(body.ids) ? body.ids.map(String) : []),
+        ...(Array.isArray(body.clientRefIds)
+          ? body.clientRefIds.map(String)
+          : []),
+        ...(body.id ? [String(body.id)] : []),
+      ]
+        .map((s) => s.trim())
+        .filter(Boolean)
+    )
+  );
 
-  const targetIds = queryIds.length > 0 ? queryIds : bodyIds;
-  if (targetIds.length === 0) {
+  const deleteAllWorkspaceId =
+    body.deleteAllInWorkspace === true && isUuid(String(body.workspaceId || ""))
+      ? String(body.workspaceId)
+      : "";
+
+  if (rawTokens.length === 0 && !deleteAllWorkspaceId) {
     return NextResponse.json(
-      { ok: false, error: "At least one valid UUID prospect id is required." },
+      { ok: false, error: "At least one prospect id is required." },
       { status: 400 }
     );
   }
 
-  const { data: attachedFiles } = await db
-    .from("cell_prospect_files")
-    .select("storage_path")
-    .eq("owner_id", userId)
-    .in("prospect_id", targetIds);
+  // Resolve exact UUID row IDs owned by this user
+  const resolvedUuidSet = new Set<string>();
 
-  const storagePaths = (attachedFiles || [])
-    .map((f) => String(f.storage_path || ""))
-    .filter(Boolean);
+  if (deleteAllWorkspaceId) {
+    const { data: wsRows, error: wsErr } = await db
+      .from("cell_prospects")
+      .select("id")
+      .eq("owner_id", userId)
+      .eq("workspace_id", deleteAllWorkspaceId);
 
-  if (storagePaths.length > 0) {
-    await db.storage.from("lead-files").remove(storagePaths);
+    if (wsErr) {
+      return NextResponse.json(
+        { ok: false, error: wsErr.message },
+        { status: 500 }
+      );
+    }
+    for (const r of wsRows || []) {
+      if (r.id) resolvedUuidSet.add(String(r.id));
+    }
+  } else {
+    const uuidInputs = rawTokens.filter(isUuid);
+    const refInputs = rawTokens.filter((t) => !isUuid(t));
+
+    for (const chunk of chunkArray(uuidInputs, DELETE_CHUNK_SIZE)) {
+      const { data: foundById, error: idErr } = await db
+        .from("cell_prospects")
+        .select("id")
+        .eq("owner_id", userId)
+        .in("id", chunk);
+
+      if (idErr) {
+        return NextResponse.json(
+          { ok: false, error: idErr.message },
+          { status: 500 }
+        );
+      }
+      for (const r of foundById || []) {
+        if (r.id) resolvedUuidSet.add(String(r.id));
+      }
+    }
+
+    for (const chunk of chunkArray(refInputs, DELETE_CHUNK_SIZE)) {
+      const { data: foundByRef, error: refErr } = await db
+        .from("cell_prospects")
+        .select("id")
+        .eq("owner_id", userId)
+        .in("client_ref_id", chunk);
+
+      if (refErr) {
+        return NextResponse.json(
+          { ok: false, error: refErr.message },
+          { status: 500 }
+        );
+      }
+      for (const r of foundByRef || []) {
+        if (r.id) resolvedUuidSet.add(String(r.id));
+      }
+    }
   }
 
-  const { error: delErr } = await db
-    .from("cell_prospects")
-    .delete()
-    .eq("owner_id", userId)
-    .in("id", targetIds);
+  const targetUuids = Array.from(resolvedUuidSet);
+  if (targetUuids.length === 0) {
+    return NextResponse.json({
+      ok: true,
+      deletedCount: 0,
+      deletedIds: [],
+    });
+  }
 
-  if (delErr) {
-    return NextResponse.json(
-      { ok: false, error: delErr.message },
-      { status: 500 }
-    );
+  // Delete in safe chunks of 50 so PostgREST query strings never overflow
+  for (const chunk of chunkArray(targetUuids, DELETE_CHUNK_SIZE)) {
+    const { data: attachedFiles } = await db
+      .from("cell_prospect_files")
+      .select("storage_path")
+      .eq("owner_id", userId)
+      .in("prospect_id", chunk);
+
+    const storagePaths = (attachedFiles || [])
+      .map((f) => String(f.storage_path || ""))
+      .filter(Boolean);
+
+    if (storagePaths.length > 0) {
+      await db.storage.from("lead-files").remove(storagePaths);
+    }
+
+    // Clear child rows / unlink call logs so foreign keys never block deletion
+    await db
+      .from("cell_prospect_files")
+      .delete()
+      .eq("owner_id", userId)
+      .in("prospect_id", chunk);
+
+    await db
+      .from("cell_prospect_notes")
+      .delete()
+      .eq("owner_id", userId)
+      .in("prospect_id", chunk);
+
+    await db
+      .from("cell_call_logs")
+      .update({ prospect_id: null })
+      .eq("owner_id", userId)
+      .in("prospect_id", chunk);
+
+    const { error: delErr } = await db
+      .from("cell_prospects")
+      .delete()
+      .eq("owner_id", userId)
+      .in("id", chunk);
+
+    if (delErr) {
+      return NextResponse.json(
+        { ok: false, error: delErr.message },
+        { status: 500 }
+      );
+    }
   }
 
   return NextResponse.json({
     ok: true,
-    deletedIds: targetIds,
+    deletedCount: targetUuids.length,
+    deletedIds: targetUuids,
   });
 }

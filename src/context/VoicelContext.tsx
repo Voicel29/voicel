@@ -37,12 +37,10 @@ import {
   type ZoeConfig,
   type UsageWallet,
   type ClientCell,
-  INITIAL_PROSPECTS,
   INITIAL_POOL_NUMBERS,
   INITIAL_SMS_DEVICES,
   INITIAL_SOCIAL_GUARDS,
   INITIAL_CLIENT_CELLS,
-  INITIAL_ZOE_LEADS,
   INITIAL_ZOE_CONFIG,
   INITIAL_WALLET,
   INITIAL_GOALS,
@@ -310,7 +308,19 @@ interface VoicelContextValue {
   updateGoals: (patch: Partial<WorkspaceGoals>) => void;
 }
 
-const STORAGE_KEY = "voicel_v3_unicorn_workspace";
+type ProspectWithRef = Prospect & { clientRefId?: string };
+
+function getProspectClientRef(p: Prospect): string | undefined {
+  return (p as ProspectWithRef).clientRefId;
+}
+
+const LEGACY_UNSCOPED_STORAGE_KEY = "voicel_v3_unicorn_workspace";
+const SCOPED_STORAGE_PREFIX = "voicel_v4_account_";
+
+function getScopedStorageKey(userId: string): string {
+  return `${SCOPED_STORAGE_PREFIX}${userId}`;
+}
+
 const CELL_PALETTE = [
   "#2DD4BF",
   "#38BDF8",
@@ -324,63 +334,29 @@ const CELL_PALETTE = [
 const DEMO_AUDIO_DATA_URL =
   "data:audio/wav;base64,UklGRlQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YTAAAAAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP//AAD//wAA";
 
-const INITIAL_CALLS: CallRecord[] = [
-  {
-    id: "call-seed-1",
-    workspaceId: "house",
-    prospectId: "lead-1",
-    prospectName: "Marcus Vance",
-    company: "Vegas Desert Home Buyers",
-    phone: "(702) 861-2056",
-    fromNumber: "(702) 800-5963",
-    rep: "arnold lemuz",
-    campaign: "Southwest Acquisitions",
-    category: "Answered",
-    outcome: "Meeting booked",
-    durationSec: 184,
-    hasRecording: true,
-    recordingUrl: DEMO_AUDIO_DATA_URL,
-    recordingSource: "twilio",
-    callMode: "twilio",
-    transcriptText:
-      "Arnold: Hey Marcus, saw Vegas Desert Home Buyers running seller ads across Clark County. Marcus: Yeah we're getting ~35 form leads a month right now, losing a bunch after 6 PM. Arnold: Let's walk through installing AI Zoe under-15s response + direct mobile SMS rotation Thursday at 2 PM.",
-    notes:
-      "Wants AI Zoe speed-to-lead + Direct Mobile SMS rotation for FB seller leads.",
-    createdAt: "2026-12-13T18:00:00.000Z",
-  },
-  {
-    id: "call-seed-2",
-    workspaceId: "house",
-    prospectId: "lead-2",
-    prospectName: "Elena Rostova",
-    company: "Silver State Roofing & Solar",
-    phone: "(725) 278-1138",
-    fromNumber: "(702) 800-5963",
-    rep: "arnold lemuz",
-    campaign: "Roofing & Solar",
-    category: "Voicemail",
-    outcome: "Left message",
-    durationSec: 41,
-    hasRecording: false,
-    recordingSource: "twilio",
-    callMode: "twilio",
-    notes: "Office line is landline — queued IG DM opener.",
-    createdAt: "2026-12-13T16:30:00.000Z",
-  },
-];
+const ZERO_WALLET: UsageWallet = {
+  ...INITIAL_WALLET,
+  balanceUsd: 0,
+};
 
+const CLEAN_HOUSE_CELLS: ClientCell[] = INITIAL_CLIENT_CELLS.filter(
+  (c) => c.type === "house"
+);
+
+// Clean default state: 0 leads, 0 calls, $0.00 wallet, zero cross-account residue
 const DEFAULT_WORKSPACE_STATE: PersistedWorkspaceState = {
-  clientCells: INITIAL_CLIENT_CELLS,
+  clientCells:
+    CLEAN_HOUSE_CELLS.length > 0 ? CLEAN_HOUSE_CELLS : INITIAL_CLIENT_CELLS,
   activeCellId: "house",
-  allProspects: INITIAL_PROSPECTS,
-  allCalls: INITIAL_CALLS,
+  allProspects: [],
+  allCalls: [],
   allPoolNumbers: INITIAL_POOL_NUMBERS,
   smsDevices: INITIAL_SMS_DEVICES,
   socialGuards: INITIAL_SOCIAL_GUARDS,
   allCampaigns: [],
-  allZoeLeads: INITIAL_ZOE_LEADS,
+  allZoeLeads: [],
   zoeConfig: INITIAL_ZOE_CONFIG,
-  wallet: INITIAL_WALLET,
+  wallet: ZERO_WALLET,
   goals: INITIAL_GOALS,
   bannerVisible: true,
 };
@@ -691,7 +667,7 @@ function parseMappedCsvToProspects(params: {
   workspaceId: string;
   mappingOverride?: Partial<LeadImportColumnMapping>;
 }): {
-  prospects: Prospect[];
+  prospects: ProspectWithRef[];
   channelCounts: Record<string, number>;
   createdChannelLists: string[];
 } {
@@ -735,7 +711,7 @@ function parseMappedCsvToProspects(params: {
   const idxNotes = colIndex(finalMap.notes);
   const idxTags = colIndex(finalMap.tags);
 
-  const parsed: Prospect[] = [];
+  const parsed: ProspectWithRef[] = [];
   const channelCounts: Record<string, number> = {
     phone: 0,
     email: 0,
@@ -749,6 +725,7 @@ function parseMappedCsvToProspects(params: {
     youtube: 0,
   };
   const createdListSet = new Set<string>();
+  const batchStamp = Date.now();
 
   for (let r = 1; r < rows.length; r++) {
     const cols = rows[r];
@@ -865,9 +842,11 @@ function parseMappedCsvToProspects(params: {
       Object.values(socials).filter(Boolean).length * 9 +
       (numericRating >= 4.5 ? 10 : 5);
     const leadScore = Math.min(99, Math.max(52, channelScoreCount));
+    const refId = `csv-${batchStamp}-${r}`;
 
     parsed.push({
-      id: `csv-${Date.now()}-${r}`,
+      id: refId,
+      clientRefId: refId,
       workspaceId: params.workspaceId,
       name: displayName,
       company,
@@ -899,7 +878,7 @@ function parseMappedCsvToProspects(params: {
       noteHistory: [],
       touchpoints: [
         {
-          id: `tp-imp-${Date.now()}-${r}`,
+          id: `tp-imp-${batchStamp}-${r}`,
           kind: "note",
           title: `Imported into "${params.listName}"`,
           detail:
@@ -921,10 +900,21 @@ function parseMappedCsvToProspects(params: {
   };
 }
 
-function readInitialWorkspace(): PersistedWorkspaceState {
-  if (typeof window === "undefined") return DEFAULT_WORKSPACE_STATE;
+function purgeLegacyUnscopedStorage(): void {
+  if (typeof window === "undefined") return;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_UNSCOPED_STORAGE_KEY);
+  } catch {
+    // Ignore storage access warnings
+  }
+}
+
+function readScopedWorkspace(userId: string | null): PersistedWorkspaceState {
+  if (typeof window === "undefined" || !userId) {
+    return DEFAULT_WORKSPACE_STATE;
+  }
+  try {
+    const raw = window.localStorage.getItem(getScopedStorageKey(userId));
     if (!raw) return DEFAULT_WORKSPACE_STATE;
     const parsed = JSON.parse(raw);
     return {
@@ -936,13 +926,11 @@ function readInitialWorkspace(): PersistedWorkspaceState {
         typeof parsed.activeCellId === "string"
           ? parsed.activeCellId
           : DEFAULT_WORKSPACE_STATE.activeCellId,
-      allProspects:
-        Array.isArray(parsed.allProspects) && parsed.allProspects.length > 0
-          ? parsed.allProspects
-          : DEFAULT_WORKSPACE_STATE.allProspects,
-      allCalls: Array.isArray(parsed.allCalls)
-        ? parsed.allCalls
-        : DEFAULT_WORKSPACE_STATE.allCalls,
+      // Respect empty [] arrays so deleted leads NEVER reappear from fallback
+      allProspects: Array.isArray(parsed.allProspects)
+        ? parsed.allProspects
+        : [],
+      allCalls: Array.isArray(parsed.allCalls) ? parsed.allCalls : [],
       allPoolNumbers:
         Array.isArray(parsed.allPoolNumbers) &&
         parsed.allPoolNumbers.length > 0
@@ -958,16 +946,21 @@ function readInitialWorkspace(): PersistedWorkspaceState {
           : DEFAULT_WORKSPACE_STATE.socialGuards,
       allCampaigns: Array.isArray(parsed.allCampaigns)
         ? parsed.allCampaigns
-        : DEFAULT_WORKSPACE_STATE.allCampaigns,
-      allZoeLeads: Array.isArray(parsed.allZoeLeads)
-        ? parsed.allZoeLeads
-        : DEFAULT_WORKSPACE_STATE.allZoeLeads,
+        : [],
+      allZoeLeads: Array.isArray(parsed.allZoeLeads) ? parsed.allZoeLeads : [],
       zoeConfig: parsed.zoeConfig
         ? { ...DEFAULT_WORKSPACE_STATE.zoeConfig, ...parsed.zoeConfig }
         : DEFAULT_WORKSPACE_STATE.zoeConfig,
       wallet: parsed.wallet
-        ? { ...DEFAULT_WORKSPACE_STATE.wallet, ...parsed.wallet }
-        : DEFAULT_WORKSPACE_STATE.wallet,
+        ? {
+            ...ZERO_WALLET,
+            ...parsed.wallet,
+            balanceUsd:
+              typeof parsed.wallet.balanceUsd === "number"
+                ? parsed.wallet.balanceUsd
+                : 0,
+          }
+        : ZERO_WALLET,
       goals: parsed.goals
         ? { ...DEFAULT_WORKSPACE_STATE.goals, ...parsed.goals }
         : DEFAULT_WORKSPACE_STATE.goals,
@@ -1027,7 +1020,11 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
   const [isCloudSynced, setIsCloudSynced] = useState(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
-  const cloudBootstrappedRef = useRef(false);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+
+  const currentUserIdRef = useRef<string | null>(null);
+  // Tracks leads currently being deleted so in-flight syncs or CSV uploads never resurrect them
+  const pendingDeletedTokensRef = useRef<Set<string>>(new Set());
 
   const {
     clientCells,
@@ -1071,13 +1068,12 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
-  // 1. Local hydration first so UI never flashes blank
+  // 1. Purge old shared cross-account localStorage key on boot
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
-      const saved = readInitialWorkspace();
-      setStore(saved);
+      purgeLegacyUnscopedStorage();
       setHydrated(true);
     });
     return () => {
@@ -1085,18 +1081,37 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // 2. Cloud Hydration from Supabase (/api/workspaces + /api/prospects + /api/calls)
+  // 2. Authoritative Cloud Hydration from Supabase (/api/workspaces + /api/prospects + /api/calls)
+  // Strictly isolated by signed-in user ID, trusts empty [] arrays, and never auto-seeds demo leads.
   const refreshCloudWorkspace = useCallback(async () => {
     const sb = getBrowserSupabase();
     if (!sb) return;
+
     const { data: sessionData } = await sb.auth.getSession();
-    const token = sessionData?.session?.access_token;
-    const email = sessionData?.session?.user?.email || null;
+    const sessionUser = sessionData?.session?.user || null;
+    const token = sessionData?.session?.access_token || null;
+    const uid = sessionUser?.id || null;
+    const email = sessionUser?.email || null;
+
     setUserEmail(email);
 
-    if (!token) {
+    if (!token || !uid) {
+      currentUserIdRef.current = null;
+      setCurrentUserId(null);
       setIsCloudSynced(false);
+      setStore(DEFAULT_WORKSPACE_STATE);
       return;
+    }
+
+    // If switching between accounts, immediately isolate state before network resolves
+    if (currentUserIdRef.current !== uid) {
+      currentUserIdRef.current = uid;
+      setCurrentUserId(uid);
+      pendingDeletedTokensRef.current.clear();
+      setStore(readScopedWorkspace(uid));
+      setActiveLeadDrawerId(null);
+      setSelectedListFilter("All");
+      setActiveDialerIndex(0);
     }
 
     setIsSyncingCloud(true);
@@ -1106,10 +1121,22 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       };
 
       const [wsRes, prRes, callsRes] = await Promise.all([
-        fetch("/api/workspaces", { headers: authHeaders }),
-        fetch("/api/prospects", { headers: authHeaders }),
-        fetch("/api/calls", { headers: authHeaders }),
+        fetch("/api/workspaces", {
+          headers: authHeaders,
+          cache: "no-store",
+        }),
+        fetch("/api/prospects", {
+          headers: authHeaders,
+          cache: "no-store",
+        }),
+        fetch("/api/calls", {
+          headers: authHeaders,
+          cache: "no-store",
+        }),
       ]);
+
+      // Abort if user signed out or switched accounts mid-request
+      if (currentUserIdRef.current !== uid) return;
 
       if (!wsRes.ok) return;
       const wsJson = await wsRes.json();
@@ -1160,66 +1187,51 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       const houseWallet =
         (houseDb?.wallet as Record<string, unknown> | undefined) || {};
 
+      const prOk = prRes.ok;
       let cloudProspects: Prospect[] = [];
-      if (prRes.ok) {
+      if (prOk) {
         const prJson = await prRes.json();
+        const pending = pendingDeletedTokensRef.current;
         cloudProspects = Array.isArray(prJson.prospects)
-          ? prJson.prospects.map((cp: Prospect) => ({
-              ...cp,
-              openingHours:
-                Array.isArray(cp.openingHours) && cp.openingHours.length > 0
-                  ? cp.openingHours
-                  : [
-                      "Mon–Fri: 8:00 AM – 6:00 PM",
-                      "Sat: 9:00 AM – 2:00 PM",
-                      "Sun: Closed",
-                    ],
-              touchpoints: Array.isArray(cp.touchpoints) ? cp.touchpoints : [],
-              channelLists:
-                Array.isArray(cp.channelLists) && cp.channelLists.length > 0
-                  ? cp.channelLists
-                  : buildAutoChannelLists(cp.listName || "Default List", {
-                      phone: cp.phone,
-                      email: cp.email,
-                      smsEligible: cp.smsEligible,
-                      lineType: cp.lineType,
-                      socials: cp.socials,
-                    }),
-            }))
+          ? prJson.prospects
+              .filter((cp: ProspectWithRef) => {
+                if (pending.has(cp.id)) return false;
+                if (cp.clientRefId && pending.has(cp.clientRefId)) return false;
+                return true;
+              })
+              .map((cp: ProspectWithRef) => ({
+                ...cp,
+                openingHours:
+                  Array.isArray(cp.openingHours) && cp.openingHours.length > 0
+                    ? cp.openingHours
+                    : [
+                        "Mon–Fri: 8:00 AM – 6:00 PM",
+                        "Sat: 9:00 AM – 2:00 PM",
+                        "Sun: Closed",
+                      ],
+                touchpoints: Array.isArray(cp.touchpoints)
+                  ? cp.touchpoints
+                  : [],
+                channelLists:
+                  Array.isArray(cp.channelLists) && cp.channelLists.length > 0
+                    ? cp.channelLists
+                    : buildAutoChannelLists(cp.listName || "Default List", {
+                        phone: cp.phone,
+                        email: cp.email,
+                        smsEligible: cp.smsEligible,
+                        lineType: cp.lineType,
+                        socials: cp.socials,
+                      }),
+              }))
           : [];
       }
 
-      let cloudCalls: CallRecord[] | null = null;
-      if (callsRes.ok) {
+      const callsOk = callsRes.ok;
+      let cloudCalls: CallRecord[] = [];
+      if (callsOk) {
         const callsJson = await callsRes.json();
         if (Array.isArray(callsJson.calls)) {
           cloudCalls = callsJson.calls;
-        }
-      }
-
-      if (cloudProspects.length === 0 && !cloudBootstrappedRef.current) {
-        cloudBootstrappedRef.current = true;
-        const starterHouseLeads = INITIAL_PROSPECTS.filter(
-          (p) => (p.workspaceId || "house") === "house"
-        );
-        if (starterHouseLeads.length > 0) {
-          const seedRes = await fetch("/api/prospects", {
-            method: "POST",
-            headers: {
-              ...authHeaders,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              workspaceId: houseCell.id,
-              prospects: starterHouseLeads,
-            }),
-          });
-          if (seedRes.ok) {
-            const seedJson = await seedRes.json();
-            if (Array.isArray(seedJson.prospects)) {
-              cloudProspects = seedJson.prospects;
-            }
-          }
         }
       }
 
@@ -1228,6 +1240,12 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           ? prev.activeCellId
           : houseCell.id;
 
+        const activeDb =
+          dbWorkspaces.find((w) => String(w.id) === keepActive) || houseDb;
+        const activeWallet =
+          (activeDb?.wallet as Record<string, unknown> | undefined) ||
+          houseWallet;
+
         const remapWs = <T extends { workspaceId?: string }>(items: T[]): T[] =>
           items.map((item) =>
             !item.workspaceId || item.workspaceId === "house"
@@ -1235,55 +1253,42 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
               : item
           );
 
-        const resolvedCalls =
-          cloudCalls && cloudCalls.length > 0
-            ? cloudCalls
-            : remapWs(prev.allCalls);
-
         return {
           ...prev,
           clientCells: mappedCells,
           activeCellId: keepActive,
-          allProspects:
-            cloudProspects.length > 0 ? cloudProspects : prev.allProspects,
-          allCalls: resolvedCalls,
+          // Always trust Supabase [] when GET /api/prospects succeeds
+          allProspects: prOk ? cloudProspects : prev.allProspects,
+          allCalls: callsOk ? cloudCalls : prev.allCalls,
           allPoolNumbers: remapWs(prev.allPoolNumbers),
           allZoeLeads: remapWs(prev.allZoeLeads),
           wallet: {
-            ...prev.wallet,
-            balanceUsd: Number(
-              houseWallet.balance_usd ?? prev.wallet.balanceUsd
-            ),
+            ...ZERO_WALLET,
+            balanceUsd: Number(activeWallet.balance_usd ?? 0),
             autoRechargeEnabled: Boolean(
-              houseWallet.auto_recharge_enabled ??
-                prev.wallet.autoRechargeEnabled
+              activeWallet.auto_recharge_enabled ?? false
             ),
             autoRechargeThresholdUsd: Number(
-              houseWallet.recharge_threshold_usd ??
-                prev.wallet.autoRechargeThresholdUsd
+              activeWallet.recharge_threshold_usd ?? 25
             ),
             autoRechargeAmountUsd: Number(
-              houseWallet.recharge_amount_usd ??
-                prev.wallet.autoRechargeAmountUsd
+              activeWallet.recharge_amount_usd ?? 50
             ),
             zoeRatePerMinUsd: Number(
-              houseWallet.per_minute_rate_usd ?? prev.wallet.zoeRatePerMinUsd
+              activeWallet.per_minute_rate_usd ?? ZERO_WALLET.zoeRatePerMinUsd
             ),
             rentedCellRatePerMoUsd: Number(
-              houseWallet.rented_line_monthly_usd ??
-                prev.wallet.rentedCellRatePerMoUsd
+              activeWallet.rented_line_monthly_usd ??
+                ZERO_WALLET.rentedCellRatePerMoUsd
             ),
-            minutesUsedThisMonth: Number(
-              houseWallet.minutes_used_month ??
-                prev.wallet.minutesUsedThisMonth
-            ),
+            minutesUsedThisMonth: Number(activeWallet.minutes_used_month ?? 0),
           },
         };
       });
 
       setIsCloudSynced(true);
     } catch {
-      // Keep local workspace running smoothly if offline
+      // Keep current session state if temporarily offline
     } finally {
       setIsSyncingCloud(false);
     }
@@ -1310,11 +1315,33 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       data: { subscription },
     } = sb.auth.onAuthStateChange((_event, session) => {
       if (cancelled) return;
-      setUserEmail(session?.user?.email || null);
-      if (session?.access_token) {
+      const nextUid = session?.user?.id || null;
+      const nextEmail = session?.user?.email || null;
+      setUserEmail(nextEmail);
+
+      if (session?.access_token && nextUid) {
+        if (currentUserIdRef.current !== nextUid) {
+          // Account login or account switch: clear previous account's in-memory state immediately
+          currentUserIdRef.current = nextUid;
+          setCurrentUserId(nextUid);
+          pendingDeletedTokensRef.current.clear();
+          setStore(readScopedWorkspace(nextUid));
+          setActiveLeadDrawerId(null);
+          setSelectedListFilter("All");
+          setActiveDialerIndex(0);
+        }
         void refreshCloudWorkspace();
       } else {
+        // Signed out: completely wipe in-memory state so next user never sees anything
+        currentUserIdRef.current = null;
+        setCurrentUserId(null);
+        pendingDeletedTokensRef.current.clear();
+        purgeLegacyUnscopedStorage();
         setIsCloudSynced(false);
+        setStore(DEFAULT_WORKSPACE_STATE);
+        setActiveLeadDrawerId(null);
+        setSelectedListFilter("All");
+        setActiveDialerIndex(0);
       }
     });
 
@@ -1324,15 +1351,18 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     };
   }, [hydrated, refreshCloudWorkspace]);
 
-  // 3. Mirror workspace cache to localStorage
+  // 3. Mirror workspace cache ONLY into user-ID-scoped localStorage key
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !currentUserId) return;
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+      window.localStorage.setItem(
+        getScopedStorageKey(currentUserId),
+        JSON.stringify(store)
+      );
     } catch {
       // Ignore storage quota warnings
     }
-  }, [hydrated, store]);
+  }, [hydrated, currentUserId, store]);
 
   const setBannerVisible = useCallback((visible: boolean) => {
     setStore((prev) => ({ ...prev, bannerVisible: visible }));
@@ -1350,8 +1380,8 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         monthlyRetainerUsd: 0,
         status: "Active" as const,
         rentedCells: 4,
-        minutesUsed: 342,
-        bookedMeetings: 19,
+        minutesUsed: 0,
+        bookedMeetings: 0,
         nucleus: INITIAL_HOUSE_NUCLEUS,
       },
     [clientCells, activeCellId]
@@ -1600,6 +1630,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({
             name: created.name,
             industry: created.niche,
+            initialBalanceUsd: 0,
             nucleus: {
               ...mapUiNucleusToDbPayload(nucleus, goals.repName),
               accentHex,
@@ -1674,6 +1705,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({
             name: cleanName,
             industry: source.niche,
+            initialBalanceUsd: 0,
             cloneFromWorkspaceId: isUuid(source.id) ? source.id : undefined,
             nucleus: {
               ...mapUiNucleusToDbPayload(clonedNucleus, goals.repName),
@@ -1833,7 +1865,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         }),
       }));
 
-      if (isUuid(params.prospectId)) {
+      if (params.prospectId) {
         void (async () => {
           const token = await getAccessToken();
           if (!token) return;
@@ -2054,8 +2086,9 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         socials,
       });
 
-      const created: Prospect = {
+      const created: ProspectWithRef = {
         id: tempId,
+        clientRefId: tempId,
         workspaceId: activeCell.id,
         name: input.name?.trim() || "(no name)",
         company: input.company?.trim() || "Local Business",
@@ -2127,14 +2160,34 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
             const data = await res.json();
             const saved = data?.prospects?.[0];
             if (saved?.id) {
+              const realUuid = String(saved.id);
+              // If user deleted this lead while POST was in flight, delete the cloud row immediately
+              if (pendingDeletedTokensRef.current.has(tempId)) {
+                await fetch("/api/prospects", {
+                  method: "DELETE",
+                  headers: {
+                    Authorization: `Bearer ${token}`,
+                    "Content-Type": "application/json",
+                  },
+                  body: JSON.stringify({ ids: [realUuid, tempId] }),
+                });
+                return;
+              }
+
               setStore((prev) => ({
                 ...prev,
                 allProspects: prev.allProspects.map((p) =>
-                  p.id === tempId ? { ...p, id: String(saved.id) } : p
+                  p.id === tempId
+                    ? ({
+                        ...p,
+                        id: realUuid,
+                        clientRefId: tempId,
+                      } as Prospect)
+                    : p
                 ),
               }));
               setActiveLeadDrawerId((cur) =>
-                cur === tempId ? String(saved.id) : cur
+                cur === tempId ? realUuid : cur
               );
             }
           }
@@ -2176,7 +2229,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         }),
       }));
 
-      if (isUuid(id)) {
+      if (id) {
         void (async () => {
           const token = await getAccessToken();
           if (!token) return;
@@ -2202,31 +2255,95 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
 
   const deleteProspects = useCallback(
     (ids: string[]) => {
-      const idSet = new Set(ids);
+      const cleanIds = Array.from(
+        new Set(ids.map((s) => String(s || "").trim()).filter(Boolean))
+      );
+      if (cleanIds.length === 0) return;
+
+      const idSet = new Set(cleanIds);
+
+      // Collect both primary `id` and `clientRefId` for every deleted row
+      const clientRefs: string[] = [];
+      for (const p of allProspects) {
+        if (idSet.has(p.id)) {
+          const ref = getProspectClientRef(p);
+          if (ref) clientRefs.push(ref);
+        }
+      }
+
+      const allDeleteTokens = Array.from(new Set([...cleanIds, ...clientRefs]));
+      for (const t of allDeleteTokens) {
+        pendingDeletedTokensRef.current.add(t);
+      }
+
+      // Check whether this operation wipes 100% of leads in the active Living Cell
+      const activeWsId = activeCell.id;
+      const hadLeadsInActiveWs = allProspects.some(
+        (p) => (p.workspaceId || "house") === activeWsId
+      );
+      const remainingInActiveWs = allProspects.filter(
+        (p) => (p.workspaceId || "house") === activeWsId && !idSet.has(p.id)
+      );
+      const deleteAllInActiveWorkspace =
+        isUuid(activeWsId) &&
+        hadLeadsInActiveWs &&
+        remainingInActiveWs.length === 0;
+
       setStore((prev) => ({
         ...prev,
         allProspects: prev.allProspects.filter((p) => !idSet.has(p.id)),
       }));
       setActiveLeadDrawerId((cur) => (cur && idSet.has(cur) ? null : cur));
-      showToast(`Permanently deleted ${ids.length} prospect(s)`);
+      showToast(`Permanently deleted ${cleanIds.length} prospect(s)`);
 
-      const uuidIds = ids.filter(isUuid);
-      if (uuidIds.length > 0) {
-        void (async () => {
+      void (async () => {
+        try {
           const token = await getAccessToken();
           if (!token) return;
-          await fetch("/api/prospects", {
+
+          const res = await fetch("/api/prospects", {
             method: "DELETE",
             headers: {
               Authorization: `Bearer ${token}`,
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ ids: uuidIds }),
+            body: JSON.stringify({
+              ids: cleanIds,
+              clientRefIds: clientRefs,
+              ...(deleteAllInActiveWorkspace
+                ? {
+                    deleteAllInWorkspace: true,
+                    workspaceId: activeWsId,
+                  }
+                : {}),
+            }),
           });
-        })();
-      }
+
+          if (!res.ok) {
+            const errJson = await res.json().catch(() => ({}));
+            showToast(
+              errJson.error ||
+                "Server error deleting leads — syncing latest workspace state"
+            );
+            for (const t of allDeleteTokens) {
+              pendingDeletedTokensRef.current.delete(t);
+            }
+            await refreshCloudWorkspace();
+            return;
+          }
+
+          for (const t of allDeleteTokens) {
+            pendingDeletedTokensRef.current.delete(t);
+          }
+        } catch {
+          for (const t of allDeleteTokens) {
+            pendingDeletedTokensRef.current.delete(t);
+          }
+          showToast("Network error while deleting leads — please check connection");
+        }
+      })();
     },
-    [showToast]
+    [activeCell.id, allProspects, refreshCloudWorkspace, showToast]
   );
 
   const previewCsvForMapping = useCallback(
@@ -2307,8 +2424,29 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           });
           if (res.ok) {
             const data = await res.json();
-            const savedList: Array<Prospect & { clientRefId?: string }> =
-              data.prospects || [];
+            const savedList: ProspectWithRef[] = data.prospects || [];
+
+            // If user deleted any imported rows while POST was still uploading, delete them in Supabase immediately
+            const raceDeletedUuids = savedList
+              .filter(
+                (s) =>
+                  (s.clientRefId &&
+                    pendingDeletedTokensRef.current.has(s.clientRefId)) ||
+                  pendingDeletedTokensRef.current.has(s.id)
+              )
+              .map((s) => s.id);
+
+            if (raceDeletedUuids.length > 0) {
+              await fetch("/api/prospects", {
+                method: "DELETE",
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({ ids: raceDeletedUuids }),
+              });
+            }
+
             const refToSaved = new Map(
               savedList
                 .filter((s) => s.clientRefId)
@@ -2319,7 +2457,13 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
                 ...prev,
                 allProspects: prev.allProspects.map((p) => {
                   const cloudMatch = refToSaved.get(p.id);
-                  return cloudMatch ? { ...p, id: cloudMatch.id } : p;
+                  return cloudMatch
+                    ? ({
+                        ...p,
+                        id: cloudMatch.id,
+                        clientRefId: p.id,
+                      } as Prospect)
+                    : p;
                 }),
               }));
             }
@@ -2437,17 +2581,15 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
                 }
               );
 
-              if (isUuid(p.id)) {
-                cloudUpdates.push({
-                  id: p.id,
-                  lineType: normalizedType,
-                  smsEligible,
-                  carrier: hit.phoneCarrier || "Verified Carrier",
-                  validatedAt,
-                  status: nextStatus,
-                  channelLists: nextChannelLists,
-                });
-              }
+              cloudUpdates.push({
+                id: p.id,
+                lineType: normalizedType,
+                smsEligible,
+                carrier: hit.phoneCarrier || "Verified Carrier",
+                validatedAt,
+                status: nextStatus,
+                channelLists: nextChannelLists,
+              });
 
               return {
                 ...p,
@@ -2869,7 +3011,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
             : prev.allPoolNumbers,
       }));
 
-      // Persist both the CallRecord (/api/calls) and Unicorn Lead Card touchpoints (/api/prospects)
       if (isUuid(activeCell.id)) {
         void (async () => {
           const token = await getAccessToken();
@@ -2901,23 +3042,22 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
             })
             .catch(() => null);
 
-          const prospectSavePromise =
-            input.prospectId && isUuid(input.prospectId)
-              ? fetch("/api/prospects", {
-                  method: "PATCH",
-                  headers,
-                  body: JSON.stringify({
-                    id: input.prospectId,
-                    status: nextStatusForCloud,
-                    dials: nextDialsForCloud,
-                    lastCallAt: "Today",
-                    lastCallOutcome: input.outcome,
-                    lastChannelTouched: lastChannelForCloud,
-                    notes: nextNotesForCloud,
-                    touchpoints: nextTouchpointsForCloud,
-                  }),
-                }).catch(() => null)
-              : Promise.resolve(null);
+          const prospectSavePromise = input.prospectId
+            ? fetch("/api/prospects", {
+                method: "PATCH",
+                headers,
+                body: JSON.stringify({
+                  id: input.prospectId,
+                  status: nextStatusForCloud,
+                  dials: nextDialsForCloud,
+                  lastCallAt: "Today",
+                  lastCallOutcome: input.outcome,
+                  lastChannelTouched: lastChannelForCloud,
+                  notes: nextNotesForCloud,
+                  touchpoints: nextTouchpointsForCloud,
+                }),
+              }).catch(() => null)
+            : Promise.resolve(null);
 
           await Promise.all([callSavePromise, prospectSavePromise]);
         })();
