@@ -1,5 +1,6 @@
 "use client";
 
+import AttributionTracker from "@/components/AttributionTracker";
 import React, { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -701,6 +702,7 @@ export default function MarketingLayout({
       </header>
 
       {/* ACTIVE MARKETING PAGE BODY */}
+      <AttributionTracker />
       <main className="flex-1">{children}</main>
 
       {/* PUBLIC FOOTER */}

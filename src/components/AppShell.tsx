@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -12,6 +12,7 @@ import {
   Building2,
   Check,
   ChevronDown,
+  Crown,
   ExternalLink,
   Home,
   Layers,
@@ -31,6 +32,8 @@ import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
 import LeadDetailDrawer from "@/components/LeadDetailDrawer";
 import ThemeToggle from "@/components/ThemeToggle";
+
+const FOUNDER_EMAIL = "getvoicel@gmail.com";
 
 const WORKSPACE_NAV = [
   { href: "/dashboard", label: "Command", icon: Home },
@@ -117,6 +120,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [cellMenuOpen, setCellMenuOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [sessionEmail, setSessionEmail] = useState<string>("");
 
   // Floating Dial Modal state
   const [keypadNumber, setKeypadNumber] = useState("");
@@ -131,7 +135,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [campVmDrop, setCampVmDrop] = useState(true);
   const [campAiBypass, setCampAiBypass] = useState(true);
 
-  const isLiveAccount = Boolean(userEmail || isCloudSynced);
+  useEffect(() => {
+    const sb = getBrowserSupabase();
+    if (!sb) return;
+
+    let mounted = true;
+    sb.auth.getUser().then(({ data }) => {
+      if (mounted && data?.user?.email) {
+        setSessionEmail(data.user.email);
+      }
+    });
+
+    const { data: sub } = sb.auth.onAuthStateChange((_event, session) => {
+      if (mounted) {
+        setSessionEmail(session?.user?.email || "");
+      }
+    });
+
+    return () => {
+      mounted = false;
+      sub.subscription.unsubscribe();
+    };
+  }, []);
+
+  const resolvedEmail = (userEmail || sessionEmail || "").trim().toLowerCase();
+  const isFounder = resolvedEmail === FOUNDER_EMAIL;
+  const isLiveAccount = Boolean(resolvedEmail || isCloudSynced);
   const effectiveDialInput = keypadNumber || dialModalNumber;
 
   const houseCell =
@@ -234,7 +263,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* STICKY TOP WORKSPACE BAR (CLEAN CALLCLOUD SPACING & PILL-FREE INACTIVE LINKS) */}
+      {/* STICKY TOP WORKSPACE BAR */}
       <header className="sticky top-0 z-40 h-15 bg-[#0B0D10]/95 backdrop-blur-md border-b border-white/10 px-4 sm:px-6 lg:px-8 flex items-center gap-3 shrink-0">
         {/* 1. STATIONARY LEFT ZONE */}
         <div className="flex items-center gap-2.5 shrink-0 pr-3 border-r border-white/10">
@@ -332,7 +361,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
 
-        {/* 2. HORIZONTALLY SCROLLABLE MIDDLE MENU (CLEAN PILL-FREE INACTIVE LINKS) */}
+        {/* 2. HORIZONTALLY SCROLLABLE MIDDLE MENU (PLUS LOCKED FOUNDER HQ TAB) */}
         <nav
           aria-label="Workspace navigation"
           className="flex-1 min-w-0 overflow-x-auto no-scrollbar"
@@ -359,6 +388,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </Link>
               );
             })}
+
+            {/* STRICTLY RENDERED ONLY FOR getvoicel@gmail.com */}
+            {isFounder && (
+              <Link
+                href="/founder"
+                title="Founder Revenue, Money Trail & Member Telemetry (getvoicel@gmail.com)"
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-extrabold whitespace-nowrap transition-colors ${
+                  pathname?.startsWith("/founder")
+                    ? "bg-amber-400/15 text-amber-300 border border-amber-400/45"
+                    : "text-amber-300/90 hover:text-amber-200 border border-amber-400/20 bg-amber-400/6"
+                }`}
+              >
+                <Crown className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+                <span>Founder HQ</span>
+              </Link>
+            )}
           </div>
         </nav>
 
@@ -400,7 +445,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="button"
               disabled={isLoggingOut}
               onClick={() => void handleLogout()}
-              title={`Signed in${userEmail ? ` as ${userEmail}` : ""} — Log out`}
+              title={`Signed in${resolvedEmail ? ` as ${resolvedEmail}` : ""} — Log out`}
               className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#11151A] hover:bg-rose-500/15 hover:border-rose-500/40 hover:text-rose-300 text-slate-300 font-semibold text-xs px-2.5 py-1.5 transition-colors cursor-pointer"
             >
               {isLoggingOut ? (
