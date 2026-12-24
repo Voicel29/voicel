@@ -30,9 +30,12 @@ import {
   Star,
   Globe,
   CheckCircle2,
+  CheckSquare,
+  Loader2,
   RefreshCw,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
+import ChromeExtractorButton from "@/components/ChromeExtractorButton";
 import {
   SAMPLE_SCRAPER_LEAD_CSV,
   VOICEL_SAMPLE_GOOGLE_SHEET_URL,
@@ -68,6 +71,7 @@ const STATUS_TABS: ("All" | ProspectStatus)[] = [
 ];
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
+const BULK_DELETE_CHUNK_SIZE = 250;
 
 const MAPPABLE_FIELDS: {
   key: keyof LeadImportColumnMapping;
@@ -293,9 +297,14 @@ function ProspectsPaginationBar({
         <span className="font-mono text-[11px] text-slate-300 tabular-nums">
           Showing{" "}
           <strong className="text-white">
-            {totalItems === 0 ? 0 : startIdx + 1}–{endIdx}
+            {totalItems === 0 ? 0 : (startIdx + 1).toLocaleString()}–
+            {endIdx.toLocaleString()}
           </strong>{" "}
-          of <strong className="text-[#2DD4BF]">{totalItems}</strong> leads
+          of{" "}
+          <strong className="text-[#2DD4BF]">
+            {totalItems.toLocaleString()}
+          </strong>{" "}
+          leads
         </span>
 
         <div className="inline-flex items-center gap-1 rounded-lg bg-[#0B0D10] border border-white/10 p-0.5">
@@ -391,7 +400,10 @@ function ProspectsPaginationBar({
           </button>
         </div>
 
-        <form onSubmit={handleJumpSubmit} className="inline-flex items-center gap-1">
+        <form
+          onSubmit={handleJumpSubmit}
+          className="inline-flex items-center gap-1"
+        >
           <span className="text-[11px] text-slate-400">Page</span>
           <input
             type="number"
@@ -448,11 +460,16 @@ export default function ProspectsPage() {
   const [perPage, setPerPage] = useState<number>(25);
   const [currentPage, setCurrentPage] = useState<number>(1);
 
-  // ALL-CAPS "DELETE" Safety Confirmation Modal state
+  // ALL-CAPS "DELETE" Safety Confirmation + Chunked Progress state (handles 500 to 10k+ leads)
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(
     null
   );
   const [deleteConfirmInput, setDeleteConfirmInput] = useState("");
+  const [isDeletingBulk, setIsDeletingBulk] = useState(false);
+  const [bulkDeleteProgress, setBulkDeleteProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
 
   // Interactive Import & Column Mapper Modal state
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -477,6 +494,9 @@ export default function ProspectsPage() {
   const [newFb, setNewFb] = useState("");
   const [newTt, setNewTt] = useState("");
   const [newList, setNewList] = useState("Main List");
+
+  // O(1) Hash Set so selecting 10,000+ leads has zero UI lag
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
   // Live preview of CSV headers & rows inside the Import Modal
   const csvPreview = useMemo(
@@ -567,7 +587,10 @@ export default function ProspectsPage() {
   }, [listScopedProspects, statusTab, segment, search]);
 
   // Pagination slice
-  const totalPages = Math.max(1, Math.ceil(filteredProspects.length / perPage));
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredProspects.length / perPage)
+  );
   const safePage = Math.min(currentPage, totalPages);
   const startIdx = (safePage - 1) * perPage;
   const endIdx = Math.min(startIdx + perPage, filteredProspects.length);
@@ -578,13 +601,19 @@ export default function ProspectsPage() {
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      selectedIdSet.has(id)
+        ? prev.filter((item) => item !== id)
+        : [...prev, id]
     );
   };
 
   const allPageSelected =
     paginatedProspects.length > 0 &&
-    paginatedProspects.every((p) => selectedIds.includes(p.id));
+    paginatedProspects.every((p) => selectedIdSet.has(p.id));
+
+  const allFilteredSelected =
+    filteredProspects.length > 0 &&
+    filteredProspects.every((p) => selectedIdSet.has(p.id));
 
   const toggleSelectPage = () => {
     const pageIds = paginatedProspects.map((p) => p.id);
@@ -593,6 +622,20 @@ export default function ProspectsPage() {
       setSelectedIds((prev) => prev.filter((id) => !pageSet.has(id)));
     } else {
       setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+    }
+  };
+
+  const handleToggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      const filteredSet = new Set(filteredProspects.map((p) => p.id));
+      setSelectedIds((prev) => prev.filter((id) => !filteredSet.has(id)));
+      showToast("Cleared selection");
+    } else {
+      const allIds = filteredProspects.map((p) => p.id);
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...allIds])));
+      showToast(
+        `Selected all ${allIds.length.toLocaleString()} matching leads across every page`
+      );
     }
   };
 
@@ -614,7 +657,9 @@ export default function ProspectsPage() {
   // IMPORT & COLUMN MAPPER WORKFLOW (WITH CANCEL / CLEAR / RESET)
   // =========================================================
   const openFreshImportModal = () => {
-    const initialPreview = previewCsvForMapping(csvBuffer || SAMPLE_SCRAPER_LEAD_CSV);
+    const initialPreview = previewCsvForMapping(
+      csvBuffer || SAMPLE_SCRAPER_LEAD_CSV
+    );
     setColumnMapping(initialPreview.suggestedMapping);
     setImportStep("source");
     setImportModalOpen(true);
@@ -706,22 +751,55 @@ export default function ProspectsPage() {
   };
 
   // =========================================================
-  // ALL-CAPS "DELETE" CONFIRMATION WORKFLOW (#6)
+  // ALL-CAPS "DELETE" CONFIRMATION + CHUNKED HIGH-VOLUME DELETE
+  // Safely deletes 1, 500, 1,400, or 10,000+ leads in 250-lead batches
   // =========================================================
   const requestSafeDelete = (ids: string[]) => {
     if (ids.length === 0) return;
     setPendingDeleteIds(ids);
     setDeleteConfirmInput("");
+    setBulkDeleteProgress(null);
   };
 
-  const handleConfirmPermanentDelete = (e: React.FormEvent) => {
+  const handleConfirmPermanentDelete = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!pendingDeleteIds || deleteConfirmInput !== "DELETE") return;
-    deleteProspects(pendingDeleteIds);
-    const removedSet = new Set(pendingDeleteIds);
-    setSelectedIds((prev) => prev.filter((id) => !removedSet.has(id)));
-    setPendingDeleteIds(null);
-    setDeleteConfirmInput("");
+    if (!pendingDeleteIds || deleteConfirmInput !== "DELETE" || isDeletingBulk) {
+      return;
+    }
+
+    const idsToDelete = [...pendingDeleteIds];
+    const total = idsToDelete.length;
+
+    setIsDeletingBulk(true);
+    setBulkDeleteProgress({ done: 0, total });
+
+    try {
+      for (let i = 0; i < total; i += BULK_DELETE_CHUNK_SIZE) {
+        const chunk = idsToDelete.slice(i, i + BULK_DELETE_CHUNK_SIZE);
+        deleteProspects(chunk);
+        const processed = Math.min(i + chunk.length, total);
+        setBulkDeleteProgress({ done: processed, total });
+
+        // Yield briefly between 250-ID chunks so 10,000-lead deletes stay 60fps smooth
+        if (processed < total) {
+          await new Promise((resolve) => window.setTimeout(resolve, 45));
+        }
+      }
+
+      const removedSet = new Set(idsToDelete);
+      setSelectedIds((prev) => prev.filter((id) => !removedSet.has(id)));
+      setCurrentPage(1);
+      setPendingDeleteIds(null);
+      setDeleteConfirmInput("");
+      showToast(
+        `Permanently deleted ${total.toLocaleString()} prospect${
+          total === 1 ? "" : "s"
+        } from ${activeCell.name}`
+      );
+    } finally {
+      setIsDeletingBulk(false);
+      setBulkDeleteProgress(null);
+    }
   };
 
   // =========================================================
@@ -951,6 +1029,9 @@ export default function ProspectsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* NEW: 1-CLICK CHROME EXTRACTOR DOWNLOAD + 30s INSTALL MODAL */}
+          <ChromeExtractorButton />
+
           <a
             href={VOICEL_SAMPLE_GOOGLE_SHEET_URL}
             target="_blank"
@@ -996,7 +1077,7 @@ export default function ProspectsPage() {
             className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold text-xs px-3.5 py-2 rounded-xl transition-colors cursor-pointer shadow-sm"
           >
             <Zap className="w-3.5 h-3.5" />
-            <span>Blitz ({filteredProspects.length}) →</span>
+            <span>Blitz ({filteredProspects.length.toLocaleString()}) →</span>
           </button>
 
           <button
@@ -1024,7 +1105,7 @@ export default function ProspectsPage() {
             <span className="text-[11px] text-slate-400 ml-2">
               {unverifiedCount > 0 ? (
                 <>
-                  {unverifiedCount} unverified · Est.{" "}
+                  {unverifiedCount.toLocaleString()} unverified · Est.{" "}
                   <strong className="text-slate-200">
                     ${(unverifiedCount * 0.004).toFixed(3)}
                   </strong>{" "}
@@ -1051,7 +1132,7 @@ export default function ProspectsPage() {
               onClick={() => verifyProspectsBatch({ ids: selectedIds })}
               className="bg-[#1A2027] hover:bg-[#232B35] border border-white/10 text-white text-xs font-semibold px-3 py-1 rounded-lg cursor-pointer disabled:opacity-40"
             >
-              Verify Selected ({selectedIds.length})
+              Verify Selected ({selectedIds.length.toLocaleString()})
             </button>
           )}
           <button
@@ -1089,7 +1170,7 @@ export default function ProspectsPage() {
             >
               <span>{pill.label}</span>
               <span className="px-1.5 py-0.5 rounded-md bg-black/45 font-mono text-[10px] text-slate-200 tabular-nums">
-                {pill.count}
+                {pill.count.toLocaleString()}
               </span>
             </button>
           );
@@ -1098,7 +1179,7 @@ export default function ProspectsPage() {
 
       {/* 4. MAIN FIXED-FRAME TABLE SHELL (`flex-1 min-h-0 flex flex-col`) */}
       <div className="flex-1 min-h-0 bg-[#11151A] border border-white/10 rounded-2xl overflow-hidden flex flex-col">
-        {/* PINNED FILTER & SEARCH BAR (`shrink-0`) */}
+        {/* PINNED FILTER, SELECT ALL & DELETE ALL BAR (`shrink-0`) */}
         <div className="px-4 py-2.5 border-b border-white/8 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shrink-0">
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
             {STATUS_TABS.map((tab) => {
@@ -1134,7 +1215,7 @@ export default function ProspectsPage() {
               className="bg-[#0B0D10] border border-white/12 rounded-lg px-3 py-1.5 text-xs text-white outline-none focus:border-[#2DD4BF] max-w-60"
             >
               <option value="All">
-                All Lists ({prospects.length} total leads)
+                All Lists ({prospects.length.toLocaleString()} total leads)
               </option>
               {availableLists.masterLists.length > 0 && (
                 <optgroup label="Master Uploaded Lists">
@@ -1166,7 +1247,7 @@ export default function ProspectsPage() {
                   setCurrentPage(1);
                 }}
                 placeholder="Search business, @handle, phone..."
-                className="bg-[#0B0D10] border border-white/12 rounded-lg pl-8 pr-7 py-1.5 text-xs text-white outline-none focus:border-[#2DD4BF] w-56"
+                className="bg-[#0B0D10] border border-white/12 rounded-lg pl-8 pr-7 py-1.5 text-xs text-white outline-none focus:border-[#2DD4BF] w-52"
               />
               {search && (
                 <button
@@ -1194,18 +1275,127 @@ export default function ProspectsPage() {
               </button>
             )}
 
-            {selectedIds.length > 0 && (
+            {/* 1-CLICK SELECT ALL ACROSS EVERY PAGE (500 / 1,400 / 10,000+ LEADS) */}
+            {filteredProspects.length > 0 && (
               <button
                 type="button"
-                onClick={() => requestSafeDelete(selectedIds)}
-                className="inline-flex items-center gap-1 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold px-2.5 py-1.5 rounded-lg cursor-pointer"
+                onClick={handleToggleSelectAllFiltered}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  allFilteredSelected
+                    ? "bg-[#2DD4BF]/15 border-[#2DD4BF]/45 text-[#2DD4BF]"
+                    : "bg-[#0B0D10] hover:bg-[#1A2027] border-white/12 text-slate-200"
+                }`}
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete ({selectedIds.length})</span>
+                <CheckSquare className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                <span>
+                  {allFilteredSelected
+                    ? `Unselect All (${filteredProspects.length.toLocaleString()})`
+                    : `Select All (${filteredProspects.length.toLocaleString()})`}
+                </span>
               </button>
+            )}
+
+            {/* DELETE SELECTED OR 1-CLICK DELETE ALL */}
+            {selectedIds.length > 0 ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => requestSafeDelete(selectedIds)}
+                  className="inline-flex items-center gap-1 bg-rose-500/18 hover:bg-rose-500/28 border border-rose-500/40 text-rose-300 text-xs font-bold px-2.5 py-1.5 rounded-lg cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>
+                    Delete Selected ({selectedIds.length.toLocaleString()})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="text-[11px] font-semibold text-slate-400 hover:text-white px-1.5 py-1 cursor-pointer"
+                >
+                  Clear
+                </button>
+              </>
+            ) : (
+              filteredProspects.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    requestSafeDelete(filteredProspects.map((p) => p.id))
+                  }
+                  title="Delete all leads in the current view (requires typing DELETE in ALL CAPS)"
+                  className="inline-flex items-center gap-1 bg-rose-500/12 hover:bg-rose-500/22 border border-rose-500/30 text-rose-300 text-xs font-bold px-2.5 py-1.5 rounded-lg cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>
+                    Delete All ({filteredProspects.length.toLocaleString()})
+                  </span>
+                </button>
+              )
             )}
           </div>
         </div>
+
+        {/* GMAIL-STYLE CROSS-PAGE BULK SELECTION BANNER */}
+        {(allPageSelected || selectedIds.length > 0) &&
+          filteredProspects.length > paginatedProspects.length && (
+            <div className="px-4 py-2 bg-[#0E1618] border-b border-[#2DD4BF]/25 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+              {allFilteredSelected ? (
+                <span className="text-slate-200">
+                  All{" "}
+                  <strong className="text-[#2DD4BF] font-mono">
+                    {filteredProspects.length.toLocaleString()}
+                  </strong>{" "}
+                  leads across all {totalPages.toLocaleString()} pages are
+                  selected.
+                </span>
+              ) : (
+                <span className="text-slate-300">
+                  <strong className="text-white font-mono">
+                    {selectedIds.length.toLocaleString()}
+                  </strong>{" "}
+                  lead{selectedIds.length === 1 ? "" : "s"} selected on this
+                  view.{" "}
+                  <button
+                    type="button"
+                    onClick={handleToggleSelectAllFiltered}
+                    className="ml-1 font-bold text-[#2DD4BF] hover:underline cursor-pointer"
+                  >
+                    Select all {filteredProspects.length.toLocaleString()}{" "}
+                    matching leads across every page →
+                  </button>
+                </span>
+              )}
+
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    requestSafeDelete(
+                      allFilteredSelected
+                        ? filteredProspects.map((p) => p.id)
+                        : selectedIds
+                    )
+                  }
+                  className="font-bold text-rose-300 hover:text-rose-200 hover:underline cursor-pointer"
+                >
+                  Delete{" "}
+                  {(allFilteredSelected
+                    ? filteredProspects.length
+                    : selectedIds.length
+                  ).toLocaleString()}{" "}
+                  Selected
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  Clear selection
+                </button>
+              </div>
+            </div>
+          )}
 
         {/* PINNED TOP PAGINATION BAR (`25 / 50 / 100` + `Go to page #`) */}
         <ProspectsPaginationBar
@@ -1235,6 +1425,7 @@ export default function ProspectsPage() {
                     type="checkbox"
                     checked={allPageSelected}
                     onChange={toggleSelectPage}
+                    title="Select all leads on this page"
                     className="accent-[#2DD4BF] rounded cursor-pointer"
                   />
                 </th>
@@ -1280,7 +1471,7 @@ export default function ProspectsPage() {
                     (p.touchpoints?.length || 0) +
                     (p.notes ? 1 : 0);
                   const filesCount = p.attachments?.length || 0;
-                  const checked = selectedIds.includes(p.id);
+                  const checked = selectedIdSet.has(p.id);
 
                   return (
                     <tr
@@ -1533,7 +1724,6 @@ export default function ProspectsPage() {
 
       {/* =========================================================
           MODAL 1: 2-STEP IMPORT & INTERACTIVE COLUMN MAPPER
-          (WITH CANCEL, CLEAR / START OVER, CHOOSE DIFFERENT FILE & RESET MAPPING)
           ========================================================= */}
       {importModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
@@ -1543,7 +1733,10 @@ export default function ProspectsPage() {
               <div>
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF]">
-                    Step {importStep === "source" ? "1 of 2 · Upload or Paste" : "2 of 2 · Map Columns & Auto-Segment"}
+                    Step{" "}
+                    {importStep === "source"
+                      ? "1 of 2 · Upload or Paste"
+                      : "2 of 2 · Map Columns & Auto-Segment"}
                   </span>
                   {uploadedFileName && (
                     <span className="px-2 py-0.5 rounded-full bg-[#2DD4BF]/15 border border-[#2DD4BF]/30 font-mono text-[10px] text-[#2DD4BF]">
@@ -1552,11 +1745,14 @@ export default function ProspectsPage() {
                   )}
                 </div>
                 <h3 className="text-base sm:text-lg font-bold text-white mt-0.5">
-                  Import, Map Columns &amp; Auto-Segment Social Lists ({activeCell.name})
+                  Import, Map Columns &amp; Auto-Segment Social Lists (
+                  {activeCell.name})
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Supports Google Sheets exports &amp; scraper CSVs (including multi-URL{" "}
-                  <code className="text-[#2DD4BF]">socials</code> columns). Automatically splits every social link into its own Blitz channel list.
+                  Supports Google Sheets exports &amp; scraper CSVs (including
+                  multi-URL <code className="text-[#2DD4BF]">socials</code>{" "}
+                  columns). Automatically splits every social link into its own
+                  Blitz channel list.
                 </p>
               </div>
               <button
@@ -1574,8 +1770,12 @@ export default function ProspectsPage() {
               <div className="flex items-center gap-2 text-slate-200">
                 <FileSpreadsheet className="w-4 h-4 text-[#2DD4BF] shrink-0" />
                 <span>
-                  Want to prep &amp; map your columns ahead of time? Use the official{" "}
-                  <strong className="text-white">Voicel Google Sheets Sample Template</strong>:
+                  Want to prep &amp; map your columns ahead of time? Use the
+                  official{" "}
+                  <strong className="text-white">
+                    Voicel Google Sheets Sample Template
+                  </strong>
+                  :
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1608,7 +1808,6 @@ export default function ProspectsPage() {
               </div>
             </div>
 
-            {/* Hidden File Input (Shared by both steps so user can swap files anytime) */}
             <input
               ref={csvFileRef}
               type="file"
@@ -1624,7 +1823,8 @@ export default function ProspectsPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="text-xs text-slate-400 block mb-1">
-                        Master List Name (Channel sub-lists auto-generate from this)
+                        Master List Name (Channel sub-lists auto-generate from
+                        this)
                       </label>
                       <input
                         type="text"
@@ -1662,7 +1862,8 @@ export default function ProspectsPage() {
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="text-xs text-slate-400">
-                        CSV Data Buffer ({csvPreview.totalRows} row(s) &amp;{" "}
+                        CSV Data Buffer (
+                        {csvPreview.totalRows.toLocaleString()} row(s) &amp;{" "}
                         {csvPreview.headers.length} column(s) detected)
                       </label>
                       {csvBuffer && (
@@ -1688,7 +1889,6 @@ export default function ProspectsPage() {
               ) : (
                 /* STEP 2: VISUAL COLUMN MAPPER (#4) */
                 <div className="space-y-4">
-                  {/* Top Bar inside Step 2: List Name + Choose Different File + Reset Auto-Mapping + Start Over */}
                   <div className="rounded-xl border border-white/10 bg-[#0B0D10] p-3.5 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3 flex-1 min-w-56">
                       <div>
@@ -1704,7 +1904,7 @@ export default function ProspectsPage() {
                       </div>
                       <div className="text-xs text-slate-400">
                         <strong className="text-white">
-                          {csvPreview.totalRows}
+                          {csvPreview.totalRows.toLocaleString()}
                         </strong>{" "}
                         leads ready ·{" "}
                         <strong className="text-[#2DD4BF]">
@@ -1744,11 +1944,12 @@ export default function ProspectsPage() {
                     </div>
                   </div>
 
-                  {/* Column Mapping Table */}
                   <div className="rounded-xl border border-white/10 overflow-hidden">
                     <div className="grid grid-cols-12 bg-[#0E1217] border-b border-white/10 px-4 py-2.5 font-mono text-[10px] uppercase tracking-wider text-slate-400">
                       <div className="col-span-4">Voicel Lead Card Field</div>
-                      <div className="col-span-4">Your CSV / Google Sheet Column</div>
+                      <div className="col-span-4">
+                        Your CSV / Google Sheet Column
+                      </div>
                       <div className="col-span-4">Sample Row Preview</div>
                     </div>
 
@@ -1826,7 +2027,6 @@ export default function ProspectsPage() {
               )}
             </div>
 
-            {/* Modal Footer with Cancel / Back / Start Over / Import */}
             <div className="px-6 py-4 bg-[#0E1217] border-t border-white/10 flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2">
                 <button
@@ -1858,7 +2058,8 @@ export default function ProspectsPage() {
                   >
                     <Columns className="w-3.5 h-3.5" />
                     <span>
-                      Next: Map Columns ({csvPreview.totalRows} Leads) →
+                      Next: Map Columns (
+                      {csvPreview.totalRows.toLocaleString()} Leads) →
                     </span>
                   </button>
                 ) : (
@@ -1869,7 +2070,8 @@ export default function ProspectsPage() {
                   >
                     <Zap className="w-3.5 h-3.5" />
                     <span>
-                      Import {csvPreview.totalRows} Leads &amp; Auto-Segment Social Lists
+                      Import {csvPreview.totalRows.toLocaleString()} Leads &amp;
+                      Auto-Segment Social Lists
                     </span>
                   </button>
                 )}
@@ -1880,12 +2082,13 @@ export default function ProspectsPage() {
       )}
 
       {/* =========================================================
-          MODAL 2: ALL-CAPS "DELETE" CONFIRMATION SAFETY GUARD (#6)
+          MODAL 2: ALL-CAPS "DELETE" CONFIRMATION SAFETY GUARD
+          (HANDLES 1 TO 10,000+ LEADS WITH CHUNKED LIVE PROGRESS)
           ========================================================= */}
       {pendingDeleteIds && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
           <form
-            onSubmit={handleConfirmPermanentDelete}
+            onSubmit={(e) => void handleConfirmPermanentDelete(e)}
             className="bg-[#11151A] border border-rose-500/40 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4"
           >
             <div className="flex items-start justify-between gap-3">
@@ -1899,25 +2102,48 @@ export default function ProspectsPage() {
                   </h3>
                   <p className="text-xs text-slate-400">
                     You are about to permanently delete{" "}
-                    <strong className="text-rose-300">
-                      {pendingDeleteIds.length} prospect
+                    <strong className="text-rose-300 font-mono">
+                      {pendingDeleteIds.length.toLocaleString()} prospect
                       {pendingDeleteIds.length === 1 ? "" : "s"}
                     </strong>{" "}
                     from {activeCell.name}.
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setPendingDeleteIds(null);
-                  setDeleteConfirmInput("");
-                }}
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              {!isDeletingBulk && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingDeleteIds(null);
+                    setDeleteConfirmInput("");
+                  }}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
+
+            {/* Optional quick toggle inside modal if user has a filter active */}
+            {!isDeletingBulk &&
+              pendingDeleteIds.length < prospects.length &&
+              prospects.length > 1 && (
+                <div className="rounded-xl border border-white/8 bg-[#0B0D10] px-3.5 py-2.5 flex items-center justify-between gap-2 text-[11px] text-slate-300">
+                  <span>
+                    Want to wipe the entire Cell vault (
+                    {prospects.length.toLocaleString()} leads)?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPendingDeleteIds(prospects.map((p) => p.id))
+                    }
+                    className="font-bold text-rose-300 hover:underline shrink-0 cursor-pointer"
+                  >
+                    Select All {prospects.length.toLocaleString()} →
+                  </button>
+                </div>
+              )}
 
             <div className="rounded-xl bg-[#0B0D10] border border-white/10 p-3.5 space-y-2 text-xs">
               <label className="block text-slate-300">
@@ -1930,10 +2156,11 @@ export default function ProspectsPage() {
               <input
                 type="text"
                 autoFocus
+                disabled={isDeletingBulk}
                 value={deleteConfirmInput}
                 onChange={(e) => setDeleteConfirmInput(e.target.value)}
                 placeholder="Type DELETE in all caps"
-                className="w-full rounded-lg bg-[#11151A] border border-white/15 px-3 py-2 font-mono text-sm font-bold text-white outline-none focus:border-rose-400"
+                className="w-full rounded-lg bg-[#11151A] border border-white/15 px-3 py-2 font-mono text-sm font-bold text-white outline-none focus:border-rose-400 disabled:opacity-50"
               />
               {deleteConfirmInput.length > 0 &&
                 deleteConfirmInput !== "DELETE" && (
@@ -1943,26 +2170,61 @@ export default function ProspectsPage() {
                 )}
             </div>
 
+            {bulkDeleteProgress && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between font-mono text-[11px] text-slate-300">
+                  <span>Deleting in safe 250-lead batches...</span>
+                  <span>
+                    {bulkDeleteProgress.done.toLocaleString()} /{" "}
+                    {bulkDeleteProgress.total.toLocaleString()}
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-[#0B0D10] overflow-hidden border border-white/10">
+                  <div
+                    className="h-full bg-rose-500 transition-all duration-150"
+                    style={{
+                      width: `${Math.round(
+                        (bulkDeleteProgress.done /
+                          Math.max(1, bulkDeleteProgress.total)) *
+                          100
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
+                disabled={isDeletingBulk}
                 onClick={() => {
                   setPendingDeleteIds(null);
                   setDeleteConfirmInput("");
                 }}
-                className="px-4 py-2 rounded-xl bg-[#1A2027] hover:bg-[#232B35] text-xs font-semibold text-slate-200 cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[#1A2027] hover:bg-[#232B35] disabled:opacity-40 text-xs font-semibold text-slate-200 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={deleteConfirmInput !== "DELETE"}
+                disabled={deleteConfirmInput !== "DELETE" || isDeletingBulk}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 disabled:opacity-30 disabled:cursor-not-allowed text-xs font-extrabold text-white cursor-pointer transition-opacity"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>
-                  Permanently Delete ({pendingDeleteIds.length})
-                </span>
+                {isDeletingBulk ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>
+                      Permanently Delete (
+                      {pendingDeleteIds.length.toLocaleString()})
+                    </span>
+                  </>
+                )}
               </button>
             </div>
           </form>

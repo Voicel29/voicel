@@ -793,7 +793,7 @@ export default function MarketingLayout({
 
           <div className="md:col-span-2 space-y-2.5 text-xs">
             <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF]">
-              Company
+              Company &amp; Legal
             </p>
             <ul className="space-y-2 text-slate-400">
               <li>
@@ -816,25 +816,62 @@ export default function MarketingLayout({
                   Create Cell
                 </Link>
               </li>
+              <li>
+                <Link href="/privacy" className="hover:text-white">
+                  Privacy Policy
+                </Link>
+              </li>
+              <li>
+                <Link href="/terms" className="hover:text-white">
+                  Terms of Service
+                </Link>
+              </li>
             </ul>
           </div>
         </div>
 
-        <div className="mx-auto mt-12 max-w-6xl border-t border-white/8 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-slate-500">
-          <span>
-            © {new Date().getFullYear()} Voicel (voicel.xyz). All rights
-            reserved.
-          </span>
-          <div className="flex items-center gap-4 font-mono">
-            <span className="inline-flex items-center gap-1.5 text-slate-400">
-              <Bot className="h-3.5 w-3.5 text-[#2DD4BF]" />
-              Sub-15s Speed-to-Lead
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-slate-400">
-              <FolderKanban className="h-3.5 w-3.5 text-[#2DD4BF]" />
-              Multi-Cell Isolation
-            </span>
+        <div className="mx-auto mt-12 max-w-6xl border-t border-white/8 pt-6 space-y-3 text-[11px] text-slate-500">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                © {new Date().getFullYear()} Voicel (voicel.xyz). All rights
+                reserved.
+              </span>
+              <span className="text-white/15">·</span>
+              <Link
+                href="/privacy"
+                className="text-slate-400 hover:text-[#2DD4BF] transition-colors"
+              >
+                Privacy Policy
+              </Link>
+              <span className="text-white/15">·</span>
+              <Link
+                href="/terms"
+                className="text-slate-400 hover:text-[#2DD4BF] transition-colors"
+              >
+                Terms of Service
+              </Link>
+            </div>
+
+            <div className="flex items-center gap-4 font-mono">
+              <span className="inline-flex items-center gap-1.5 text-slate-400">
+                <Bot className="h-3.5 w-3.5 text-[#2DD4BF]" />
+                Sub-15s Speed-to-Lead
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-slate-400">
+                <FolderKanban className="h-3.5 w-3.5 text-[#2DD4BF]" />
+                Multi-Cell Isolation
+              </span>
+            </div>
           </div>
+
+          <p className="text-[11px] text-slate-500 text-center sm:text-left">
+            SMS &amp; Carrier Compliance: Mobile opt-in data and consent are
+            never shared with third parties for marketing purposes. Reply{" "}
+            <code className="font-mono text-slate-400">STOP</code> anytime to
+            opt out or <code className="font-mono text-slate-400">HELP</code>{" "}
+            for support. Msg &amp; data rates may apply.
+          </p>
         </div>
       </footer>
 
