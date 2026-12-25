@@ -5,8 +5,10 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   BarChart3,
+  Bell,
   Bot,
   BrainCircuit,
   Building2,
@@ -14,15 +16,20 @@ import {
   ChevronDown,
   Crown,
   ExternalLink,
+  HelpCircle,
   Home,
+  Inbox,
   Layers,
   Loader2,
   LogOut,
+  MessageSquare,
   Phone,
   PhoneCall,
   Plus,
   Settings,
+  ShieldCheck,
   Smartphone,
+  Sparkles,
   Users,
   Wallet,
   X,
@@ -31,6 +38,7 @@ import {
 import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
 import LeadDetailDrawer from "@/components/LeadDetailDrawer";
+import AiChloeCopilot from "@/components/AiChloeCopilot";
 import ThemeToggle from "@/components/ThemeToggle";
 
 const FOUNDER_EMAIL = "getvoicel@gmail.com";
@@ -43,6 +51,7 @@ const WORKSPACE_NAV = [
   { href: "/zoe", label: "AI Zoe <15s", icon: Bot },
   { href: "/nucleus", label: "Nucleus", icon: BrainCircuit },
   { href: "/agency", label: "Agency Cells", icon: Building2 },
+  { href: "/inbox", label: "Inbox", icon: Inbox },
   { href: "/calls", label: "Calls", icon: Activity },
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
   { href: "/settings", label: "Settings", icon: Settings },
@@ -104,6 +113,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     wallet,
     userEmail,
     isCloudSynced,
+    notifications,
+    unreadNotificationsCount,
+    markNotificationRead,
+    markAllNotificationsRead,
+    unreadMessagesCount,
+    openTicketsCount,
     dialModalOpen,
     dialModalNumber,
     openDialModal,
@@ -119,6 +134,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   } = useVoicel();
 
   const [cellMenuOpen, setCellMenuOpen] = useState(false);
+  const [notifMenuOpen, setNotifMenuOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [sessionEmail, setSessionEmail] = useState<string>("");
 
@@ -166,6 +182,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const houseCell =
     clientCells.find((c) => c.type === "house") || clientCells[0];
   const isViewingClientCell = activeCell.type === "client";
+
+  const inboxBadgeTotal = unreadMessagesCount + openTicketsCount;
 
   // Routes that already manage their own outer padding / fixed viewport container
   const hasSelfManagedContainer =
@@ -372,6 +390,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               const active =
                 pathname === item.href ||
                 (item.href !== "/dashboard" && pathname?.startsWith(item.href));
+              const showInboxBadge =
+                item.href === "/inbox" && inboxBadgeTotal > 0;
 
               return (
                 <Link
@@ -385,6 +405,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span>{item.label}</span>
+                  {showInboxBadge && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-[#2DD4BF] text-[#0B0D10] font-mono text-[10px] font-extrabold tabular-nums">
+                      {inboxBadgeTotal}
+                    </span>
+                  )}
                 </Link>
               );
             })}
@@ -393,7 +418,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {isFounder && (
               <Link
                 href="/founder"
-                title="Founder Revenue, Money Trail & Member Telemetry (getvoicel@gmail.com)"
+                title="Founder Revenue, Tickets, Messages & Member Telemetry (getvoicel@gmail.com)"
                 className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-extrabold whitespace-nowrap transition-colors ${
                   pathname?.startsWith("/founder")
                     ? "bg-amber-400/15 text-amber-300 border border-amber-400/45"
@@ -402,12 +427,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 <Crown className="w-3.5 h-3.5 shrink-0 text-amber-300" />
                 <span>Founder HQ</span>
+                {openTicketsCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-amber-300 text-[#0B0D10] font-mono text-[10px] font-extrabold tabular-nums">
+                    {openTicketsCount}
+                  </span>
+                )}
               </Link>
             )}
           </div>
         </nav>
 
-        {/* 3. STATIONARY RIGHT ACTION ZONE */}
+        {/* 3. STATIONARY RIGHT ACTION ZONE (INCLUDES NOTIFICATIONS BELL) */}
         <div className="flex items-center gap-2 shrink-0 pl-2.5 border-l border-white/10">
           <Link
             href="/settings"
@@ -417,6 +447,150 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Wallet className="w-3.5 h-3.5 text-[#2DD4BF]" />
             <span className="tabular-nums">${wallet.balanceUsd.toFixed(2)}</span>
           </Link>
+
+          {/* NOTIFICATIONS BELL & DROPDOWN POPOVER */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setNotifMenuOpen((v) => !v)}
+              title="Account Notifications, Tickets & Founder Updates"
+              className="relative inline-flex items-center justify-center rounded-xl border border-white/12 bg-[#11151A] hover:border-[#2DD4BF]/40 p-2 text-slate-200 hover:text-white cursor-pointer transition-colors"
+            >
+              <Bell className="w-3.5 h-3.5 text-[#2DD4BF]" />
+              {unreadNotificationsCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#2DD4BF] text-[#0B0D10] font-mono text-[9px] font-extrabold flex items-center justify-center tabular-nums">
+                  {unreadNotificationsCount > 9
+                    ? "9+"
+                    : unreadNotificationsCount}
+                </span>
+              )}
+            </button>
+
+            {notifMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setNotifMenuOpen(false)}
+                />
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-white/12 bg-[#11151A] shadow-2xl z-50 overflow-hidden">
+                  <div className="px-4 py-3 bg-[#0E1217] border-b border-white/8 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                        Account Alerts &amp; Support
+                      </div>
+                      <div className="text-xs font-bold text-white">
+                        Notifications ({unreadNotificationsCount} unread)
+                      </div>
+                    </div>
+
+                    {unreadNotificationsCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={markAllNotificationsRead}
+                        className="rounded-lg bg-white/6 hover:bg-white/12 px-2 py-1 text-[10px] font-mono font-bold text-[#2DD4BF] cursor-pointer"
+                      >
+                        Mark all read
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-80 overflow-y-auto divide-y divide-white/6">
+                    {notifications.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-400">
+                        All caught up — no notifications yet.
+                      </div>
+                    ) : (
+                      notifications.slice(0, 8).map((n) => (
+                        <div
+                          key={n.id}
+                          onClick={() => {
+                            markNotificationRead(n.id);
+                            setNotifMenuOpen(false);
+                            if (n.href) {
+                              router.push(n.href);
+                            }
+                          }}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              markNotificationRead(n.id);
+                              setNotifMenuOpen(false);
+                              if (n.href) router.push(n.href);
+                            }
+                          }}
+                          className={`px-4 py-3 flex items-start gap-2.5 text-xs transition-colors cursor-pointer ${
+                            n.read
+                              ? "bg-[#11151A] hover:bg-white/4 opacity-80"
+                              : "bg-[#0F1B1E] hover:bg-[#142428]"
+                          }`}
+                        >
+                          <div className="w-7 h-7 rounded-lg bg-[#0B0D10] border border-white/10 flex items-center justify-center text-[#2DD4BF] shrink-0 mt-0.5">
+                            {n.kind === "zoe" ? (
+                              <Bot className="w-3.5 h-3.5" />
+                            ) : n.kind === "chloe" ? (
+                              <Sparkles className="w-3.5 h-3.5" />
+                            ) : n.kind === "dedupe" || n.kind === "verify" ? (
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                            ) : n.kind === "broadcast" ? (
+                              <Crown className="w-3.5 h-3.5 text-amber-300" />
+                            ) : n.kind === "ticket" ? (
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
+                            ) : (
+                              <Bell className="w-3.5 h-3.5" />
+                            )}
+                          </div>
+
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-white truncate">
+                                {n.title}
+                              </span>
+                              {!n.read && (
+                                <span className="w-2 h-2 rounded-full bg-[#2DD4BF] shrink-0" />
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-300 line-clamp-2 leading-relaxed">
+                              {n.body}
+                            </p>
+                            <div className="font-mono text-[10px] text-slate-500">
+                              {n.createdAt}
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="p-2.5 bg-[#0E1217] border-t border-white/8 grid grid-cols-3 gap-1.5 text-[11px]">
+                    <Link
+                      href="/inbox?tab=messages"
+                      onClick={() => setNotifMenuOpen(false)}
+                      className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#11151A] hover:bg-white/8 border border-white/10 py-1.5 font-semibold text-slate-200"
+                    >
+                      <MessageSquare className="w-3 h-3 text-[#2DD4BF]" />
+                      <span>Messages</span>
+                    </Link>
+                    <Link
+                      href="/inbox?tab=tickets"
+                      onClick={() => setNotifMenuOpen(false)}
+                      className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#11151A] hover:bg-white/8 border border-white/10 py-1.5 font-semibold text-slate-200"
+                    >
+                      <HelpCircle className="w-3 h-3 text-amber-300" />
+                      <span>Tickets ({openTicketsCount})</span>
+                    </Link>
+                    <Link
+                      href="/inbox?tab=notifications"
+                      onClick={() => setNotifMenuOpen(false)}
+                      className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/35 py-1.5 font-bold text-[#2DD4BF]"
+                    >
+                      <span>View All</span>
+                    </Link>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
 
           <ThemeToggle />
 
@@ -672,9 +846,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* FULL UNICORN LIVING LEAD CARD DRAWER */}
       <LeadDetailDrawer />
 
-      {/* GLOBAL TOAST NOTIFICATION */}
+      {/* FLOATING AI CHLOE AUTONOMOUS OPERATOR PILL & SCHEDULER */}
+      <AiChloeCopilot />
+
+      {/* GLOBAL TOAST NOTIFICATION (OFFSET ABOVE BOTTOM-RIGHT FOR AI CHLOE PILL) */}
       {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 rounded-xl border border-[#2DD4BF]/45 bg-[#11151A] px-4 py-3 shadow-2xl flex items-center gap-2.5 text-xs font-semibold text-white">
+        <div className="fixed bottom-20 right-5 z-50 rounded-xl border border-[#2DD4BF]/45 bg-[#11151A] px-4 py-3 shadow-2xl flex items-center gap-2.5 text-xs font-semibold text-white">
           <span className="w-2 h-2 rounded-full bg-[#2DD4BF]" />
           <span>{toastMessage}</span>
         </div>

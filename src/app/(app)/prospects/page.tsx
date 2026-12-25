@@ -33,6 +33,9 @@ import {
   CheckSquare,
   Loader2,
   RefreshCw,
+  Sparkles,
+  Copy,
+  Check,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
 import ChromeExtractorButton from "@/components/ChromeExtractorButton";
@@ -73,6 +76,56 @@ const STATUS_TABS: ("All" | ProspectStatus)[] = [
 const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
 const BULK_DELETE_CHUNK_SIZE = 250;
 
+// 30-Day / 30-Metro Master Rotation (Days 1–7 match your exact local Caller ID area codes)
+const MASTER_30_METROS: { label: string; city: string; tag: string }[] = [
+  { label: "Day 1 · Las Vegas, NV", city: "Las Vegas, NV", tag: "(702) Local ×3" },
+  { label: "Day 2 · Houston, TX", city: "Houston, TX", tag: "(713) Local" },
+  { label: "Day 3 · Dallas, TX", city: "Dallas, TX", tag: "(469) Local" },
+  { label: "Day 4 · Miami, FL", city: "Miami, FL", tag: "(645) Local" },
+  { label: "Day 5 · Los Angeles, CA", city: "Los Angeles, CA", tag: "(213) Local" },
+  { label: "Day 6 · Nashville, TN", city: "Nashville, TN", tag: "(615) Local" },
+  { label: "Day 7 · Columbus, OH", city: "Columbus, OH", tag: "(614) Local" },
+  { label: "Day 8 · San Antonio, TX", city: "San Antonio, TX", tag: "Sunbelt Cash" },
+  { label: "Day 9 · Austin, TX", city: "Austin, TX", tag: "Sunbelt Cash" },
+  { label: "Day 10 · Phoenix, AZ", city: "Phoenix, AZ", tag: "Sunbelt Cash" },
+  { label: "Day 11 · Scottsdale, AZ", city: "Scottsdale, AZ", tag: "High-Ticket" },
+  { label: "Day 12 · Tampa, FL", city: "Tampa, FL", tag: "Sunbelt Cash" },
+  { label: "Day 13 · Orlando, FL", city: "Orlando, FL", tag: "Sunbelt Cash" },
+  { label: "Day 14 · Jacksonville, FL", city: "Jacksonville, FL", tag: "Sunbelt Cash" },
+  { label: "Day 15 · Atlanta, GA", city: "Atlanta, GA", tag: "Agency Hub" },
+  { label: "Day 16 · Charlotte, NC", city: "Charlotte, NC", tag: "Growth Metro" },
+  { label: "Day 17 · Raleigh, NC", city: "Raleigh, NC", tag: "Growth Metro" },
+  { label: "Day 18 · Denver, CO", city: "Denver, CO", tag: "Agency + Roof" },
+  { label: "Day 19 · Salt Lake City, UT", city: "Salt Lake City, UT", tag: "Growth Metro" },
+  { label: "Day 20 · San Diego, CA", city: "San Diego, CA", tag: "MedSpa + Agency" },
+  { label: "Day 21 · Irvine / OC, CA", city: "Irvine, CA", tag: "High-Ticket" },
+  { label: "Day 22 · Chicago, IL", city: "Chicago, IL", tag: "Tier-1 Volume" },
+  { label: "Day 23 · Philadelphia, PA", city: "Philadelphia, PA", tag: "Tier-1 Volume" },
+  { label: "Day 24 · Seattle, WA", city: "Seattle, WA", tag: "Agency + Home" },
+  { label: "Day 25 · Minneapolis, MN", city: "Minneapolis, MN", tag: "Storm + Agency" },
+  { label: "Day 26 · Kansas City, MO", city: "Kansas City, MO", tag: "Storm + Roof" },
+  { label: "Day 27 · St. Louis, MO", city: "St. Louis, MO", tag: "Storm + Roof" },
+  { label: "Day 28 · Indianapolis, IN", city: "Indianapolis, IN", tag: "Home + Agency" },
+  { label: "Day 29 · Cincinnati, OH", city: "Cincinnati, OH", tag: "Home + Agency" },
+  { label: "Day 30 · Boston, MA", city: "Boston, MA", tag: "40k Milestone" },
+];
+
+// Reusable 8-Query Master City Pack -> Guarantees 1,350 to 1,750+ unique leads per metro
+const STANDARD_CITY_PACK: {
+  keyword: string;
+  tier: "$4k Agency" | "$1.5k Operator";
+  estYield: string;
+}[] = [
+  { keyword: "marketing agency", tier: "$4k Agency", estYield: "220–280" },
+  { keyword: "advertising agency", tier: "$4k Agency", estYield: "140–200" },
+  { keyword: "web design agency", tier: "$4k Agency", estYield: "180–240" },
+  { keyword: "roofing contractor", tier: "$1.5k Operator", estYield: "220–300" },
+  { keyword: "medical spa", tier: "$1.5k Operator", estYield: "150–230" },
+  { keyword: "kitchen remodeler", tier: "$1.5k Operator", estYield: "180–250" },
+  { keyword: "hvac contractor", tier: "$1.5k Operator", estYield: "200–280" },
+  { keyword: "cosmetic dentist", tier: "$1.5k Operator", estYield: "150–220" },
+];
+
 const MAPPABLE_FIELDS: {
   key: keyof LeadImportColumnMapping;
   label: string;
@@ -82,7 +135,7 @@ const MAPPABLE_FIELDS: {
   {
     key: "title",
     label: "Business / Company Title",
-    hint: "Maps 'title' or 'company' (e.g. Limestone Investments)",
+    hint: "Maps 'title' or 'company' (e.g. ThriveFuel Digital)",
     badge: "Primary",
   },
   {
@@ -105,7 +158,7 @@ const MAPPABLE_FIELDS: {
   {
     key: "website",
     label: "Business Website",
-    hint: "Clickable 1-click website link on Unicorn Lead Card",
+    hint: "Clickable 1-click website link + domain dedupe check",
   },
   {
     key: "socials",
@@ -116,7 +169,7 @@ const MAPPABLE_FIELDS: {
   {
     key: "address",
     label: "Full Address / Market",
-    hint: "Full address for Google Maps 1-click launch",
+    hint: "Full address for Google Maps & local city personalization",
   },
   {
     key: "street",
@@ -131,7 +184,7 @@ const MAPPABLE_FIELDS: {
   {
     key: "reviewCount",
     label: "Review Count",
-    hint: "Total Google reviews count",
+    hint: "Total Google reviews count (20–250 sweet spot)",
   },
   {
     key: "openingHours",
@@ -292,7 +345,6 @@ function ProspectsPaginationBar({
           : "border-t border-white/8"
       }`}
     >
-      {/* Left: Showing range + 25 / 50 / 100 pills */}
       <div className="flex flex-wrap items-center gap-3">
         <span className="font-mono text-[11px] text-slate-300 tabular-nums">
           Showing{" "}
@@ -331,7 +383,6 @@ function ProspectsPaginationBar({
         </div>
       </div>
 
-      {/* Right: Prev / Numbered Pages / Next + Go to page # */}
       <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex items-center gap-1">
           <button
@@ -433,7 +484,9 @@ export default function ProspectsPage() {
 
   const {
     activeCell,
+    activeNucleus,
     prospects,
+    allProspects,
     availableLists,
     addProspect,
     deleteProspects,
@@ -442,6 +495,14 @@ export default function ProspectsPage() {
     verifyProspectsBatch,
     isVerifyingBatch,
     lastBatchSummary,
+    duplicateScanPreview,
+    scanAndCleanDuplicates,
+    stickyVaultReceipt,
+    dismissStickyVaultReceipt,
+    appendBatchNoteToReceiptLeads,
+    scrapePlanner,
+    updateScrapePlanner,
+    toggleScrapeQueryCompleted,
     setActiveLeadDrawerId,
     setActiveDialerIndex,
     setSelectedListFilter,
@@ -460,7 +521,21 @@ export default function ProspectsPage() {
   const [perPage, setPerPage] = useState<number>(25);
   const [currentPage, setCurrentPage] = useState<number>(1);
 
-  // ALL-CAPS "DELETE" Safety Confirmation + Chunked Progress state (handles 500 to 10k+ leads)
+  // Sticky Receipt inline batch note draft
+  const [receiptNoteDraft, setReceiptNoteDraft] = useState("");
+
+  // Duplicate Preview Inspector Modal
+  const [dupePreviewModalOpen, setDupePreviewModalOpen] = useState(false);
+
+  // Master 40k Scrape Planner & Daily Scratchpad Slide-Over Drawer
+  const [scrapeDrawerOpen, setScrapeDrawerOpen] = useState(false);
+  const [scrapeMode, setScrapeMode] = useState<"city_8pack" | "ai_nucleus">(
+    "city_8pack"
+  );
+  const [customQueryInput, setCustomQueryInput] = useState("");
+  const [copiedQueryKey, setCopiedQueryKey] = useState<string | null>(null);
+
+  // ALL-CAPS "DELETE" Safety Confirmation + Chunked Progress state
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(
     null
   );
@@ -477,8 +552,10 @@ export default function ProspectsPage() {
   const [uploadedFileName, setUploadedFileName] = useState<string>("");
   const [csvBuffer, setCsvBuffer] = useState<string>(SAMPLE_SCRAPER_LEAD_CSV);
   const [importListName, setImportListName] = useState<string>(
-    "Las Vegas REI Import"
+    "Las Vegas Agencies"
   );
+  const [importAutoDedupe, setImportAutoDedupe] = useState<boolean>(true);
+  const [importBatchNote, setImportBatchNote] = useState<string>("");
   const [columnMapping, setColumnMapping] =
     useState<LeadImportColumnMapping>(EMPTY_MAPPING);
 
@@ -498,13 +575,11 @@ export default function ProspectsPage() {
   // O(1) Hash Set so selecting 10,000+ leads has zero UI lag
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
-  // Live preview of CSV headers & rows inside the Import Modal
   const csvPreview = useMemo(
     () => previewCsvForMapping(csvBuffer),
     [csvBuffer, previewCsvForMapping]
   );
 
-  // Live counts for every Social & Carrier Pill (scoped to active workspace / selected list)
   const listScopedProspects = useMemo(() => {
     if (listFilter === "All") return prospects;
     return prospects.filter(
@@ -599,6 +674,81 @@ export default function ProspectsPage() {
     [filteredProspects, startIdx, endIdx]
   );
 
+  // Nucleus-powered AI Scrape Suggestions
+  const nucleusMatchedQueries = useMemo(() => {
+    const hay = `${activeNucleus.niche} ${activeNucleus.icpSummary} ${activeNucleus.coreOffer}`.toLowerCase();
+    if (
+      hay.includes("agency") ||
+      hay.includes("agencies") ||
+      hay.includes("client cell")
+    ) {
+      return [
+        { keyword: "digital marketing agency", tier: "$4k Agency" as const, estYield: "220–280" },
+        { keyword: "advertising agency", tier: "$4k Agency" as const, estYield: "150–210" },
+        { keyword: "web design agency", tier: "$4k Agency" as const, estYield: "180–240" },
+        { keyword: "seo agency", tier: "$4k Agency" as const, estYield: "140–190" },
+        { keyword: "social media marketing agency", tier: "$4k Agency" as const, estYield: "160–220" },
+        { keyword: "public relations firm", tier: "$4k Agency" as const, estYield: "90–140" },
+      ];
+    }
+    if (
+      hay.includes("spa") ||
+      hay.includes("dental") ||
+      hay.includes("dentist") ||
+      hay.includes("patient")
+    ) {
+      return [
+        { keyword: "medical spa", tier: "$1.5k Operator" as const, estYield: "160–240" },
+        { keyword: "cosmetic dentist", tier: "$1.5k Operator" as const, estYield: "150–220" },
+        { keyword: "dental implants", tier: "$1.5k Operator" as const, estYield: "120–180" },
+        { keyword: "laser skin clinic", tier: "$1.5k Operator" as const, estYield: "110–170" },
+        { keyword: "plastic surgery clinic", tier: "$1.5k Operator" as const, estYield: "100–160" },
+        { keyword: "orthodontist", tier: "$1.5k Operator" as const, estYield: "140–200" },
+      ];
+    }
+    return [
+      { keyword: "roofing contractor", tier: "$1.5k Operator" as const, estYield: "220–300" },
+      { keyword: "kitchen remodeler", tier: "$1.5k Operator" as const, estYield: "180–250" },
+      { keyword: "hvac contractor", tier: "$1.5k Operator" as const, estYield: "200–280" },
+      { keyword: "water damage restoration", tier: "$1.5k Operator" as const, estYield: "140–200" },
+      { keyword: "solar energy contractor", tier: "$1.5k Operator" as const, estYield: "120–180" },
+      { keyword: "swimming pool contractor", tier: "$1.5k Operator" as const, estYield: "120–190" },
+    ];
+  }, [activeNucleus]);
+
+  const activeScrapeRows = useMemo(() => {
+    const base =
+      scrapeMode === "city_8pack" ? STANDARD_CITY_PACK : nucleusMatchedQueries;
+    const customRows = (scrapePlanner.customQueries || []).map((q) => ({
+      keyword: q,
+      tier: "Custom Query" as const,
+      estYield: "150–250",
+    }));
+    return [...base, ...customRows];
+  }, [nucleusMatchedQueries, scrapeMode, scrapePlanner.customQueries]);
+
+  const completedInActiveCityCount = useMemo(() => {
+    const prefix = `${scrapePlanner.activeCity}::`;
+    return (scrapePlanner.completedQueryKeys || []).filter((k) =>
+      k.startsWith(prefix)
+    ).length;
+  }, [scrapePlanner.activeCity, scrapePlanner.completedQueryKeys]);
+
+  const dailyTargetLeads = Math.ceil(
+    (scrapePlanner.targetTotalLeads || 40000) /
+      Math.max(1, scrapePlanner.targetDays || 30)
+  );
+  const progress40kPct = Math.min(
+    100,
+    Number(
+      (
+        (allProspects.length /
+          Math.max(1, scrapePlanner.targetTotalLeads || 40000)) *
+        100
+      ).toFixed(1)
+    )
+  );
+
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) =>
       selectedIdSet.has(id)
@@ -654,7 +804,7 @@ export default function ProspectsPage() {
   };
 
   // =========================================================
-  // IMPORT & COLUMN MAPPER WORKFLOW (WITH CANCEL / CLEAR / RESET)
+  // IMPORT & COLUMN MAPPER WORKFLOW
   // =========================================================
   const openFreshImportModal = () => {
     const initialPreview = previewCsvForMapping(
@@ -673,6 +823,7 @@ export default function ProspectsPage() {
   const handleClearOrRestartImport = () => {
     setUploadedFileName("");
     setCsvBuffer("");
+    setImportBatchNote("");
     setColumnMapping(EMPTY_MAPPING);
     setImportStep("source");
     if (csvFileRef.current) csvFileRef.current.value = "";
@@ -682,7 +833,7 @@ export default function ProspectsPage() {
   const handleLoadSampleCsvIntoModal = () => {
     setUploadedFileName("voicel-sample-leads.csv");
     setCsvBuffer(SAMPLE_SCRAPER_LEAD_CSV);
-    setImportListName("Las Vegas REI Sample");
+    setImportListName("Las Vegas Sample Batch");
     const prev = previewCsvForMapping(SAMPLE_SCRAPER_LEAD_CSV);
     setColumnMapping(prev.suggestedMapping);
     showToast("Loaded sample scraper sheet with multi-channel socials");
@@ -741,10 +892,16 @@ export default function ProspectsPage() {
       csvText: csvBuffer,
       listName: importListName || "CSV Import",
       mapping: columnMapping,
+      autoDedupe: importAutoDedupe,
+      batchNote: importBatchNote,
     });
-    if (res.importedCount > 0) {
-      setListFilter(res.listName);
+    if (res.totalRowsSubmitted > 0) {
+      if (res.importedCount > 0) {
+        setListFilter(res.listName);
+      }
       setCurrentPage(1);
+      setImportBatchNote("");
+      setReceiptNoteDraft("");
       setImportModalOpen(false);
       setImportStep("source");
     }
@@ -752,7 +909,6 @@ export default function ProspectsPage() {
 
   // =========================================================
   // ALL-CAPS "DELETE" CONFIRMATION + CHUNKED HIGH-VOLUME DELETE
-  // Safely deletes 1, 500, 1,400, or 10,000+ leads in 250-lead batches
   // =========================================================
   const requestSafeDelete = (ids: string[]) => {
     if (ids.length === 0) return;
@@ -780,7 +936,6 @@ export default function ProspectsPage() {
         const processed = Math.min(i + chunk.length, total);
         setBulkDeleteProgress({ done: processed, total });
 
-        // Yield briefly between 250-ID chunks so 10,000-lead deletes stay 60fps smooth
         if (processed < total) {
           await new Promise((resolve) => window.setTimeout(resolve, 45));
         }
@@ -803,7 +958,7 @@ export default function ProspectsPage() {
   };
 
   // =========================================================
-  // SINGLE LEAD ADD & CSV EXPORT
+  // SINGLE LEAD ADD, CSV EXPORT & SCRAPE PLANNER HELPERS
   // =========================================================
   const handleAddSingleLead = (e: React.FormEvent) => {
     e.preventDefault();
@@ -912,6 +1067,26 @@ export default function ProspectsPage() {
     router.push("/dialer");
   };
 
+  const handleAddCustomScrapeQuery = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = customQueryInput.trim();
+    if (!clean) return;
+    if (!(scrapePlanner.customQueries || []).includes(clean)) {
+      updateScrapePlanner({
+        customQueries: [...(scrapePlanner.customQueries || []), clean],
+      });
+    }
+    setCustomQueryInput("");
+  };
+
+  const handleRemoveCustomScrapeQuery = (kw: string) => {
+    updateScrapePlanner({
+      customQueries: (scrapePlanner.customQueries || []).filter(
+        (q) => q !== kw
+      ),
+    });
+  };
+
   const SEGMENT_PILLS: {
     id: ChannelSegment;
     label: string;
@@ -992,7 +1167,6 @@ export default function ProspectsPage() {
     },
   ];
 
-  // Sample row helper for Column Mapper preview
   const getSampleValuesForHeader = (headerName: string): string => {
     if (!headerName) return "— Skipped —";
     const idx = csvPreview.headers.findIndex((h) => h === headerName);
@@ -1005,11 +1179,6 @@ export default function ProspectsPage() {
   };
 
   return (
-    /* =========================================================
-       FIXED VIEWPORT SHELL (#5):
-       Top bars/filters remain permanently locked (`shrink-0`),
-       while ONLY the prospect rows scroll inside `flex-1 overflow-y-auto`!
-       ========================================================= */
     <div className="h-[calc(100vh-3.75rem)] overflow-hidden flex flex-col px-4 sm:px-6 py-4 gap-3">
       {/* 1. PINNED TOP COMMAND HEADER (`shrink-0`) */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 shrink-0">
@@ -1029,7 +1198,20 @@ export default function ProspectsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* NEW: 1-CLICK CHROME EXTRACTOR DOWNLOAD + 30s INSTALL MODAL */}
+          {/* NEW: 40K MASTER SCRAPE LIST & DAILY SCRATCHPAD DRAWER TOGGLE */}
+          <button
+            type="button"
+            onClick={() => setScrapeDrawerOpen(true)}
+            className="inline-flex items-center gap-1.5 bg-[#0E181B] hover:bg-[#142327] border border-[#2DD4BF]/45 text-[#2DD4BF] font-extrabold text-xs px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
+            title="Open 1,350+/City Reusable Scrape List, 40k Tracker & Daily Rep Notes"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Scrape List &amp; Notes</span>
+            <span className="px-1.5 py-0.5 rounded-md bg-black/50 font-mono text-[10px] text-white tabular-nums">
+              {completedInActiveCityCount}/{activeScrapeRows.length}
+            </span>
+          </button>
+
           <ChromeExtractorButton />
 
           <a
@@ -1040,7 +1222,7 @@ export default function ProspectsPage() {
             className="inline-flex items-center gap-1.5 bg-[#11151A] hover:bg-[#1A2027] border border-[#2DD4BF]/30 text-[#2DD4BF] font-semibold text-xs px-3 py-2 rounded-xl transition-colors"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Sample Google Sheet</span>
+            <span>Sample Sheet</span>
             <ExternalLink className="w-3 h-3" />
           </a>
 
@@ -1091,15 +1273,158 @@ export default function ProspectsPage() {
         </div>
       </div>
 
-      {/* 2. PINNED CARRIER & $0 CACHE GUARD STRIP (`shrink-0`) */}
-      <div className="bg-[#11151A] border border-white/8 rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
+      {/* =========================================================
+          1B. FAIL-SAFE STICKY RECEIPT BANNER (STAYS UNTIL USER PRESSES X!)
+          ========================================================= */}
+      {stickyVaultReceipt && (
+        <div className="bg-[#0D181B] border-2 border-[#2DD4BF]/55 rounded-2xl px-4 py-3 flex flex-col gap-2.5 shrink-0 shadow-lg">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs">
+              <div className="w-7 h-7 rounded-xl bg-[#2DD4BF]/20 border border-[#2DD4BF]/45 flex items-center justify-center text-[#2DD4BF] shrink-0 mt-0.5">
+                <CheckCircle2 className="w-4 h-4" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-[#2DD4BF] text-[#0B0D10]">
+                    {stickyVaultReceipt.kind === "import"
+                      ? "Import & Auto-Dedupe Receipt"
+                      : stickyVaultReceipt.kind === "dedupe"
+                        ? "Duplicate Scrub Receipt"
+                        : "AI Chloe Pipeline Receipt"}
+                  </span>
+                  <strong className="text-white text-xs sm:text-sm">
+                    {stickyVaultReceipt.title}
+                  </strong>
+                  <span className="font-mono text-[10px] text-slate-400">
+                    ({stickyVaultReceipt.createdAtLabel} · Pinned until you press
+                    X)
+                  </span>
+                </div>
+
+                <p className="text-slate-300 text-xs leading-relaxed">
+                  {stickyVaultReceipt.subtitle}
+                </p>
+
+                {/* Stat & Channel Pills */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10px]">
+                  {typeof stickyVaultReceipt.importedCount === "number" && (
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-bold">
+                      +{stickyVaultReceipt.importedCount.toLocaleString()} Net-New
+                    </span>
+                  )}
+                  {typeof stickyVaultReceipt.duplicatesRemovedCount ===
+                    "number" && (
+                    <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 font-bold">
+                      {stickyVaultReceipt.duplicatesRemovedCount.toLocaleString()}{" "}
+                      Duplicates Removed
+                    </span>
+                  )}
+                  {typeof stickyVaultReceipt.estimatedSavedUsd === "number" &&
+                    stickyVaultReceipt.estimatedSavedUsd > 0 && (
+                      <span className="px-2 py-0.5 rounded bg-[#2DD4BF]/15 border border-[#2DD4BF]/35 text-[#2DD4BF] font-bold">
+                        Saved ${stickyVaultReceipt.estimatedSavedUsd.toFixed(3)}
+                      </span>
+                    )}
+                  {stickyVaultReceipt.channelCounts &&
+                    Object.entries(stickyVaultReceipt.channelCounts)
+                      .filter(([, cnt]) => cnt > 0)
+                      .map(([chKey, cnt]) => (
+                        <span
+                          key={chKey}
+                          className="px-2 py-0.5 rounded bg-black/45 border border-white/10 text-slate-200"
+                        >
+                          {chKey.toUpperCase()}: {cnt.toLocaleString()}
+                        </span>
+                      ))}
+                  {stickyVaultReceipt.customBatchNote && (
+                    <span className="px-2 py-0.5 rounded bg-purple-500/15 border border-purple-400/35 text-purple-200">
+                      Note: &ldquo;{stickyVaultReceipt.customBatchNote}&rdquo;
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={dismissStickyVaultReceipt}
+              title="Dismiss receipt (stays pinned until clicked)"
+              className="p-1.5 rounded-lg bg-[#0B0D10] hover:bg-white/12 border border-white/15 text-slate-200 hover:text-white cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Inline "Anything Else You Want to Add" Batch Note + Quick Next Step Buttons */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 pt-1 border-t border-white/10 text-xs">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!receiptNoteDraft.trim()) return;
+                appendBatchNoteToReceiptLeads(receiptNoteDraft);
+                setReceiptNoteDraft("");
+              }}
+              className="flex items-center gap-1.5 flex-1 max-w-xl"
+            >
+              <StickyNote className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
+              <input
+                type="text"
+                value={receiptNoteDraft}
+                onChange={(e) => setReceiptNoteDraft(e.target.value)}
+                placeholder="Anything else to add to this batch? (e.g. Dec 25 Vegas Scrape · 20–250 reviews)..."
+                className="flex-1 bg-[#0B0D10] border border-white/15 rounded-lg px-2.5 py-1 text-xs text-white outline-none focus:border-[#2DD4BF]"
+              />
+              <button
+                type="submit"
+                disabled={!receiptNoteDraft.trim()}
+                className="rounded-lg bg-white hover:bg-slate-100 disabled:opacity-40 text-[#0B0D10] font-extrabold text-[11px] px-2.5 py-1 cursor-pointer whitespace-nowrap"
+              >
+                Pin Batch Note
+              </button>
+            </form>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {unverifiedCount > 0 && (
+                <button
+                  type="button"
+                  disabled={isVerifyingBatch}
+                  onClick={() =>
+                    void verifyProspectsBatch({
+                      ids:
+                        stickyVaultReceipt.importedIds &&
+                        stickyVaultReceipt.importedIds.length > 0
+                          ? stickyVaultReceipt.importedIds
+                          : undefined,
+                      maxCount: 50,
+                    })
+                  }
+                  className="rounded-lg bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold text-[11px] px-3 py-1 cursor-pointer"
+                >
+                  Verify 50 Phones Next ($
+                  {(Math.min(50, unverifiedCount) * 0.004).toFixed(2)} max) →
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleLaunchSegmentBlitz}
+                className="rounded-lg bg-[#11151A] hover:bg-[#1A2027] border border-white/15 text-white font-semibold text-[11px] px-3 py-1 cursor-pointer"
+              >
+                Open in Blitz →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. PINNED PRE-VERIFY DUPLICATE GUARD + CARRIER $0 CACHE BAR (`shrink-0`) */}
+      <div className="bg-[#11151A] border border-white/8 rounded-2xl px-4 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shrink-0">
         <div className="flex items-center gap-2.5 text-xs">
           <div className="w-7 h-7 rounded-xl bg-[#2DD4BF]/10 border border-[#2DD4BF]/30 flex items-center justify-center text-[#2DD4BF] shrink-0">
             <ShieldCheck className="w-4 h-4" />
           </div>
           <div>
             <span className="text-white font-semibold">
-              Carrier Line Verification ·{" "}
+              1. Dedupe &amp; 2. Carrier Verify ·{" "}
               <span className="text-[#2DD4BF]">$0 Duplicate Cache Guard</span>
             </span>
             <span className="text-[11px] text-slate-400 ml-2">
@@ -1114,6 +1439,13 @@ export default function ProspectsPage() {
               ) : (
                 "All numbers verified ($0 billed)"
               )}
+              {duplicateScanPreview.duplicateCount > 0 && (
+                <span className="ml-2 text-amber-300 font-semibold">
+                  · {duplicateScanPreview.duplicateCount} duplicate(s) detected
+                  — clean first to save $
+                  {duplicateScanPreview.estimatedVerifySavingsUsd.toFixed(3)}!
+                </span>
+              )}
               {lastBatchSummary && (
                 <span className="ml-2 text-[#2DD4BF]">
                   · Last: {lastBatchSummary.totalProcessed} checked (
@@ -1124,12 +1456,48 @@ export default function ProspectsPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* STEP 1 BUTTON: PRE-VERIFICATION DUPLICATE SCANNER & SMART MERGER */}
+          {duplicateScanPreview.duplicateCount > 0 ? (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setDupePreviewModalOpen(true)}
+                className="bg-amber-500/12 hover:bg-amber-500/20 border border-amber-400/35 text-amber-200 text-xs font-semibold px-2.5 py-1 rounded-lg cursor-pointer"
+                title="Inspect duplicate groups before merging & removing"
+              >
+                Inspect ({duplicateScanPreview.duplicateCount})
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  scanAndCleanDuplicates({ listName: listFilter })
+                }
+                className="bg-amber-400 hover:bg-amber-300 text-[#0B0D10] text-xs font-extrabold px-3 py-1 rounded-lg cursor-pointer"
+                title="Smart-merges missing socials/emails onto primary cards & deletes duplicate rows before PhoneValidator"
+              >
+                Clean Duplicates ({duplicateScanPreview.duplicateCount}) · Save
+                ${duplicateScanPreview.estimatedVerifySavingsUsd.toFixed(3)}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={prospects.length === 0}
+              onClick={() => scanAndCleanDuplicates({ listName: listFilter })}
+              className="bg-[#0B0D10] hover:bg-[#1A2027] border border-white/12 text-slate-300 hover:text-white text-xs font-semibold px-3 py-1 rounded-lg cursor-pointer disabled:opacity-35"
+              title="Run full duplicate scan across phone, email & website domain"
+            >
+              Scan Duplicates (0) ✓
+            </button>
+          )}
+
+          {/* STEP 2 BUTTONS: PHONEVALIDATOR CARRIER VERIFICATION */}
           {selectedIds.length > 0 && (
             <button
               type="button"
               disabled={isVerifyingBatch}
-              onClick={() => verifyProspectsBatch({ ids: selectedIds })}
+              onClick={() => void verifyProspectsBatch({ ids: selectedIds })}
               className="bg-[#1A2027] hover:bg-[#232B35] border border-white/10 text-white text-xs font-semibold px-3 py-1 rounded-lg cursor-pointer disabled:opacity-40"
             >
               Verify Selected ({selectedIds.length.toLocaleString()})
@@ -1138,7 +1506,12 @@ export default function ProspectsPage() {
           <button
             type="button"
             disabled={isVerifyingBatch || unverifiedCount === 0}
-            onClick={() => verifyProspectsBatch({ maxCount: 50 })}
+            onClick={() =>
+              void verifyProspectsBatch({
+                maxCount: 50,
+                listName: listFilter !== "All" ? listFilter : undefined,
+              })
+            }
             className="bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 text-[#2DD4BF] text-xs font-bold px-3 py-1 rounded-lg cursor-pointer disabled:opacity-40"
           >
             {isVerifyingBatch
@@ -1205,7 +1578,6 @@ export default function ProspectsPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Master Lists + Auto-Segmented Channel Lists Selector */}
             <select
               value={listFilter}
               onChange={(e) => {
@@ -1275,7 +1647,6 @@ export default function ProspectsPage() {
               </button>
             )}
 
-            {/* 1-CLICK SELECT ALL ACROSS EVERY PAGE (500 / 1,400 / 10,000+ LEADS) */}
             {filteredProspects.length > 0 && (
               <button
                 type="button"
@@ -1295,7 +1666,6 @@ export default function ProspectsPage() {
               </button>
             )}
 
-            {/* DELETE SELECTED OR 1-CLICK DELETE ALL */}
             {selectedIds.length > 0 ? (
               <>
                 <button
@@ -1397,7 +1767,7 @@ export default function ProspectsPage() {
             </div>
           )}
 
-        {/* PINNED TOP PAGINATION BAR (`25 / 50 / 100` + `Go to page #`) */}
+        {/* PINNED TOP PAGINATION BAR */}
         <ProspectsPaginationBar
           position="top"
           totalItems={filteredProspects.length}
@@ -1413,9 +1783,7 @@ export default function ProspectsPage() {
           onPageChange={setCurrentPage}
         />
 
-        {/* =========================================================
-            INDEPENDENTLY SCROLLING PROSPECTS DATA TABLE ONLY (#5)
-            ========================================================= */}
+        {/* INDEPENDENTLY SCROLLING PROSPECTS DATA TABLE ONLY */}
         <div className="flex-1 min-h-0 overflow-auto">
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-20 bg-[#0E1217] shadow-xs">
@@ -1442,17 +1810,25 @@ export default function ProspectsPage() {
                 <tr>
                   <td
                     colSpan={7}
-                    className="py-14 text-center text-slate-400 text-xs"
+                    className="py-14 text-center text-slate-400 text-xs space-x-2"
                   >
-                    No leads match this filter. Click{" "}
+                    <span>No leads match this filter. Click</span>
                     <button
                       type="button"
                       onClick={openFreshImportModal}
                       className="text-[#2DD4BF] font-bold hover:underline cursor-pointer"
                     >
                       Import &amp; Map CSV
-                    </button>{" "}
-                    or{" "}
+                    </button>
+                    <span>, open</span>
+                    <button
+                      type="button"
+                      onClick={() => setScrapeDrawerOpen(true)}
+                      className="text-[#2DD4BF] font-bold hover:underline cursor-pointer"
+                    >
+                      Scrape List &amp; Notes
+                    </button>
+                    <span>, or</span>
                     <button
                       type="button"
                       onClick={resetAllTableFilters}
@@ -1493,7 +1869,6 @@ export default function ProspectsPage() {
                         />
                       </td>
 
-                      {/* Business, Contact, Rating & List */}
                       <td className="py-3 px-3">
                         <div className="flex items-center gap-1.5">
                           <p className="font-bold text-white">
@@ -1515,7 +1890,6 @@ export default function ProspectsPage() {
                         </p>
                       </td>
 
-                      {/* Phone & Locked Carrier Badge */}
                       <td className="py-3 px-3">
                         <p className="font-mono text-slate-200 tabular-nums">
                           {p.phone || "No phone"}
@@ -1549,7 +1923,6 @@ export default function ProspectsPage() {
                         </div>
                       </td>
 
-                      {/* Segmented Socials & Website Badges */}
                       <td className="py-3 px-3">
                         <div className="flex flex-wrap items-center gap-1">
                           {(p.smsEligible || p.lineType === "mobile") && (
@@ -1606,14 +1979,12 @@ export default function ProspectsPage() {
                         </div>
                       </td>
 
-                      {/* Stage */}
                       <td className="py-3 px-3">
                         <span className="px-2.5 py-1 rounded-md bg-white/6 text-slate-200 text-[11px] font-semibold whitespace-nowrap">
                           {p.status}
                         </span>
                       </td>
 
-                      {/* Notes & Files Count */}
                       <td className="py-3 px-3">
                         <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/5">
@@ -1627,7 +1998,6 @@ export default function ProspectsPage() {
                         </div>
                       </td>
 
-                      {/* Quick Actions: My Phone ($0) + Dial + Blitz + Card + Safe Delete */}
                       <td
                         className="py-3 px-4 text-right"
                         onClick={(e) => e.stopPropagation()}
@@ -1705,7 +2075,7 @@ export default function ProspectsPage() {
           </table>
         </div>
 
-        {/* PINNED BOTTOM PAGINATION BAR (`25 / 50 / 100` + `Go to page #`) */}
+        {/* PINNED BOTTOM PAGINATION BAR */}
         <ProspectsPaginationBar
           position="bottom"
           totalItems={filteredProspects.length}
@@ -1723,12 +2093,398 @@ export default function ProspectsPage() {
       </div>
 
       {/* =========================================================
+          SLIDE-OVER DRAWER: 40,000-LEAD MASTER SCRAPE LIST & DAILY NOTES
+          ========================================================= */}
+      {scrapeDrawerOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex justify-end">
+          <div className="w-full max-w-2xl bg-[#0E1217] border-l border-white/12 h-full flex flex-col shadow-2xl">
+            {/* Drawer Header */}
+            <div className="px-6 py-4 border-b border-white/10 flex items-start justify-between gap-3 shrink-0">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF]">
+                  40,000-Lead Engine · {dailyTargetLeads.toLocaleString()}/Day
+                  Reusable City Blueprint
+                </span>
+                <h3 className="text-lg font-bold text-white mt-0.5">
+                  AI Master Scrape Planner &amp; Daily Rep Scratchpad
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Run the standardized 8-query pack (1,350–1,750+ leads/city) or
+                  AI Nucleus queries across 30 metros, plus save your daily
+                  notes ({scrapePlanner.updatedAtLabel}).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setScrapeDrawerOpen(false)}
+                className="p-1.5 rounded-lg bg-[#0B0D10] border border-white/12 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Scrollable Drawer Body */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+              {/* 1. 40,000-Lead Progress Meter */}
+              <div className="rounded-2xl bg-[#11151A] border border-white/10 p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-mono text-[10px] uppercase text-slate-400">
+                      30-Day Account Vault Progress
+                    </span>
+                    <div className="text-sm font-extrabold text-white mt-0.5">
+                      {allProspects.length.toLocaleString()} /{" "}
+                      {(scrapePlanner.targetTotalLeads || 40000).toLocaleString()}{" "}
+                      Total Leads{" "}
+                      <span className="text-[#2DD4BF] font-mono text-xs">
+                        ({prospects.length.toLocaleString()} in {activeCell.name}
+                        )
+                      </span>
+                    </div>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg bg-[#2DD4BF]/15 border border-[#2DD4BF]/35 font-mono text-xs font-bold text-[#2DD4BF]">
+                    Target: {dailyTargetLeads.toLocaleString()} leads/day
+                  </span>
+                </div>
+
+                <div className="h-2.5 w-full rounded-full bg-[#0B0D10] border border-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-[#2DD4BF] transition-all"
+                    style={{ width: `${Math.max(2, progress40kPct)}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* 2. Reusable 30-Metro Selector + Custom City/State Input */}
+              <div className="rounded-2xl bg-[#11151A] border border-white/10 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-white">
+                    1. Pick Active Metro / State (Days 1–7 Match Your Local
+                    Caller IDs)
+                  </span>
+                  <span className="font-mono text-[10px] text-[#2DD4BF]">
+                    {completedInActiveCityCount} of {activeScrapeRows.length}{" "}
+                    scraped in {scrapePlanner.activeCity}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <select
+                    value={
+                      MASTER_30_METROS.some(
+                        (m) => m.city === scrapePlanner.activeCity
+                      )
+                        ? scrapePlanner.activeCity
+                        : "__custom__"
+                    }
+                    onChange={(e) => {
+                      if (e.target.value !== "__custom__") {
+                        updateScrapePlanner({ activeCity: e.target.value });
+                      }
+                    }}
+                    className="bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF]"
+                  >
+                    {MASTER_30_METROS.map((m) => (
+                      <option key={m.city} value={m.city}>
+                        {m.label} · {m.tag}
+                      </option>
+                    ))}
+                    <option value="__custom__">
+                      Custom City / State (Type on right →)
+                    </option>
+                  </select>
+
+                  <input
+                    type="text"
+                    value={scrapePlanner.activeCity}
+                    onChange={(e) =>
+                      updateScrapePlanner({ activeCity: e.target.value })
+                    }
+                    placeholder="Type any City, ST (e.g. Boca Raton, FL)"
+                    className="bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+              </div>
+
+              {/* 3. Query Pack Switcher + Checklist + 1-Click Maps & IG X-Ray Launchers */}
+              <div className="rounded-2xl bg-[#11151A] border border-white/10 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-white">
+                    2. Run Queries in Chrome Extractor (Set Target: 300 +
+                    Enricher ON)
+                  </span>
+                  <div className="inline-flex items-center gap-1 bg-[#0B0D10] border border-white/10 rounded-xl p-1">
+                    <button
+                      type="button"
+                      onClick={() => setScrapeMode("city_8pack")}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold cursor-pointer ${
+                        scrapeMode === "city_8pack"
+                          ? "bg-[#2DD4BF] text-[#0B0D10]"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      1,350+ City 8-Pack
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScrapeMode("ai_nucleus")}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold cursor-pointer ${
+                        scrapeMode === "ai_nucleus"
+                          ? "bg-[#2DD4BF] text-[#0B0D10]"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      AI Nucleus Match
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {activeScrapeRows.map((row) => {
+                    const fullQuery =
+                      `${row.keyword} ${scrapePlanner.activeCity}`.trim();
+                    const checkKey = `${scrapePlanner.activeCity}::${row.keyword}`;
+                    const isDone = (
+                      scrapePlanner.completedQueryKeys || []
+                    ).includes(checkKey);
+                    const mapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(
+                      fullQuery
+                    )}`;
+                    const igXrayUrl = `https://www.google.com/search?q=${encodeURIComponent(
+                      `site:instagram.com "${row.keyword}" "${scrapePlanner.activeCity.split(",")[0]}"`
+                    )}`;
+
+                    return (
+                      <div
+                        key={checkKey}
+                        className={`rounded-xl border px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 transition-colors ${
+                          isDone
+                            ? "bg-emerald-500/8 border-emerald-500/35"
+                            : "bg-[#0B0D10] border-white/8"
+                        }`}
+                      >
+                        <label className="flex items-center gap-2.5 cursor-pointer flex-1 min-w-48">
+                          <input
+                            type="checkbox"
+                            checked={isDone}
+                            onChange={() =>
+                              toggleScrapeQueryCompleted(checkKey)
+                            }
+                            className="accent-[#2DD4BF] w-4 h-4 rounded cursor-pointer"
+                          />
+                          <div>
+                            <div
+                              className={`font-mono text-xs font-bold ${
+                                isDone
+                                  ? "line-through text-slate-400"
+                                  : "text-white"
+                              }`}
+                            >
+                              {fullQuery}
+                            </div>
+                            <div className="flex items-center gap-1.5 mt-0.5 text-[10px]">
+                              <span className="px-1.5 py-0.5 rounded bg-white/6 text-[#2DD4BF] font-mono font-bold">
+                                {row.tier}
+                              </span>
+                              <span className="text-slate-400">
+                                Est. {row.estYield} unique leads
+                              </span>
+                            </div>
+                          </div>
+                        </label>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(fullQuery);
+                                setCopiedQueryKey(checkKey);
+                                setTimeout(() => setCopiedQueryKey(null), 1500);
+                              } catch {
+                                // Ignore clipboard restrictions
+                              }
+                            }}
+                            title="Copy search query"
+                            className="p-1.5 rounded-lg bg-[#11151A] hover:bg-white/10 border border-white/10 text-slate-300 cursor-pointer"
+                          >
+                            {copiedQueryKey === checkKey ? (
+                              <Check className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+
+                          <a
+                            href={mapsUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold text-[11px] px-2.5 py-1.5"
+                          >
+                            <span>Maps</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+
+                          <a
+                            href={igXrayUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="0%-ban-risk Google X-Ray Instagram Search"
+                            className="inline-flex items-center gap-1 rounded-lg bg-pink-500/15 hover:bg-pink-500/25 border border-pink-500/35 text-pink-200 font-bold text-[10px] px-2 py-1.5"
+                          >
+                            <span>IG X-Ray</span>
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+
+                          {row.tier === "Custom Query" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleRemoveCustomScrapeQuery(row.keyword)
+                              }
+                              className="p-1.5 text-slate-500 hover:text-rose-400 cursor-pointer"
+                              title="Remove custom keyword"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Add Custom Niche Keyword */}
+                <form
+                  onSubmit={handleAddCustomScrapeQuery}
+                  className="flex items-center gap-2 pt-1"
+                >
+                  <input
+                    type="text"
+                    value={customQueryInput}
+                    onChange={(e) => setCustomQueryInput(e.target.value)}
+                    placeholder="Add custom keyword (e.g. commercial insurance agency, custom pool builder)..."
+                    className="flex-1 bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!customQueryInput.trim()}
+                    className="rounded-xl bg-white hover:bg-slate-100 disabled:opacity-40 text-[#0B0D10] font-extrabold text-xs px-3.5 py-2 cursor-pointer"
+                  >
+                    + Add Keyword
+                  </button>
+                </form>
+              </div>
+
+              {/* 4. Persistent Daily Rep Scratchpad & Notes */}
+              <div className="rounded-2xl bg-[#11151A] border border-white/10 p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-white inline-flex items-center gap-1.5">
+                    <StickyNote className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                    <span>Daily Outreach Scratchpad &amp; Sprint Notes</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-emerald-300">
+                    ✓ Auto-saves per account ({scrapePlanner.updatedAtLabel})
+                  </span>
+                </div>
+                <textarea
+                  rows={5}
+                  value={scrapePlanner.dailyNotes}
+                  onChange={(e) =>
+                    updateScrapePlanner({ dailyNotes: e.target.value })
+                  }
+                  placeholder="Write your daily scrape targets, callback reminders, warm Founding 25 prospects, or pitch tweaks here..."
+                  className="w-full bg-[#0B0D10] border border-white/12 rounded-xl p-3 text-xs text-slate-200 leading-relaxed outline-none focus:border-[#2DD4BF]"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================
+          MODAL 0: DUPLICATE INSPECTOR PREVIEW MODAL
+          ========================================================= */}
+      {dupePreviewModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#11151A] border border-amber-400/40 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 text-xs">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                  Pre-Verification Duplicate Guard
+                </span>
+                <h3 className="text-base font-bold text-white mt-0.5">
+                  {duplicateScanPreview.duplicateCount.toLocaleString()}{" "}
+                  Duplicate Row(s) Across {duplicateScanPreview.affectedGroups}{" "}
+                  Business(es)
+                </h3>
+                <p className="text-slate-400 mt-0.5">
+                  Cleaning merges any extra emails, IG/FB/TikTok handles &amp;
+                  notes onto the primary Lead Card before removing duplicates—saving{" "}
+                  <strong className="text-[#2DD4BF]">
+                    ${duplicateScanPreview.estimatedVerifySavingsUsd.toFixed(3)}
+                  </strong>{" "}
+                  in carrier lookups.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDupePreviewModalOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              {duplicateScanPreview.sampleDuplicates.map((item, i) => (
+                <div
+                  key={`${item.company}-${i}`}
+                  className="rounded-xl bg-[#0B0D10] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-2"
+                >
+                  <div>
+                    <div className="font-bold text-white">{item.company}</div>
+                    <div className="text-[11px] text-slate-400">
+                      {item.reason}
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 font-mono text-[10px] font-bold text-amber-200">
+                    {item.copies} copies
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDupePreviewModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-[#1A2027] hover:bg-[#232B35] text-slate-200 font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  scanAndCleanDuplicates({ listName: listFilter });
+                  setDupePreviewModalOpen(false);
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0B0D10] font-extrabold cursor-pointer"
+              >
+                Smart-Merge &amp; Remove {duplicateScanPreview.duplicateCount}{" "}
+                Duplicates
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================
           MODAL 1: 2-STEP IMPORT & INTERACTIVE COLUMN MAPPER
           ========================================================= */}
       {importModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[#11151A] border border-white/12 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
-            {/* Modal Header */}
             <div className="px-6 py-4 border-b border-white/10 flex items-start justify-between gap-3 shrink-0">
               <div>
                 <div className="flex items-center gap-2">
@@ -1736,7 +2492,7 @@ export default function ProspectsPage() {
                     Step{" "}
                     {importStep === "source"
                       ? "1 of 2 · Upload or Paste"
-                      : "2 of 2 · Map Columns & Auto-Segment"}
+                      : "2 of 2 · Map Columns, Dedupe & Auto-Segment"}
                   </span>
                   {uploadedFileName && (
                     <span className="px-2 py-0.5 rounded-full bg-[#2DD4BF]/15 border border-[#2DD4BF]/30 font-mono text-[10px] text-[#2DD4BF]">
@@ -1745,14 +2501,13 @@ export default function ProspectsPage() {
                   )}
                 </div>
                 <h3 className="text-base sm:text-lg font-bold text-white mt-0.5">
-                  Import, Map Columns &amp; Auto-Segment Social Lists (
+                  Import, Auto-Dedupe &amp; Segment Social Lists (
                   {activeCell.name})
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Supports Google Sheets exports &amp; scraper CSVs (including
+                  Automatically prevents duplicate list inflation, splits
                   multi-URL <code className="text-[#2DD4BF]">socials</code>{" "}
-                  columns). Automatically splits every social link into its own
-                  Blitz channel list.
+                  columns, and pins a persistent receipt summary on completion.
                 </p>
               </div>
               <button
@@ -1765,7 +2520,6 @@ export default function ProspectsPage() {
               </button>
             </div>
 
-            {/* Google Sheets Sample Template Banner (#3) */}
             <div className="px-6 py-3 bg-[#0E1618] border-b border-[#2DD4BF]/20 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
               <div className="flex items-center gap-2 text-slate-200">
                 <FileSpreadsheet className="w-4 h-4 text-[#2DD4BF] shrink-0" />
@@ -1816,8 +2570,37 @@ export default function ProspectsPage() {
               className="hidden"
             />
 
-            {/* Modal Scrollable Body */}
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {/* Auto-Dedupe Guard + Optional Batch Note Bar (Visible in Both Steps) */}
+              <div className="rounded-xl bg-[#0B0D10] border border-[#2DD4BF]/30 p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                <label className="flex items-center gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={importAutoDedupe}
+                    onChange={(e) => setImportAutoDedupe(e.target.checked)}
+                    className="accent-[#2DD4BF] w-4 h-4 rounded cursor-pointer"
+                  />
+                  <div>
+                    <div className="font-bold text-white">
+                      Auto-Remove &amp; Smart-Merge Duplicates on Import
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Checks phone, email &amp; domain so lists never inflate.
+                    </div>
+                  </div>
+                </label>
+
+                <div>
+                  <input
+                    type="text"
+                    value={importBatchNote}
+                    onChange={(e) => setImportBatchNote(e.target.value)}
+                    placeholder="Optional batch note (e.g. Vegas Agencies · 20–250 reviews)..."
+                    className="w-full bg-[#11151A] border border-white/12 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+              </div>
+
               {importStep === "source" ? (
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1830,7 +2613,7 @@ export default function ProspectsPage() {
                         type="text"
                         value={importListName}
                         onChange={(e) => setImportListName(e.target.value)}
-                        placeholder="e.g. Las Vegas Real Estate Investors"
+                        placeholder="e.g. Las Vegas Marketing Agencies"
                         className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3.5 py-2.5 text-xs text-white outline-none focus:border-[#2DD4BF]"
                       />
                     </div>
@@ -1887,7 +2670,6 @@ export default function ProspectsPage() {
                   </div>
                 </>
               ) : (
-                /* STEP 2: VISUAL COLUMN MAPPER (#4) */
                 <div className="space-y-4">
                   <div className="rounded-xl border border-white/10 bg-[#0B0D10] p-3.5 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3 flex-1 min-w-56">
@@ -1906,7 +2688,7 @@ export default function ProspectsPage() {
                         <strong className="text-white">
                           {csvPreview.totalRows.toLocaleString()}
                         </strong>{" "}
-                        leads ready ·{" "}
+                        rows staged ·{" "}
                         <strong className="text-[#2DD4BF]">
                           {csvPreview.headers.length}
                         </strong>{" "}
@@ -2059,7 +2841,7 @@ export default function ProspectsPage() {
                     <Columns className="w-3.5 h-3.5" />
                     <span>
                       Next: Map Columns (
-                      {csvPreview.totalRows.toLocaleString()} Leads) →
+                      {csvPreview.totalRows.toLocaleString()} Rows) →
                     </span>
                   </button>
                 ) : (
@@ -2070,8 +2852,8 @@ export default function ProspectsPage() {
                   >
                     <Zap className="w-3.5 h-3.5" />
                     <span>
-                      Import {csvPreview.totalRows.toLocaleString()} Leads &amp;
-                      Auto-Segment Social Lists
+                      Import &amp; Auto-Dedupe{" "}
+                      {csvPreview.totalRows.toLocaleString()} Rows
                     </span>
                   </button>
                 )}
@@ -2083,7 +2865,6 @@ export default function ProspectsPage() {
 
       {/* =========================================================
           MODAL 2: ALL-CAPS "DELETE" CONFIRMATION SAFETY GUARD
-          (HANDLES 1 TO 10,000+ LEADS WITH CHUNKED LIVE PROGRESS)
           ========================================================= */}
       {pendingDeleteIds && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
@@ -2124,7 +2905,6 @@ export default function ProspectsPage() {
               )}
             </div>
 
-            {/* Optional quick toggle inside modal if user has a filter active */}
             {!isDeletingBulk &&
               pendingDeleteIds.length < prospects.length &&
               prospects.length > 1 && (

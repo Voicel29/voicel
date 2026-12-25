@@ -18,8 +18,11 @@ import {
   Filter,
   Gift,
   Globe,
+  HelpCircle,
   Loader2,
   Lock,
+  Megaphone,
+  MessageSquare,
   PauseCircle,
   Phone,
   PhoneCall,
@@ -27,6 +30,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  Send,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -36,7 +40,11 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useVoicel } from "@/context/VoicelContext";
+import {
+  useVoicel,
+  type SupportTicketPriority,
+  type SupportTicketStatus,
+} from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
 
 const FOUNDER_EMAIL = "getvoicel@gmail.com";
@@ -44,6 +52,7 @@ const THIRTY_DAYS_AGO_ISO = new Date(Date.now() - 30 * 86_400_000)
   .toISOString()
   .slice(0, 10);
 
+type FounderSectionTab = "telemetry" | "tickets" | "messages";
 type TimeWindow = "day" | "week" | "month" | "year" | "lifetime";
 type PlanTier = "agency" | "scale" | "growth" | "lifetime" | "free";
 type DataMode = "live" | "demo";
@@ -236,6 +245,33 @@ const SIGNUP_CHANNEL_META: Record<
     demoTotalSignups: 6,
   },
 };
+
+const FOUNDER_QUICK_REPLIES = [
+  "Got it! I just tuned your Offer Nucleus and enabled Pre-Verify Dedupe in your workspace.",
+  "Your AI Zoe <15s inbound webhook is live and ready for Meta Lead Ads & website forms.",
+  "Welcome to the Founding 25! Kickoff for your custom Sivectra website & AI commercials is queued.",
+  "Added bonus Usage Wallet credit to your account so you can test carrier verification & Zoe calls right away.",
+];
+
+function ticketStatusClass(status: SupportTicketStatus): string {
+  if (status === "Open") {
+    return "bg-amber-400/15 text-amber-300 border-amber-400/40";
+  }
+  if (status === "In Progress") {
+    return "bg-[#2DD4BF]/15 text-[#2DD4BF] border-[#2DD4BF]/40";
+  }
+  return "bg-emerald-400/15 text-emerald-300 border-emerald-400/35";
+}
+
+function ticketPriorityClass(priority: SupportTicketPriority): string {
+  if (priority === "Urgent") {
+    return "bg-rose-500/20 text-rose-300 border-rose-500/40";
+  }
+  if (priority === "High") {
+    return "bg-amber-400/15 text-amber-300 border-amber-400/35";
+  }
+  return "bg-white/8 text-slate-300 border-white/12";
+}
 
 function toNum(val: unknown): number {
   const n = Number(val ?? 0);
@@ -833,7 +869,22 @@ function fmtNum(val: number): string {
 }
 
 export default function FounderHqPage() {
-  const { userEmail, showToast } = useVoicel();
+  const {
+    userEmail,
+    showToast,
+    supportTickets,
+    openTicketsCount,
+    replyToSupportTicket,
+    updateSupportTicketStatus,
+    directMessages,
+    unreadMessagesCount,
+    sendDirectMessage,
+    markAllDirectMessagesRead,
+    sendFounderBroadcast,
+  } = useVoicel();
+
+  const [activeSectionTab, setActiveSectionTab] =
+    useState<FounderSectionTab>("telemetry");
 
   const [sessionEmail, setSessionEmail] = useState<string>("");
   const [accessToken, setAccessToken] = useState<string>("");
@@ -879,6 +930,21 @@ export default function FounderHqPage() {
     "revenue" | "blitz" | "dials" | "cells" | "newest"
   >("revenue");
 
+  // Founder Ticket Desk State
+  const [founderTicketFilter, setFounderTicketFilter] = useState<
+    "All" | SupportTicketStatus
+  >("All");
+  const [selectedFounderTicketId, setSelectedFounderTicketId] = useState<
+    string | null
+  >(null);
+  const [founderTicketReply, setFounderTicketReply] = useState("");
+
+  // Founder Direct Messages & Broadcast State
+  const [founderChatDraft, setFounderChatDraft] = useState("");
+  const [broadcastTitle, setBroadcastTitle] = useState("");
+  const [broadcastBody, setBroadcastBody] = useState("");
+  const [broadcastBadge, setBroadcastBadge] = useState("Founder Update");
+
   // Slide-over God-Mode Drawer & Live Action State
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [customCreditInput, setCustomCreditInput] = useState<string>("25");
@@ -920,7 +986,7 @@ export default function FounderHqPage() {
     []
   );
 
-  // Check Supabase Session & Auto-Load Live Founder Telemetry inside Async Auth Callback
+  // Check Supabase Session & Auto-Load Live Founder Telemetry
   useEffect(() => {
     let mounted = true;
     const host =
@@ -1016,7 +1082,6 @@ export default function FounderHqPage() {
     resolvedEmail === FOUNDER_EMAIL ||
     (isLocalhostHost && localPreviewUnlocked);
 
-  // Manual Sync Handler (Triggered by Buttons)
   const fetchLiveFounderOverview = useCallback(
     async (opts?: { forceStripeSync?: boolean; silent?: boolean }) => {
       const sb = getBrowserSupabase();
@@ -1097,6 +1162,19 @@ export default function FounderHqPage() {
     setEditSource(member.signupSource);
     setEditDetail(member.signupDetail);
   };
+
+  const filteredFounderTickets = useMemo(() => {
+    if (founderTicketFilter === "All") return supportTickets;
+    return supportTickets.filter((t) => t.status === founderTicketFilter);
+  }, [founderTicketFilter, supportTickets]);
+
+  const activeFounderTicket = useMemo(() => {
+    if (filteredFounderTickets.length === 0) return null;
+    return (
+      filteredFounderTickets.find((t) => t.id === selectedFounderTicketId) ||
+      filteredFounderTickets[0]
+    );
+  }, [filteredFounderTickets, selectedFounderTicketId]);
 
   // =========================================================
   // GLOBAL AGGREGATED FOUNDER KPIs (100% PURE RENDER MATH)
@@ -1757,6 +1835,36 @@ export default function FounderHqPage() {
     showToast(`Exported voicel-founder-hq-${dataMode}-${timeWindow}.csv`);
   };
 
+  const handleFounderTicketReplySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeFounderTicket || !founderTicketReply.trim()) return;
+    replyToSupportTicket(activeFounderTicket.id, founderTicketReply, "founder");
+    setFounderTicketReply("");
+  };
+
+  const handleFounderSendDirectMessage = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!founderChatDraft.trim()) return;
+    sendDirectMessage({
+      body: founderChatDraft,
+      senderRole: "founder",
+    });
+    setFounderChatDraft("");
+    markAllDirectMessagesRead();
+  };
+
+  const handleFounderBroadcastSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!broadcastTitle.trim() || !broadcastBody.trim()) return;
+    sendFounderBroadcast({
+      title: broadcastTitle,
+      body: broadcastBody,
+      badge: broadcastBadge,
+    });
+    setBroadcastTitle("");
+    setBroadcastBody("");
+  };
+
   // =========================================================
   // HARD FOUNDER ACCESS GATE (403 FOR ALL NON-FOUNDER USERS)
   // =========================================================
@@ -1787,8 +1895,8 @@ export default function FounderHqPage() {
           </h1>
           <p className="text-xs text-slate-400 leading-relaxed">
             This telemetry route exposes master Stripe recurring revenue,
-            wholesale Twilio/Vapi/PhoneValidator margins, and customer God-Mode
-            wallet controls. Sign in with{" "}
+            wholesale Twilio/Vapi/PhoneValidator margins, support ticket desks,
+            and customer God-Mode wallet controls. Sign in with{" "}
             <strong className="text-white">{FOUNDER_EMAIL}</strong> to unlock
             Founder HQ.
           </p>
@@ -1854,11 +1962,12 @@ export default function FounderHqPage() {
           </div>
 
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-            Revenue, Money Trail &amp; Member Telemetry
+            Founder Command, Tickets, Messages &amp; Telemetry
           </h1>
           <p className="text-xs text-slate-400">
             Master subscription MRR/ARR, wholesale Vapi · Twilio ·
-            PhoneValidator spread, signup attribution, and live member cards.
+            PhoneValidator spread, dedicated Support Ticket Desk, and Direct
+            Member Comms.
           </p>
         </div>
 
@@ -1950,1042 +2059,1653 @@ export default function FounderHqPage() {
         </div>
       </div>
 
-      {dataMode === "live" && liveStatus.error && (
-        <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-200">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
-            <span>{liveStatus.error}</span>
+      {/* =========================================================
+          3-TAB FOUNDER COMMAND SWITCHER (SEPARATE TICKETS vs. MESSAGES)
+          ========================================================= */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+        <button
+          type="button"
+          onClick={() => setActiveSectionTab("telemetry")}
+          className={`rounded-2xl p-3.5 border text-left transition-all cursor-pointer flex items-center justify-between ${
+            activeSectionTab === "telemetry"
+              ? "bg-[#2DD4BF]/12 border-[#2DD4BF]"
+              : "bg-[#11151A] border-white/8 hover:border-white/20"
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-[#0B0D10] border border-white/10 flex items-center justify-center text-[#2DD4BF]">
+              <TrendingUp className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="text-xs font-bold text-white">
+                1. Revenue &amp; Member Telemetry
+              </div>
+              <div className="text-[11px] text-slate-400">
+                MRR/ARR, Money Trail &amp; God-Mode Cards
+              </div>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              void fetchLiveFounderOverview({ forceStripeSync: true })
-            }
-            className="rounded-xl bg-rose-500/25 hover:bg-rose-500/35 px-3 py-1.5 font-mono text-[11px] font-bold text-white cursor-pointer"
+          <span className="px-2 py-0.5 rounded-full bg-white/8 font-mono text-[10px] font-bold text-slate-200">
+            {members.length} members
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSectionTab("tickets")}
+          className={`rounded-2xl p-3.5 border text-left transition-all cursor-pointer flex items-center justify-between ${
+            activeSectionTab === "tickets"
+              ? "bg-amber-400/12 border-amber-400"
+              : "bg-[#11151A] border-white/8 hover:border-white/20"
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-[#0B0D10] border border-white/10 flex items-center justify-center text-amber-300">
+              <HelpCircle className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="text-xs font-bold text-white">
+                2. Founder Support Tickets Desk
+              </div>
+              <div className="text-[11px] text-slate-400">
+                Reply, escalate &amp; 1-click close tickets
+              </div>
+            </div>
+          </div>
+          <span
+            className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-extrabold ${
+              openTicketsCount > 0
+                ? "bg-amber-300 text-[#0B0D10]"
+                : "bg-white/8 text-slate-300"
+            }`}
           >
-            Retry Live Sync
-          </button>
+            {openTicketsCount} open
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveSectionTab("messages");
+            if (unreadMessagesCount > 0) markAllDirectMessagesRead();
+          }}
+          className={`rounded-2xl p-3.5 border text-left transition-all cursor-pointer flex items-center justify-between ${
+            activeSectionTab === "messages"
+              ? "bg-[#2DD4BF]/12 border-[#2DD4BF]"
+              : "bg-[#11151A] border-white/8 hover:border-white/20"
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-[#0B0D10] border border-white/10 flex items-center justify-center text-[#2DD4BF]">
+              <MessageSquare className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="text-xs font-bold text-white">
+                3. Direct Messages &amp; Broadcasts
+              </div>
+              <div className="text-[11px] text-slate-400">
+                1-on-1 member chat &amp; Bell announcements
+              </div>
+            </div>
+          </div>
+          {unreadMessagesCount > 0 && (
+            <span className="px-2 py-0.5 rounded-full bg-[#2DD4BF] text-[#0B0D10] font-mono text-[10px] font-extrabold">
+              {unreadMessagesCount} new
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* =========================================================
+          SECTION TAB 2: DEDICATED FOUNDER SUPPORT TICKETS DESK
+          ========================================================= */}
+      {activeSectionTab === "tickets" && (
+        <div className="space-y-4">
+          <div className="bg-[#11151A] border border-white/10 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                ["All", "Open", "In Progress", "Closed"] as (
+                  | "All"
+                  | SupportTicketStatus
+                )[]
+              ).map((st) => {
+                const active = founderTicketFilter === st;
+                const cnt =
+                  st === "All"
+                    ? supportTickets.length
+                    : supportTickets.filter((t) => t.status === st).length;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setFounderTicketFilter(st)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                      active
+                        ? "bg-amber-400/15 border-amber-400 text-amber-300"
+                        : "bg-[#0B0D10] border-white/8 text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {st} ({cnt})
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className="font-mono text-[11px] text-slate-400">
+              Founder Ticket Controls · 1-Click Status &amp; Official Replies
+            </span>
+          </div>
+
+          {filteredFounderTickets.length === 0 ? (
+            <div className="bg-[#11151A] border border-white/10 rounded-2xl p-12 text-center space-y-2">
+              <CheckCircle2 className="w-6 h-6 text-emerald-400 mx-auto" />
+              <div className="text-sm font-bold text-white">
+                Zero {founderTicketFilter === "All" ? "" : founderTicketFilter}{" "}
+                tickets in the queue
+              </div>
+              <p className="text-xs text-slate-400">
+                Any ticket opened by a member inside{" "}
+                <Link href="/inbox?tab=tickets" className="text-[#2DD4BF] underline">
+                  /inbox
+                </Link>{" "}
+                appears right here for you to reply and close.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Ticket Queue List */}
+              <div className="lg:col-span-5 bg-[#11151A] border border-white/10 rounded-2xl p-3 space-y-2 max-h-128 overflow-y-auto">
+                {filteredFounderTickets.map((tkt) => {
+                  const selected = activeFounderTicket?.id === tkt.id;
+                  return (
+                    <div
+                      key={tkt.id}
+                      onClick={() => setSelectedFounderTicketId(tkt.id)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") setSelectedFounderTicketId(tkt.id);
+                      }}
+                      className={`rounded-xl p-3.5 border transition-colors cursor-pointer space-y-1.5 ${
+                        selected
+                          ? "bg-amber-400/10 border-amber-400/60"
+                          : "bg-[#0B0D10] border-white/8 hover:border-white/20"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[11px] font-extrabold text-amber-300">
+                          {tkt.ticketNumber}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold ${ticketPriorityClass(
+                              tkt.priority
+                            )}`}
+                          >
+                            {tkt.priority}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold ${ticketStatusClass(
+                              tkt.status
+                            )}`}
+                          >
+                            {tkt.status}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="text-xs font-bold text-white line-clamp-1">
+                        {tkt.subject}
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                        <span className="truncate">
+                          {tkt.clientName} ({tkt.workspaceName})
+                        </span>
+                        <span className="font-mono text-[10px] shrink-0 ml-2">
+                          {tkt.updatedAt}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Active Ticket Inspector + 1-Click Close / Status Controls */}
+              {activeFounderTicket && (
+                <div className="lg:col-span-7 bg-[#11151A] border border-white/10 rounded-2xl p-5 flex flex-col justify-between space-y-4">
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3 pb-3.5 border-b border-white/8">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-extrabold text-amber-300">
+                            {activeFounderTicket.ticketNumber}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold ${ticketStatusClass(
+                              activeFounderTicket.status
+                            )}`}
+                          >
+                            {activeFounderTicket.status}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold ${ticketPriorityClass(
+                              activeFounderTicket.priority
+                            )}`}
+                          >
+                            {activeFounderTicket.priority}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-white/6 font-mono text-[10px] text-slate-300">
+                            {activeFounderTicket.category}
+                          </span>
+                        </div>
+
+                        <h2 className="text-base font-bold text-white">
+                          {activeFounderTicket.subject}
+                        </h2>
+                        <p className="text-[11px] text-slate-400">
+                          Member:{" "}
+                          <strong className="text-white">
+                            {activeFounderTicket.clientName}
+                          </strong>{" "}
+                          ({activeFounderTicket.clientEmail}) · Cell:{" "}
+                          <span className="text-[#2DD4BF]">
+                            {activeFounderTicket.workspaceName}
+                          </span>
+                        </p>
+                      </div>
+
+                      {/* Founder 1-Click Status Actions */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(() => {
+                          const matchedMember = members.find(
+                            (m) =>
+                              m.email.toLowerCase() ===
+                              activeFounderTicket.clientEmail.toLowerCase()
+                          );
+                          return matchedMember ? (
+                            <button
+                              type="button"
+                              onClick={() => openMemberDrawer(matchedMember)}
+                              className="rounded-xl bg-[#0B0D10] hover:bg-white/8 border border-white/12 px-2.5 py-1.5 text-[11px] font-bold text-[#2DD4BF] cursor-pointer"
+                            >
+                              Member God-Mode ↗
+                            </button>
+                          ) : null;
+                        })()}
+
+                        {activeFounderTicket.status !== "In Progress" &&
+                          activeFounderTicket.status !== "Closed" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSupportTicketStatus(
+                                  activeFounderTicket.id,
+                                  "In Progress"
+                                )
+                              }
+                              className="rounded-xl bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 px-3 py-1.5 text-xs font-bold text-[#2DD4BF] cursor-pointer"
+                            >
+                              Mark In Progress
+                            </button>
+                          )}
+
+                        {activeFounderTicket.status !== "Closed" ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSupportTicketStatus(
+                                activeFounderTicket.id,
+                                "Closed"
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-[#0B0D10] px-3.5 py-1.5 text-xs font-extrabold cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Close Ticket</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSupportTicketStatus(
+                                activeFounderTicket.id,
+                                "Open"
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/40 px-3 py-1.5 text-xs font-bold text-amber-300 cursor-pointer"
+                          >
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>Reopen Ticket</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Original Description */}
+                    <div className="rounded-xl bg-[#0B0D10] border border-white/10 p-4 space-y-1 text-xs">
+                      <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
+                        <span>
+                          MEMBER SUBMISSION · {activeFounderTicket.clientName}
+                        </span>
+                        <span>{activeFounderTicket.createdAt}</span>
+                      </div>
+                      <p className="text-slate-200 whitespace-pre-line leading-relaxed">
+                        {activeFounderTicket.description}
+                      </p>
+                    </div>
+
+                    {/* Thread Replies */}
+                    <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                      {activeFounderTicket.replies.map((rep) => (
+                        <div
+                          key={rep.id}
+                          className={`rounded-xl p-3.5 border text-xs space-y-1 ${
+                            rep.authorRole === "founder"
+                              ? "bg-[#101C1F] border-[#2DD4BF]/40"
+                              : "bg-[#0B0D10] border-white/8"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between font-mono text-[10px]">
+                            <span
+                              className={
+                                rep.authorRole === "founder"
+                                  ? "text-[#2DD4BF] font-bold"
+                                  : "text-white font-bold"
+                              }
+                            >
+                              {rep.authorName}
+                            </span>
+                            <span className="text-slate-500">
+                              {rep.createdAt}
+                            </span>
+                          </div>
+                          <p className="text-slate-200 whitespace-pre-line leading-relaxed">
+                            {rep.body}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Quick Reply Templates + Founder Reply Form */}
+                  <div className="space-y-2 pt-3 border-t border-white/8">
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                      {FOUNDER_QUICK_REPLIES.map((tpl) => (
+                        <button
+                          key={tpl}
+                          type="button"
+                          onClick={() => setFounderTicketReply(tpl)}
+                          className="px-2.5 py-1 rounded-lg bg-[#0B0D10] hover:bg-white/8 border border-white/10 text-[10px] text-slate-300 whitespace-nowrap cursor-pointer"
+                        >
+                          {tpl.slice(0, 48)}...
+                        </button>
+                      ))}
+                    </div>
+
+                    <form
+                      onSubmit={handleFounderTicketReplySubmit}
+                      className="flex items-end gap-2"
+                    >
+                      <textarea
+                        rows={2}
+                        value={founderTicketReply}
+                        onChange={(e) => setFounderTicketReply(e.target.value)}
+                        placeholder="Send official Founder reply (auto-marks Open tickets as In Progress)..."
+                        className="flex-1 bg-[#0B0D10] border border-white/12 rounded-xl p-3 text-xs text-white outline-none focus:border-[#2DD4BF] resize-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!founderTicketReply.trim()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-40 text-[#0B0D10] font-extrabold text-xs px-4 py-3 cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Send Reply</span>
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
       {/* =========================================================
-          ZONE 1: EXECUTIVE REVENUE, TIER HEADCOUNT & NET MARGIN STRIP
+          SECTION TAB 3: SEPARATE DIRECT MESSAGES + FOUNDER BROADCASTS
           ========================================================= */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="rounded-2xl border border-white/10 bg-[#11151A] p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Live MRR &amp; Projected ARR
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-lg bg-[#2DD4BF]/15 border border-[#2DD4BF]/30 px-2 py-0.5 font-mono text-[10px] font-bold text-[#2DD4BF]">
-              <TrendingUp className="w-3 h-3" />
-              {dataMode === "live" ? "Live Recurring" : "+23.4% MoM"}
-            </span>
-          </div>
-
-          <div>
-            <div className="font-mono text-3xl font-extrabold text-white tabular-nums">
-              {fmtUsd(analytics.liveMrrUsd)}
-              <span className="text-xs font-normal text-slate-400">/mo</span>
-            </div>
-            <div className="font-mono text-xs text-[#2DD4BF] font-bold mt-1 tabular-nums">
-              Projected ARR: {fmtUsd(analytics.projectedArrUsd)}/yr
-            </div>
-          </div>
-
-          <div className="pt-2 border-t border-white/8 flex items-center justify-between text-[11px] text-slate-400">
-            <span>ARPU (Recurring):</span>
-            <span className="font-mono font-bold text-white tabular-nums">
-              {fmtUsd(analytics.arpuUsd)}/mo
-            </span>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-white/10 bg-[#11151A] p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Active Members By Tier
-            </span>
-            <Users className="w-4 h-4 text-[#2DD4BF]" />
-          </div>
-
-          <div className="flex items-baseline justify-between">
-            <div>
-              <span className="font-mono text-3xl font-extrabold text-white tabular-nums">
-                {analytics.payingMembersCount}
-              </span>
-              <span className="text-xs text-slate-400 ml-1.5">
-                paying (+{analytics.tierCounts.free.count} free)
-              </span>
-            </div>
-            <span className="font-mono text-[11px] text-slate-300">
-              {analytics.totalClientCellsUnderMembers} client cells
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px]">
-            <button
-              type="button"
-              onClick={() =>
-                setTierFilter((t) => (t === "agency" ? "all" : "agency"))
-              }
-              className="flex items-center justify-between rounded-lg border border-white/8 bg-[#0B0D10] hover:border-[#2DD4BF]/40 px-2.5 py-1 text-left cursor-pointer"
-            >
-              <span className="text-[#2DD4BF] font-bold">Agency $1,997</span>
-              <span className="font-mono font-bold text-white">
-                {analytics.tierCounts.agency.count}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setTierFilter((t) => (t === "scale" ? "all" : "scale"))
-              }
-              className="flex items-center justify-between rounded-lg border border-white/8 bg-[#0B0D10] hover:border-sky-400/40 px-2.5 py-1 text-left cursor-pointer"
-            >
-              <span className="text-sky-300 font-bold">Scale $997</span>
-              <span className="font-mono font-bold text-white">
-                {analytics.tierCounts.scale.count}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setTierFilter((t) => (t === "growth" ? "all" : "growth"))
-              }
-              className="flex items-center justify-between rounded-lg border border-white/8 bg-[#0B0D10] hover:border-indigo-400/40 px-2.5 py-1 text-left cursor-pointer"
-            >
-              <span className="text-indigo-300 font-bold">Growth $697</span>
-              <span className="font-mono font-bold text-white">
-                {analytics.tierCounts.growth.count}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setTierFilter((t) => (t === "lifetime" ? "all" : "lifetime"))
-              }
-              className="flex items-center justify-between rounded-lg border border-white/8 bg-[#0B0D10] hover:border-amber-400/40 px-2.5 py-1 text-left cursor-pointer"
-            >
-              <span className="text-amber-300 font-bold">Lifetime 1x</span>
-              <span className="font-mono font-bold text-white">
-                {analytics.tierCounts.lifetime.count}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-white/10 bg-[#11151A] p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              True Net Profit ({timeWindow.toUpperCase()})
-            </span>
-            <span className="rounded-lg bg-emerald-400/15 border border-emerald-400/35 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
-              {analytics.netMarginPct.toFixed(1)}% Net
-            </span>
-          </div>
-
-          <div>
-            <div className="font-mono text-3xl font-extrabold text-emerald-300 tabular-nums">
-              {fmtUsd(analytics.trueNetProfitUsd, 0)}
-            </div>
-            <div className="text-[11px] text-slate-400 mt-1">
-              Gross Cash:{" "}
-              <strong className="text-white font-mono">
-                {fmtUsd(analytics.grossCashCollectedUsd, 0)}
-              </strong>{" "}
-              (Sub {fmtUsd(analytics.winSubCash, 0)} + Wallet{" "}
-              {fmtUsd(analytics.winWalletLoaded, 0)})
-            </div>
-          </div>
-
-          <div className="pt-2 border-t border-white/8 flex items-center justify-between text-[11px] text-slate-400">
-            <span>Wholesale COGS + Stripe:</span>
-            <span className="font-mono font-bold text-rose-300 tabular-nums">
-              -
-              {fmtUsd(
-                analytics.totalWholesaleCogsUsd +
-                  analytics.estimatedStripeFeesUsd,
-                0
-              )}
-            </span>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-white/10 bg-[#11151A] p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              NRR &amp; Risk Watchdog
-            </span>
-            <span className="rounded-lg bg-[#2DD4BF]/15 border border-[#2DD4BF]/35 px-2 py-0.5 font-mono text-[10px] font-bold text-[#2DD4BF]">
-              {analytics.nrrPct.toFixed(1)}% NRR
-            </span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-1.5 font-mono text-[11px]">
-            <div className="rounded-lg bg-[#0B0D10] border border-white/8 p-2">
-              <div className="text-[9px] uppercase text-slate-400">New 30D</div>
-              <div className="text-emerald-300 font-bold">
-                +{fmtUsd(analytics.newMrrUsd)}
+      {activeSectionTab === "messages" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left 7 Cols: Direct Member Messaging Console */}
+          <div className="lg:col-span-7 bg-[#11151A] border border-white/10 rounded-2xl flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 bg-[#0E1217] border-b border-white/8 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-[#2DD4BF]" />
+                <span className="text-xs font-bold text-white">
+                  Founder Direct Member Chat Stream ({directMessages.length})
+                </span>
               </div>
-            </div>
-            <div className="rounded-lg bg-[#0B0D10] border border-white/8 p-2">
-              <div className="text-[9px] uppercase text-slate-400">Expand</div>
-              <div className="text-[#2DD4BF] font-bold">
-                +{fmtUsd(analytics.expansionMrrUsd)}
-              </div>
-            </div>
-            <div className="rounded-lg bg-[#0B0D10] border border-white/8 p-2">
-              <div className="text-[9px] uppercase text-slate-400">Paused</div>
-              <div className="text-rose-300 font-bold">
-                -{fmtUsd(analytics.churnedMrrUsd)}
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-1 flex items-center justify-between gap-2 text-[11px]">
-            <button
-              type="button"
-              onClick={() =>
-                setTierFilter((t) =>
-                  t === "churn_risk" ? "all" : "churn_risk"
-                )
-              }
-              className="inline-flex items-center gap-1 text-amber-300 hover:underline cursor-pointer font-semibold"
-            >
-              <AlertTriangle className="w-3.5 h-3.5" />
-              <span>{analytics.churnRiskCount} Idle &gt;7D</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                setTierFilter((t) => (t === "past_due" ? "all" : "past_due"))
-              }
-              className="inline-flex items-center gap-1 text-rose-300 hover:underline cursor-pointer font-semibold"
-            >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              <span>{analytics.failedRechargesCount} Failed Charge</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* =========================================================
-          ZONE 2: THE MONEY TRAIL, WHOLESALE MARGIN ENGINE & FLOAT
-          ========================================================= */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <div className="xl:col-span-7 rounded-2xl border border-white/10 bg-[#11151A] p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
-                Wholesale Usage Margin Engine ({timeWindow.toUpperCase()})
-              </div>
-              <h2 className="text-base font-extrabold text-white">
-                Customer Wallet Burn vs. Your Raw Carrier &amp; AI Cost
-              </h2>
+              <button
+                type="button"
+                onClick={markAllDirectMessagesRead}
+                className="text-[11px] font-semibold text-[#2DD4BF] hover:underline cursor-pointer"
+              >
+                Mark all read ✓
+              </button>
             </div>
 
-            <div className="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-1.5 font-mono text-xs font-bold text-emerald-300">
-              Usage Spread: +{fmtUsd(analytics.usageSpreadProfitUsd, 2)} (
-              {analytics.usageMarkupMarginPct.toFixed(1)}%)
-            </div>
-          </div>
-
-          <div className="space-y-2.5">
-            <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2">
-                  <Bot className="w-4 h-4 text-[#2DD4BF]" />
-                  <span className="text-xs font-bold text-white">
-                    AI Zoe &lt;15s Speed-to-Lead (Vapi Engine)
-                  </span>
-                </div>
-                <p className="font-mono text-[11px] text-slate-400">
-                  {fmtNum(analytics.winZoeCalls)} calls handled ·{" "}
-                  {fmtNum(analytics.winZoeMinutes)} talk mins ·{" "}
-                  {fmtNum(analytics.winMeetings)} meetings booked
-                </p>
-              </div>
-
-              <div className="flex items-center gap-4 font-mono text-xs shrink-0">
-                <div>
-                  <div className="text-[10px] text-slate-400">WALLET BILLED</div>
-                  <div className="font-bold text-white">
-                    {fmtUsd(analytics.winZoeRetail, 2)}
+            <div className="p-5 space-y-3 max-h-96 overflow-y-auto bg-[#0B0D10]/55">
+              {directMessages.map((msg) => {
+                const isFromFounder = msg.senderRole === "founder";
+                return (
+                  <div
+                    key={msg.id}
+                    className={`flex flex-col ${
+                      isFromFounder ? "items-end" : "items-start"
+                    }`}
+                  >
+                    <div
+                      className={`max-w-lg rounded-2xl px-4 py-3 text-xs space-y-1 border ${
+                        isFromFounder
+                          ? "bg-[#101C1F] border-[#2DD4BF]/40 text-white"
+                          : "bg-[#171C23] border-white/12 text-slate-100"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-4 font-mono text-[10px]">
+                        <span
+                          className={
+                            isFromFounder
+                              ? "text-[#2DD4BF] font-bold"
+                              : "text-amber-300 font-bold"
+                          }
+                        >
+                          {msg.senderName} ({msg.workspaceName})
+                        </span>
+                        <span className="text-slate-500">{msg.createdAt}</span>
+                      </div>
+                      <p className="leading-relaxed whitespace-pre-line">
+                        {msg.body}
+                      </p>
+                    </div>
                   </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-slate-400">RAW VAPI</div>
-                  <div className="font-bold text-rose-300">
-                    -{fmtUsd(analytics.winZoeWholesale, 2)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-slate-400">YOUR SPREAD</div>
-                  <div className="font-bold text-emerald-300">
-                    +
-                    {fmtUsd(
-                      analytics.winZoeRetail - analytics.winZoeWholesale,
-                      2
-                    )}
-                  </div>
-                </div>
-              </div>
+                );
+              })}
             </div>
 
-            <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2">
-                  <Database className="w-4 h-4 text-sky-300" />
-                  <span className="text-xs font-bold text-white">
-                    Phone Verifications + $0 Duplicate Supabase Cache
-                  </span>
-                </div>
-                <p className="font-mono text-[11px] text-slate-400">
-                  {fmtNum(analytics.winVerifPaid)} paid lookups ($0.004) +{" "}
-                  <strong className="text-[#2DD4BF]">
-                    {fmtNum(analytics.winVerifCached)} cached at $0
-                  </strong>{" "}
-                  (saved {fmtUsd(analytics.duplicateCacheSavedWholesaleUsd, 2)})
-                </p>
-              </div>
-
-              <div className="flex items-center gap-4 font-mono text-xs shrink-0">
-                <div>
-                  <div className="text-[10px] text-slate-400">WALLET BILLED</div>
-                  <div className="font-bold text-white">
-                    {fmtUsd(analytics.winVerifRetail, 2)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-slate-400">RAW API</div>
-                  <div className="font-bold text-rose-300">
-                    -{fmtUsd(analytics.winVerifWholesale, 2)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-slate-400">YOUR SPREAD</div>
-                  <div className="font-bold text-emerald-300">
-                    +
-                    {fmtUsd(
-                      analytics.winVerifRetail - analytics.winVerifWholesale,
-                      2
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2">
-                  <PhoneCall className="w-4 h-4 text-indigo-300" />
-                  <span className="text-xs font-bold text-white">
-                    Twilio Power Dialer, SMS &amp; {analytics.totalRentedLines}{" "}
-                    Rented Local Lines
-                  </span>
-                </div>
-                <p className="font-mono text-[11px] text-slate-400">
-                  {fmtNum(analytics.winDials)} outbound dials ·{" "}
-                  {fmtNum(analytics.winConnects)} connects ·{" "}
-                  {fmtNum(analytics.winTalkMinutes)} talk mins ·{" "}
-                  {fmtNum(analytics.winBlitzTotal)} blitzes
-                </p>
-              </div>
-
-              <div className="flex items-center gap-4 font-mono text-xs shrink-0">
-                <div>
-                  <div className="text-[10px] text-slate-400">WALLET BILLED</div>
-                  <div className="font-bold text-white">
-                    {fmtUsd(analytics.winTwilioRetail, 2)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-slate-400">RAW TWILIO</div>
-                  <div className="font-bold text-rose-300">
-                    -{fmtUsd(analytics.winTwilioWholesale, 2)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-slate-400">YOUR SPREAD</div>
-                  <div className="font-bold text-emerald-300">
-                    +
-                    {fmtUsd(
-                      analytics.winTwilioRetail - analytics.winTwilioWholesale,
-                      2
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-amber-400/30 bg-amber-400/8 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase text-amber-300">
-                <Wallet className="w-3.5 h-3.5" />
-                <span>Unspent Customer Wallet Float Watchdog</span>
-              </div>
-              <p className="text-xs text-slate-300">
-                Customers currently hold{" "}
-                <strong className="font-mono text-white">
-                  {fmtUsd(analytics.unspentWalletFloatUsd, 2)}
-                </strong>{" "}
-                in prepaid wallet credits. Keep at least{" "}
-                <strong className="font-mono text-amber-300">
-                  {fmtUsd(analytics.unspentWalletFloatUsd * 0.45, 0)}
-                </strong>{" "}
-                funded across master Twilio + Vapi + PhoneValidator balances.
-              </p>
-            </div>
-
-            <div className="font-mono text-[11px] text-right shrink-0">
-              <div className="text-slate-400">CALLER ID POOL HEALTH</div>
-              <div className="font-bold text-white">
-                {analytics.totalRentedLines - analytics.totalAtRiskLines}/
-                {analytics.totalRentedLines} Healthy{" "}
-                {analytics.totalAtRiskLines > 0 && (
-                  <span className="text-amber-300">
-                    ({analytics.totalAtRiskLines} Flagged)
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="xl:col-span-5 rounded-2xl border border-white/10 bg-[#11151A] p-5 flex flex-col justify-between space-y-4">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
-                  Live Money Trail
-                </div>
-                <h2 className="text-base font-extrabold text-white">
-                  Stripe Subscriptions &amp; Wallet Loads
-                </h2>
-              </div>
-              <DollarSign className="w-4 h-4 text-[#2DD4BF]" />
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  { key: "all", label: "All" },
-                  { key: "subscription", label: "Subscriptions" },
-                  { key: "wallet_load", label: "Wallet Loads" },
-                  { key: "auto_recharge", label: "Auto-Recharges" },
-                  { key: "failed", label: "Failed" },
-                ] as { key: LedgerFilter; label: string }[]
-              ).map((tab) => (
+            <div className="px-4 py-2 bg-[#0E1217] border-t border-white/8 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {FOUNDER_QUICK_REPLIES.map((tpl) => (
                 <button
-                  key={tab.key}
+                  key={tpl}
                   type="button"
-                  onClick={() => setLedgerFilter(tab.key)}
-                  className={`rounded-lg px-2.5 py-1 font-mono text-[11px] font-bold cursor-pointer transition-colors ${
-                    ledgerFilter === tab.key
-                      ? "bg-[#2DD4BF]/15 text-[#2DD4BF] border border-[#2DD4BF]/35"
-                      : "bg-[#0B0D10] text-slate-400 hover:text-white border border-white/8"
-                  }`}
+                  onClick={() => setFounderChatDraft(tpl)}
+                  className="px-2.5 py-1 rounded-lg bg-[#11151A] hover:bg-white/8 border border-white/10 text-[10px] text-slate-300 whitespace-nowrap cursor-pointer"
                 >
-                  {tab.label}
+                  {tpl.slice(0, 44)}...
                 </button>
               ))}
             </div>
 
-            <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-              {filteredLedger.length === 0 ? (
-                <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-4 text-xs text-slate-400 text-center">
-                  No cash events recorded in this filter yet. Click{" "}
-                  <strong className="text-white">Sync Stripe &amp; DB</strong>{" "}
-                  or grant a wallet credit to test live logging.
+            <form
+              onSubmit={handleFounderSendDirectMessage}
+              className="p-4 border-t border-white/8 flex items-end gap-2"
+            >
+              <textarea
+                rows={2}
+                value={founderChatDraft}
+                onChange={(e) => setFounderChatDraft(e.target.value)}
+                placeholder="Reply directly as Arnold · Founder (Voicel / Sivectra)..."
+                className="flex-1 bg-[#0B0D10] border border-white/12 rounded-xl p-3 text-xs text-white outline-none focus:border-[#2DD4BF] resize-none"
+              />
+              <button
+                type="submit"
+                disabled={!founderChatDraft.trim()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-40 text-[#0B0D10] font-extrabold text-xs px-4 py-3 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Send</span>
+              </button>
+            </form>
+          </div>
+
+          {/* Right 5 Cols: 1-Click Founder Notification Bell Broadcast Megaphone */}
+          <div className="lg:col-span-5 bg-[#11151A] border border-amber-400/35 rounded-2xl p-5 space-y-4 text-xs">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                <Megaphone className="w-3.5 h-3.5" />
+                <span>Platform Notification Bell Megaphone</span>
+              </div>
+              <h3 className="text-base font-bold text-white">
+                Send Founder Broadcast Alert
+              </h3>
+              <p className="text-slate-400 leading-relaxed">
+                Push an official announcement, Founding 25 spot update, or new
+                feature drop directly into the top-bar Notification Bell.
+              </p>
+            </div>
+
+            <form onSubmit={handleFounderBroadcastSubmit} className="space-y-3">
+              <div>
+                <label className="block text-slate-400 mb-1">Badge Pill</label>
+                <input
+                  type="text"
+                  value={broadcastBadge}
+                  onChange={(e) => setBroadcastBadge(e.target.value)}
+                  placeholder="Founder Update"
+                  className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-white outline-none focus:border-amber-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-400 mb-1">
+                  Broadcast Headline
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={broadcastTitle}
+                  onChange={(e) => setBroadcastTitle(e.target.value)}
+                  placeholder="e.g. AI Chloe Autonomous Operator + Pre-Verify Dedupe Now Live!"
+                  className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-white outline-none focus:border-amber-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-400 mb-1">
+                  Announcement Message
+                </label>
+                <textarea
+                  rows={4}
+                  required
+                  value={broadcastBody}
+                  onChange={(e) => setBroadcastBody(e.target.value)}
+                  placeholder="Write your announcement or Founding 25 spot update..."
+                  className="w-full bg-[#0B0D10] border border-white/12 rounded-xl p-3 text-white outline-none focus:border-amber-400"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-300 hover:bg-amber-200 text-[#0B0D10] font-extrabold py-2.5 cursor-pointer"
+              >
+                <Megaphone className="w-4 h-4" />
+                <span>Push Founder Broadcast to Notification Bell</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================
+          SECTION TAB 1: EXISTING REVENUE, MONEY TRAIL & MEMBER TELEMETRY
+          ========================================================= */}
+      {activeSectionTab === "telemetry" && (
+        <>
+          {dataMode === "live" && liveStatus.error && (
+            <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-200">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+                <span>{liveStatus.error}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  void fetchLiveFounderOverview({ forceStripeSync: true })
+                }
+                className="rounded-xl bg-rose-500/25 hover:bg-rose-500/35 px-3 py-1.5 font-mono text-[11px] font-bold text-white cursor-pointer"
+              >
+                Retry Live Sync
+              </button>
+            </div>
+          )}
+
+          {/* ZONE 1: EXECUTIVE REVENUE, TIER HEADCOUNT & NET MARGIN STRIP */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="rounded-2xl border border-white/10 bg-[#11151A] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Live MRR &amp; Projected ARR
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-lg bg-[#2DD4BF]/15 border border-[#2DD4BF]/30 px-2 py-0.5 font-mono text-[10px] font-bold text-[#2DD4BF]">
+                  <TrendingUp className="w-3 h-3" />
+                  {dataMode === "live" ? "Live Recurring" : "+23.4% MoM"}
+                </span>
+              </div>
+
+              <div>
+                <div className="font-mono text-3xl font-extrabold text-white tabular-nums">
+                  {fmtUsd(analytics.liveMrrUsd)}
+                  <span className="text-xs font-normal text-slate-400">
+                    /mo
+                  </span>
                 </div>
-              ) : (
-                filteredLedger.map((tx) => {
-                  const isFailed = tx.category === "failed";
-                  const isComp = tx.category === "comp";
-                  return (
-                    <div
-                      key={tx.id}
-                      onClick={() => {
-                        const found = members.find(
-                          (m) => m.id === tx.memberId
-                        );
-                        if (found) openMemberDrawer(found);
-                      }}
-                      className={`rounded-xl border p-3 text-xs flex items-center justify-between gap-3 cursor-pointer transition-colors ${
-                        isFailed
-                          ? "border-rose-500/35 bg-rose-500/8 hover:border-rose-500/60"
-                          : "border-white/8 bg-[#0B0D10] hover:border-[#2DD4BF]/35"
+                <div className="font-mono text-xs text-[#2DD4BF] font-bold mt-1 tabular-nums">
+                  Projected ARR: {fmtUsd(analytics.projectedArrUsd)}/yr
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-white/8 flex items-center justify-between text-[11px] text-slate-400">
+                <span>ARPU (Recurring):</span>
+                <span className="font-mono font-bold text-white tabular-nums">
+                  {fmtUsd(analytics.arpuUsd)}/mo
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-[#11151A] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Active Members By Tier
+                </span>
+                <Users className="w-4 h-4 text-[#2DD4BF]" />
+              </div>
+
+              <div className="flex items-baseline justify-between">
+                <div>
+                  <span className="font-mono text-3xl font-extrabold text-white tabular-nums">
+                    {analytics.payingMembersCount}
+                  </span>
+                  <span className="text-xs text-slate-400 ml-1.5">
+                    paying (+{analytics.tierCounts.free.count} free)
+                  </span>
+                </div>
+                <span className="font-mono text-[11px] text-slate-300">
+                  {analytics.totalClientCellsUnderMembers} client cells
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTierFilter((t) => (t === "agency" ? "all" : "agency"))
+                  }
+                  className="flex items-center justify-between rounded-lg border border-white/8 bg-[#0B0D10] hover:border-[#2DD4BF]/40 px-2.5 py-1 text-left cursor-pointer"
+                >
+                  <span className="text-[#2DD4BF] font-bold">
+                    Agency $1,997
+                  </span>
+                  <span className="font-mono font-bold text-white">
+                    {analytics.tierCounts.agency.count}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTierFilter((t) => (t === "scale" ? "all" : "scale"))
+                  }
+                  className="flex items-center justify-between rounded-lg border border-white/8 bg-[#0B0D10] hover:border-sky-400/40 px-2.5 py-1 text-left cursor-pointer"
+                >
+                  <span className="text-sky-300 font-bold">Scale $997</span>
+                  <span className="font-mono font-bold text-white">
+                    {analytics.tierCounts.scale.count}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTierFilter((t) => (t === "growth" ? "all" : "growth"))
+                  }
+                  className="flex items-center justify-between rounded-lg border border-white/8 bg-[#0B0D10] hover:border-indigo-400/40 px-2.5 py-1 text-left cursor-pointer"
+                >
+                  <span className="text-indigo-300 font-bold">Growth $697</span>
+                  <span className="font-mono font-bold text-white">
+                    {analytics.tierCounts.growth.count}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTierFilter((t) =>
+                      t === "lifetime" ? "all" : "lifetime"
+                    )
+                  }
+                  className="flex items-center justify-between rounded-lg border border-white/8 bg-[#0B0D10] hover:border-amber-400/40 px-2.5 py-1 text-left cursor-pointer"
+                >
+                  <span className="text-amber-300 font-bold">Lifetime 1x</span>
+                  <span className="font-mono font-bold text-white">
+                    {analytics.tierCounts.lifetime.count}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-[#11151A] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  True Net Profit ({timeWindow.toUpperCase()})
+                </span>
+                <span className="rounded-lg bg-emerald-400/15 border border-emerald-400/35 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+                  {analytics.netMarginPct.toFixed(1)}% Net
+                </span>
+              </div>
+
+              <div>
+                <div className="font-mono text-3xl font-extrabold text-emerald-300 tabular-nums">
+                  {fmtUsd(analytics.trueNetProfitUsd, 0)}
+                </div>
+                <div className="text-[11px] text-slate-400 mt-1">
+                  Gross Cash:{" "}
+                  <strong className="text-white font-mono">
+                    {fmtUsd(analytics.grossCashCollectedUsd, 0)}
+                  </strong>{" "}
+                  (Sub {fmtUsd(analytics.winSubCash, 0)} + Wallet{" "}
+                  {fmtUsd(analytics.winWalletLoaded, 0)})
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-white/8 flex items-center justify-between text-[11px] text-slate-400">
+                <span>Wholesale COGS + Stripe:</span>
+                <span className="font-mono font-bold text-rose-300 tabular-nums">
+                  -
+                  {fmtUsd(
+                    analytics.totalWholesaleCogsUsd +
+                      analytics.estimatedStripeFeesUsd,
+                    0
+                  )}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-[#11151A] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  NRR &amp; Risk Watchdog
+                </span>
+                <span className="rounded-lg bg-[#2DD4BF]/15 border border-[#2DD4BF]/35 px-2 py-0.5 font-mono text-[10px] font-bold text-[#2DD4BF]">
+                  {analytics.nrrPct.toFixed(1)}% NRR
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 font-mono text-[11px]">
+                <div className="rounded-lg bg-[#0B0D10] border border-white/8 p-2">
+                  <div className="text-[9px] uppercase text-slate-400">
+                    New 30D
+                  </div>
+                  <div className="text-emerald-300 font-bold">
+                    +{fmtUsd(analytics.newMrrUsd)}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#0B0D10] border border-white/8 p-2">
+                  <div className="text-[9px] uppercase text-slate-400">
+                    Expand
+                  </div>
+                  <div className="text-[#2DD4BF] font-bold">
+                    +{fmtUsd(analytics.expansionMrrUsd)}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#0B0D10] border border-white/8 p-2">
+                  <div className="text-[9px] uppercase text-slate-400">
+                    Paused
+                  </div>
+                  <div className="text-rose-300 font-bold">
+                    -{fmtUsd(analytics.churnedMrrUsd)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-1 flex items-center justify-between gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTierFilter((t) =>
+                      t === "churn_risk" ? "all" : "churn_risk"
+                    )
+                  }
+                  className="inline-flex items-center gap-1 text-amber-300 hover:underline cursor-pointer font-semibold"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>{analytics.churnRiskCount} Idle &gt;7D</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTierFilter((t) =>
+                      t === "past_due" ? "all" : "past_due"
+                    )
+                  }
+                  className="inline-flex items-center gap-1 text-rose-300 hover:underline cursor-pointer font-semibold"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  <span>{analytics.failedRechargesCount} Failed Charge</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* ZONE 2: THE MONEY TRAIL, WHOLESALE MARGIN ENGINE & FLOAT */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+            <div className="xl:col-span-7 rounded-2xl border border-white/10 bg-[#11151A] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                    Wholesale Usage Margin Engine ({timeWindow.toUpperCase()})
+                  </div>
+                  <h2 className="text-base font-extrabold text-white">
+                    Customer Wallet Burn vs. Your Raw Carrier &amp; AI Cost
+                  </h2>
+                </div>
+
+                <div className="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-1.5 font-mono text-xs font-bold text-emerald-300">
+                  Usage Spread: +{fmtUsd(analytics.usageSpreadProfitUsd, 2)} (
+                  {analytics.usageMarkupMarginPct.toFixed(1)}%)
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <Bot className="w-4 h-4 text-[#2DD4BF]" />
+                      <span className="text-xs font-bold text-white">
+                        AI Zoe &lt;15s Speed-to-Lead (Vapi Engine)
+                      </span>
+                    </div>
+                    <p className="font-mono text-[11px] text-slate-400">
+                      {fmtNum(analytics.winZoeCalls)} calls handled ·{" "}
+                      {fmtNum(analytics.winZoeMinutes)} talk mins ·{" "}
+                      {fmtNum(analytics.winMeetings)} meetings booked
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-4 font-mono text-xs shrink-0">
+                    <div>
+                      <div className="text-[10px] text-slate-400">
+                        WALLET BILLED
+                      </div>
+                      <div className="font-bold text-white">
+                        {fmtUsd(analytics.winZoeRetail, 2)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-400">RAW VAPI</div>
+                      <div className="font-bold text-rose-300">
+                        -{fmtUsd(analytics.winZoeWholesale, 2)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-400">
+                        YOUR SPREAD
+                      </div>
+                      <div className="font-bold text-emerald-300">
+                        +
+                        {fmtUsd(
+                          analytics.winZoeRetail - analytics.winZoeWholesale,
+                          2
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <Database className="w-4 h-4 text-sky-300" />
+                      <span className="text-xs font-bold text-white">
+                        Phone Verifications + $0 Duplicate Supabase Cache
+                      </span>
+                    </div>
+                    <p className="font-mono text-[11px] text-slate-400">
+                      {fmtNum(analytics.winVerifPaid)} paid lookups ($0.004) +{" "}
+                      <strong className="text-[#2DD4BF]">
+                        {fmtNum(analytics.winVerifCached)} cached at $0
+                      </strong>{" "}
+                      (saved{" "}
+                      {fmtUsd(analytics.duplicateCacheSavedWholesaleUsd, 2)})
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-4 font-mono text-xs shrink-0">
+                    <div>
+                      <div className="text-[10px] text-slate-400">
+                        WALLET BILLED
+                      </div>
+                      <div className="font-bold text-white">
+                        {fmtUsd(analytics.winVerifRetail, 2)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-400">RAW API</div>
+                      <div className="font-bold text-rose-300">
+                        -{fmtUsd(analytics.winVerifWholesale, 2)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-400">
+                        YOUR SPREAD
+                      </div>
+                      <div className="font-bold text-emerald-300">
+                        +
+                        {fmtUsd(
+                          analytics.winVerifRetail -
+                            analytics.winVerifWholesale,
+                          2
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <PhoneCall className="w-4 h-4 text-indigo-300" />
+                      <span className="text-xs font-bold text-white">
+                        Twilio Power Dialer, SMS &amp;{" "}
+                        {analytics.totalRentedLines} Rented Local Lines
+                      </span>
+                    </div>
+                    <p className="font-mono text-[11px] text-slate-400">
+                      {fmtNum(analytics.winDials)} outbound dials ·{" "}
+                      {fmtNum(analytics.winConnects)} connects ·{" "}
+                      {fmtNum(analytics.winTalkMinutes)} talk mins ·{" "}
+                      {fmtNum(analytics.winBlitzTotal)} blitzes
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-4 font-mono text-xs shrink-0">
+                    <div>
+                      <div className="text-[10px] text-slate-400">
+                        WALLET BILLED
+                      </div>
+                      <div className="font-bold text-white">
+                        {fmtUsd(analytics.winTwilioRetail, 2)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-400">
+                        RAW TWILIO
+                      </div>
+                      <div className="font-bold text-rose-300">
+                        -{fmtUsd(analytics.winTwilioWholesale, 2)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-400">
+                        YOUR SPREAD
+                      </div>
+                      <div className="font-bold text-emerald-300">
+                        +
+                        {fmtUsd(
+                          analytics.winTwilioRetail -
+                            analytics.winTwilioWholesale,
+                          2
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-amber-400/30 bg-amber-400/8 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase text-amber-300">
+                    <Wallet className="w-3.5 h-3.5" />
+                    <span>Unspent Customer Wallet Float Watchdog</span>
+                  </div>
+                  <p className="text-xs text-slate-300">
+                    Customers currently hold{" "}
+                    <strong className="font-mono text-white">
+                      {fmtUsd(analytics.unspentWalletFloatUsd, 2)}
+                    </strong>{" "}
+                    in prepaid wallet credits. Keep at least{" "}
+                    <strong className="font-mono text-amber-300">
+                      {fmtUsd(analytics.unspentWalletFloatUsd * 0.45, 0)}
+                    </strong>{" "}
+                    funded across master Twilio + Vapi + PhoneValidator
+                    balances.
+                  </p>
+                </div>
+
+                <div className="font-mono text-[11px] text-right shrink-0">
+                  <div className="text-slate-400">CALLER ID POOL HEALTH</div>
+                  <div className="font-bold text-white">
+                    {analytics.totalRentedLines - analytics.totalAtRiskLines}/
+                    {analytics.totalRentedLines} Healthy{" "}
+                    {analytics.totalAtRiskLines > 0 && (
+                      <span className="text-amber-300">
+                        ({analytics.totalAtRiskLines} Flagged)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="xl:col-span-5 rounded-2xl border border-white/10 bg-[#11151A] p-5 flex flex-col justify-between space-y-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                      Live Money Trail
+                    </div>
+                    <h2 className="text-base font-extrabold text-white">
+                      Stripe Subscriptions &amp; Wallet Loads
+                    </h2>
+                  </div>
+                  <DollarSign className="w-4 h-4 text-[#2DD4BF]" />
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { key: "all", label: "All" },
+                      { key: "subscription", label: "Subscriptions" },
+                      { key: "wallet_load", label: "Wallet Loads" },
+                      { key: "auto_recharge", label: "Auto-Recharges" },
+                      { key: "failed", label: "Failed" },
+                    ] as { key: LedgerFilter; label: string }[]
+                  ).map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setLedgerFilter(tab.key)}
+                      className={`rounded-lg px-2.5 py-1 font-mono text-[11px] font-bold cursor-pointer transition-colors ${
+                        ledgerFilter === tab.key
+                          ? "bg-[#2DD4BF]/15 text-[#2DD4BF] border border-[#2DD4BF]/35"
+                          : "bg-[#0B0D10] text-slate-400 hover:text-white border border-white/8"
                       }`}
                     >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="font-bold text-white truncate">
-                          {tx.company}{" "}
-                          <span className="font-normal text-slate-400">
-                            ({tx.memberName})
-                          </span>
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                  {filteredLedger.length === 0 ? (
+                    <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-4 text-xs text-slate-400 text-center">
+                      No cash events recorded in this filter yet. Click{" "}
+                      <strong className="text-white">
+                        Sync Stripe &amp; DB
+                      </strong>{" "}
+                      or grant a wallet credit to test live logging.
+                    </div>
+                  ) : (
+                    filteredLedger.map((tx) => {
+                      const isFailed = tx.category === "failed";
+                      const isComp = tx.category === "comp";
+                      return (
+                        <div
+                          key={tx.id}
+                          onClick={() => {
+                            const found = members.find(
+                              (m) => m.id === tx.memberId
+                            );
+                            if (found) openMemberDrawer(found);
+                          }}
+                          className={`rounded-xl border p-3 text-xs flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                            isFailed
+                              ? "border-rose-500/35 bg-rose-500/8 hover:border-rose-500/60"
+                              : "border-white/8 bg-[#0B0D10] hover:border-[#2DD4BF]/35"
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="font-bold text-white truncate">
+                              {tx.company}{" "}
+                              <span className="font-normal text-slate-400">
+                                ({tx.memberName})
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-300 truncate">
+                              {tx.label}
+                            </div>
+                            <div className="font-mono text-[10px] text-slate-500">
+                              {tx.timestamp}
+                            </div>
+                          </div>
+
+                          <div className="text-right font-mono shrink-0">
+                            {isFailed ? (
+                              <span className="rounded-md bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300">
+                                DECLINED
+                              </span>
+                            ) : isComp ? (
+                              <span className="rounded-md bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                                COMP +${tx.grossUsd.toFixed(0)}
+                              </span>
+                            ) : (
+                              <>
+                                <div className="font-extrabold text-emerald-300">
+                                  +{fmtUsd(tx.netUsd, 2)}
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  Gross {fmtUsd(tx.grossUsd, 0)} · Fee $
+                                  {tx.stripeFeeUsd.toFixed(2)}
+                                </div>
+                              </>
+                            )}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-300 truncate">
-                          {tx.label}
-                        </div>
-                        <div className="font-mono text-[10px] text-slate-500">
-                          {tx.timestamp}
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-white/8 flex items-center justify-between text-[11px] text-slate-400">
+                <span>Click any event to open Member God-Mode</span>
+                <span className="font-mono text-[#2DD4BF]">
+                  {dataMode === "live"
+                    ? liveStatus.stripeConfigured
+                      ? "Stripe Live Sync ON"
+                      : "Supabase Ledger Active"
+                    : "Demo Mode"}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* ZONE 3: WHERE MEMBERS MAINLY SIGN UP FROM (ATTRIBUTION) */}
+          <div className="rounded-2xl border border-white/10 bg-[#11151A] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                  Signup Attribution &amp; Conversion Engine
+                </div>
+                <h2 className="text-base font-extrabold text-white">
+                  Where Paying Members Actually Come From (Signups vs. Paid MRR)
+                </h2>
+              </div>
+              <div className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-300">
+                <Globe className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                <span>
+                  Top Channel:{" "}
+                  <strong className="text-white">
+                    {analytics.attributionRows[0]?.label}
+                  </strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-white/10 font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                    <th className="py-2.5 pr-4">Acquisition Channel</th>
+                    <th className="py-2.5 px-3 text-right">Total Signups</th>
+                    <th className="py-2.5 px-3 text-right">Active Paying</th>
+                    <th className="py-2.5 px-3 text-right">Paid Conv %</th>
+                    <th className="py-2.5 px-3 text-right">Active MRR</th>
+                    <th className="py-2.5 pl-3 text-right">
+                      Lifetime Cash Collected
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/8">
+                  {analytics.attributionRows.map((row) => (
+                    <tr key={row.key} className="hover:bg-white/4">
+                      <td className="py-2.5 pr-4">
+                        <span
+                          className={`inline-flex items-center rounded-lg border px-2.5 py-1 font-semibold ${row.tagClass}`}
+                        >
+                          {row.label}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-slate-300 tabular-nums">
+                        {row.totalSignups}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-white tabular-nums">
+                        {row.activePaying}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-[#2DD4BF] font-bold tabular-nums">
+                        {row.paidConvPct.toFixed(1)}%
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-extrabold text-white tabular-nums">
+                        {fmtUsd(row.mrrUsd)}/mo
+                      </td>
+                      <td className="py-2.5 pl-3 text-right font-mono font-bold text-emerald-300 tabular-nums">
+                        {fmtUsd(row.lifetimeCashUsd)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* ZONE 4: MEMBER DIRECTORY CARDS (USAGE, MONEY & FOOTPRINT) */}
+          <div className="space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                  Member Cards · Window:{" "}
+                  {TIME_WINDOWS.find((w) => w.key === timeWindow)?.label}
+                </div>
+                <h2 className="text-lg font-extrabold text-white">
+                  Individual Member Spend, Blitzes, Dials, Minutes &amp; Client
+                  Cells ({filteredMembers.length})
+                </h2>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search name, email, company, source..."
+                    className="w-64 rounded-xl border border-white/12 bg-[#11151A] pl-8 pr-3 py-2 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+
+                <div className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#11151A] px-2.5 py-1.5 text-xs">
+                  <Filter className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                  <select
+                    value={sortBy}
+                    onChange={(e) =>
+                      setSortBy(
+                        e.target.value as
+                          | "revenue"
+                          | "blitz"
+                          | "dials"
+                          | "cells"
+                          | "newest"
+                      )
+                    }
+                    className="bg-transparent text-white font-semibold outline-none cursor-pointer"
+                  >
+                    <option value="revenue" className="bg-[#11151A]">
+                      Sort: Highest Revenue &amp; Spend
+                    </option>
+                    <option value="blitz" className="bg-[#11151A]">
+                      Sort: Most 6-Ch Blitzes Run
+                    </option>
+                    <option value="dials" className="bg-[#11151A]">
+                      Sort: Most Outbound Dials
+                    </option>
+                    <option value="cells" className="bg-[#11151A]">
+                      Sort: Most Client Cells Underneath
+                    </option>
+                    <option value="newest" className="bg-[#11151A]">
+                      Sort: Newest Signups
+                    </option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { key: "all", label: `All (${members.length})` },
+                  {
+                    key: "agency",
+                    label: `Agency $1,997 (${analytics.tierCounts.agency.count})`,
+                  },
+                  {
+                    key: "scale",
+                    label: `Scale $997 (${analytics.tierCounts.scale.count})`,
+                  },
+                  {
+                    key: "growth",
+                    label: `Growth $697 (${analytics.tierCounts.growth.count})`,
+                  },
+                  {
+                    key: "lifetime",
+                    label: `Lifetime (${analytics.tierCounts.lifetime.count})`,
+                  },
+                  {
+                    key: "free",
+                    label: `Free Sandbox (${analytics.tierCounts.free.count})`,
+                  },
+                  { key: "top_spenders", label: "Heavy Wallet Spenders" },
+                  {
+                    key: "churn_risk",
+                    label: `Churn Risk · 0 Activity 7D (${analytics.churnRiskCount})`,
+                  },
+                  {
+                    key: "past_due",
+                    label: `Failed Recharge / Past Due (${analytics.failedRechargesCount})`,
+                  },
+                ] as const
+              ).map((pill) => {
+                const active = tierFilter === pill.key;
+                return (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    onClick={() => setTierFilter(pill.key)}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                      active
+                        ? "bg-[#2DD4BF] text-[#0B0D10]"
+                        : "border border-white/10 bg-[#11151A] text-slate-300 hover:border-[#2DD4BF]/40"
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {isRefreshing && members.length === 0 ? (
+              <div className="rounded-2xl border border-white/10 bg-[#11151A] p-10 flex items-center justify-center gap-2.5 font-mono text-xs text-slate-300">
+                <Loader2 className="w-4 h-4 animate-spin text-[#2DD4BF]" />
+                <span>Loading live member directory from Supabase...</span>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {filteredMembers.map((member) => {
+                  const w = member.windows[timeWindow];
+                  const plan = PLAN_CONFIG[member.tier];
+                  const sourceMeta = SIGNUP_CHANNEL_META[member.signupSource];
+                  const totalWalletSpentWin =
+                    w.zoeSpendUsd + w.verificationSpendUsd + w.twilioSpendUsd;
+                  const totalWholesaleWin =
+                    w.zoeWholesaleUsd +
+                    w.verificationWholesaleUsd +
+                    w.twilioWholesaleUsd;
+                  const memberProfitWin =
+                    w.subscriptionPaidUsd +
+                    totalWalletSpentWin -
+                    totalWholesaleWin -
+                    (w.subscriptionPaidUsd + w.walletLoadedUsd) * 0.029;
+                  const connectRatePct =
+                    w.outboundDials > 0
+                      ? ((w.liveConnects / w.outboundDials) * 100).toFixed(1)
+                      : "0.0";
+                  const isGrantBusy = busyAction === `grant-${member.id}`;
+
+                  return (
+                    <div
+                      key={member.id}
+                      className={`rounded-2xl border bg-[#11151A] p-5 space-y-4 transition-colors ${
+                        member.usagePaused
+                          ? "border-rose-500/40 opacity-85"
+                          : member.autoRechargeFailed ||
+                              member.billingStatus === "past_due"
+                            ? "border-rose-500/45"
+                            : member.daysInactive >= 7 && member.tier !== "free"
+                              ? "border-amber-400/40"
+                              : "border-white/10 hover:border-[#2DD4BF]/40"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-xl bg-[#0B0D10] border border-white/12 flex items-center justify-center font-mono text-xs font-extrabold text-[#2DD4BF] shrink-0 uppercase">
+                            {member.name
+                              .trim()
+                              .split(" ")
+                              .map((n) => n[0])
+                              .join("")
+                              .slice(0, 2) || "VC"}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="text-sm font-extrabold text-white truncate">
+                                {member.company}
+                              </h3>
+                              <span
+                                className={`rounded-lg px-2 py-0.5 font-mono text-[10px] font-bold ${plan.badgeClass}`}
+                              >
+                                {plan.shortLabel}
+                              </span>
+                              {member.usagePaused && (
+                                <span className="rounded-lg bg-rose-500/20 border border-rose-500/40 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-300">
+                                  USAGE PAUSED
+                                </span>
+                              )}
+                              {member.autoRechargeFailed && (
+                                <span className="rounded-lg bg-rose-500/20 border border-rose-500/40 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-300">
+                                  RECHARGE FAILED
+                                </span>
+                              )}
+                              {member.daysInactive >= 7 &&
+                                member.tier !== "free" && (
+                                  <span className="rounded-lg bg-amber-400/15 border border-amber-400/40 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                                    IDLE {member.daysInactive}D
+                                  </span>
+                                )}
+                            </div>
+
+                            <div className="text-xs text-slate-400 truncate mt-0.5">
+                              {member.name.trim()} ·{" "}
+                              <span className="font-mono text-slate-300">
+                                {member.email}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]">
+                              <span
+                                className={`rounded-md border px-2 py-0.5 font-semibold ${sourceMeta.tagClass}`}
+                              >
+                                Via: {sourceMeta.label}
+                              </span>
+                              <span className="font-mono text-slate-500">
+                                Joined {member.joinedAt} · Active{" "}
+                                {member.lastActiveLabel}
+                              </span>
+                            </div>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="text-right font-mono shrink-0">
-                        {isFailed ? (
-                          <span className="rounded-md bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300">
-                            DECLINED
+                      <div className="grid grid-cols-4 gap-2 rounded-xl border border-white/8 bg-[#0B0D10] p-3 font-mono">
+                        <div>
+                          <div className="text-[10px] text-slate-400 uppercase">
+                            Client Cells
+                          </div>
+                          <div className="text-sm font-extrabold text-[#2DD4BF] tabular-nums">
+                            {member.clientCellsCount}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-400 uppercase">
+                            Rep Seats
+                          </div>
+                          <div className="text-sm font-extrabold text-white tabular-nums">
+                            {member.repSeatsCount}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-400 uppercase">
+                            Leads Stored
+                          </div>
+                          <div className="text-sm font-extrabold text-white tabular-nums">
+                            {fmtNum(member.totalLeadsStored)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-400 uppercase">
+                            Twilio Lines
+                          </div>
+                          <div className="text-sm font-extrabold text-white tabular-nums">
+                            {member.rentedNumbersCount}
+                            {member.atRiskNumbersCount > 0 && (
+                              <span className="text-[10px] text-amber-300 ml-1">
+                                ({member.atRiskNumbersCount} risk)
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-3.5 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-1.5">
+                            <Wallet className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                            <span className="font-bold text-white">
+                              Wallet Balance:{" "}
+                              <span className="font-mono text-[#2DD4BF]">
+                                {fmtUsd(member.walletBalanceUsd, 2)}
+                              </span>
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-400">
+                              (
+                              {member.autoRechargeEnabled
+                                ? `Auto +$${member.autoRechargeAmountUsd} ON`
+                                : "Auto-Recharge OFF"}
+                              )
+                            </span>
+                          </div>
+
+                          <span className="font-mono text-[11px] font-bold text-emerald-300">
+                            Net Margin ({timeWindow}): +
+                            {fmtUsd(memberProfitWin, 0)}
                           </span>
-                        ) : isComp ? (
-                          <span className="rounded-md bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                            COMP +${tx.grossUsd.toFixed(0)}
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1 border-t border-white/8 font-mono text-[11px]">
+                          <div>
+                            <div className="text-[9px] text-slate-400 uppercase">
+                              Lifetime Sub
+                            </div>
+                            <div className="font-bold text-white">
+                              {fmtUsd(
+                                member.windows.lifetime.subscriptionPaidUsd +
+                                  member.lifetimeLicensePaidUsd
+                              )}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] text-slate-400 uppercase">
+                              Loaded ({timeWindow})
+                            </div>
+                            <div className="font-bold text-white">
+                              {fmtUsd(w.walletLoadedUsd, 0)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] text-slate-400 uppercase">
+                              AI Zoe $
+                            </div>
+                            <div className="font-bold text-[#2DD4BF]">
+                              {fmtUsd(w.zoeSpendUsd, 2)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] text-slate-400 uppercase">
+                              Phone Verif $
+                            </div>
+                            <div className="font-bold text-sky-300">
+                              {fmtUsd(w.verificationSpendUsd, 2)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] text-slate-400 uppercase">
+                              Dialer/Lines $
+                            </div>
+                            <div className="font-bold text-indigo-300">
+                              {fmtUsd(w.twilioSpendUsd, 2)}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                        <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-2.5 space-y-1">
+                          <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
+                            <span>6-CH BLITZES</span>
+                            <Zap className="w-3 h-3 text-[#2DD4BF]" />
+                          </div>
+                          <div className="font-mono text-base font-extrabold text-white tabular-nums">
+                            {fmtNum(w.blitzTotal)}
+                          </div>
+                          <div className="font-mono text-[10px] text-slate-400">
+                            {fmtNum(w.cookerRuns)} AI Cooker runs
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-2.5 space-y-1">
+                          <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
+                            <span>DIALS MADE</span>
+                            <Phone className="w-3 h-3 text-indigo-300" />
+                          </div>
+                          <div className="font-mono text-base font-extrabold text-white tabular-nums">
+                            {fmtNum(w.outboundDials)}
+                          </div>
+                          <div className="font-mono text-[10px] text-slate-400">
+                            {fmtNum(w.outboundMinutes)}m · {connectRatePct}%
+                            conn
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-2.5 space-y-1">
+                          <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
+                            <span>AI ZOE MINS</span>
+                            <Bot className="w-3 h-3 text-[#2DD4BF]" />
+                          </div>
+                          <div className="font-mono text-base font-extrabold text-white tabular-nums">
+                            {fmtNum(w.zoeMinutes)}m
+                          </div>
+                          <div className="font-mono text-[10px] text-emerald-300">
+                            {w.zoeCalls} calls · {w.meetingsBooked} booked
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-2.5 space-y-1">
+                          <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
+                            <span>PHONE VERIF</span>
+                            <ShieldCheck className="w-3 h-3 text-sky-300" />
+                          </div>
+                          <div className="font-mono text-base font-extrabold text-white tabular-nums">
+                            {fmtNum(w.verificationsPaid + w.verificationsCached)}
+                          </div>
+                          <div className="font-mono text-[10px] text-[#2DD4BF]">
+                            {fmtNum(w.verificationsCached)} free $0 cache
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div className="flex flex-wrap items-center gap-1 font-mono text-[10px] text-slate-400">
+                          <span className="rounded-md bg-[#0B0D10] border border-white/8 px-2 py-0.5">
+                            SMS {fmtNum(w.blitzByChannel.sms)}
                           </span>
-                        ) : (
-                          <>
-                            <div className="font-extrabold text-emerald-300">
-                              +{fmtUsd(tx.netUsd, 2)}
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              Gross {fmtUsd(tx.grossUsd, 0)} · Fee $
-                              {tx.stripeFeeUsd.toFixed(2)}
-                            </div>
-                          </>
-                        )}
+                          <span className="rounded-md bg-[#0B0D10] border border-white/8 px-2 py-0.5">
+                            IG {fmtNum(w.blitzByChannel.instagram)}
+                          </span>
+                          <span className="rounded-md bg-[#0B0D10] border border-white/8 px-2 py-0.5">
+                            WA {fmtNum(w.blitzByChannel.whatsapp)}
+                          </span>
+                          <span className="rounded-md bg-[#0B0D10] border border-white/8 px-2 py-0.5">
+                            FB {fmtNum(w.blitzByChannel.facebook)}
+                          </span>
+                          <span className="rounded-md bg-[#0B0D10] border border-white/8 px-2 py-0.5">
+                            TT {fmtNum(w.blitzByChannel.tiktok)}
+                          </span>
+                          <span className="rounded-md bg-[#0B0D10] border border-white/8 px-2 py-0.5">
+                            Email {fmtNum(w.blitzByChannel.email)}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isGrantBusy}
+                            onClick={() =>
+                              void handleGrantWalletCredit(member.id, 25)
+                            }
+                            title="Grant +$25 bonus wallet credit"
+                            className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-[#0B0D10] hover:border-[#2DD4BF]/40 disabled:opacity-50 px-2.5 py-1.5 font-mono text-[11px] font-bold text-slate-200 cursor-pointer"
+                          >
+                            {isGrantBusy ? (
+                              <Loader2 className="w-3 h-3 animate-spin text-[#2DD4BF]" />
+                            ) : (
+                              <Gift className="w-3 h-3 text-[#2DD4BF]" />
+                            )}
+                            <span>+$25</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => openMemberDrawer(member)}
+                            className="inline-flex items-center gap-1 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] px-3 py-1.5 text-xs font-extrabold text-[#0B0D10] cursor-pointer"
+                          >
+                            <span>Full Drilldown</span>
+                            <ArrowUpRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
-                })
-              )}
-            </div>
+                })}
+              </div>
+            )}
           </div>
-
-          <div className="pt-2 border-t border-white/8 flex items-center justify-between text-[11px] text-slate-400">
-            <span>Click any event to open Member God-Mode</span>
-            <span className="font-mono text-[#2DD4BF]">
-              {dataMode === "live"
-                ? liveStatus.stripeConfigured
-                  ? "Stripe Live Sync ON"
-                  : "Supabase Ledger Active"
-                : "Demo Mode"}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* =========================================================
-          ZONE 3: WHERE MEMBERS MAINLY SIGN UP FROM (ATTRIBUTION)
-          ========================================================= */}
-      <div className="rounded-2xl border border-white/10 bg-[#11151A] p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
-              Signup Attribution &amp; Conversion Engine
-            </div>
-            <h2 className="text-base font-extrabold text-white">
-              Where Paying Members Actually Come From (Signups vs. Paid MRR)
-            </h2>
-          </div>
-          <div className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-300">
-            <Globe className="w-3.5 h-3.5 text-[#2DD4BF]" />
-            <span>
-              Top Channel:{" "}
-              <strong className="text-white">
-                {analytics.attributionRows[0]?.label}
-              </strong>
-            </span>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-white/10 font-mono text-[10px] uppercase tracking-wider text-slate-400">
-                <th className="py-2.5 pr-4">Acquisition Channel</th>
-                <th className="py-2.5 px-3 text-right">Total Signups</th>
-                <th className="py-2.5 px-3 text-right">Active Paying</th>
-                <th className="py-2.5 px-3 text-right">Paid Conv %</th>
-                <th className="py-2.5 px-3 text-right">Active MRR</th>
-                <th className="py-2.5 pl-3 text-right">
-                  Lifetime Cash Collected
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/8">
-              {analytics.attributionRows.map((row) => (
-                <tr key={row.key} className="hover:bg-white/4">
-                  <td className="py-2.5 pr-4">
-                    <span
-                      className={`inline-flex items-center rounded-lg border px-2.5 py-1 font-semibold ${row.tagClass}`}
-                    >
-                      {row.label}
-                    </span>
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono text-slate-300 tabular-nums">
-                    {row.totalSignups}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono font-bold text-white tabular-nums">
-                    {row.activePaying}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono text-[#2DD4BF] font-bold tabular-nums">
-                    {row.paidConvPct.toFixed(1)}%
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono font-extrabold text-white tabular-nums">
-                    {fmtUsd(row.mrrUsd)}/mo
-                  </td>
-                  <td className="py-2.5 pl-3 text-right font-mono font-bold text-emerald-300 tabular-nums">
-                    {fmtUsd(row.lifetimeCashUsd)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* =========================================================
-          ZONE 4: MEMBER DIRECTORY CARDS (USAGE, MONEY & FOOTPRINT)
-          ========================================================= */}
-      <div className="space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div>
-            <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
-              Member Cards · Window:{" "}
-              {TIME_WINDOWS.find((w) => w.key === timeWindow)?.label}
-            </div>
-            <h2 className="text-lg font-extrabold text-white">
-              Individual Member Spend, Blitzes, Dials, Minutes &amp; Client
-              Cells ({filteredMembers.length})
-            </h2>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search name, email, company, source..."
-                className="w-64 rounded-xl border border-white/12 bg-[#11151A] pl-8 pr-3 py-2 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF]"
-              />
-            </div>
-
-            <div className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#11151A] px-2.5 py-1.5 text-xs">
-              <Filter className="w-3.5 h-3.5 text-[#2DD4BF]" />
-              <select
-                value={sortBy}
-                onChange={(e) =>
-                  setSortBy(
-                    e.target.value as
-                      | "revenue"
-                      | "blitz"
-                      | "dials"
-                      | "cells"
-                      | "newest"
-                  )
-                }
-                className="bg-transparent text-white font-semibold outline-none cursor-pointer"
-              >
-                <option value="revenue" className="bg-[#11151A]">
-                  Sort: Highest Revenue &amp; Spend
-                </option>
-                <option value="blitz" className="bg-[#11151A]">
-                  Sort: Most 6-Ch Blitzes Run
-                </option>
-                <option value="dials" className="bg-[#11151A]">
-                  Sort: Most Outbound Dials
-                </option>
-                <option value="cells" className="bg-[#11151A]">
-                  Sort: Most Client Cells Underneath
-                </option>
-                <option value="newest" className="bg-[#11151A]">
-                  Sort: Newest Signups
-                </option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              { key: "all", label: `All (${members.length})` },
-              {
-                key: "agency",
-                label: `Agency $1,997 (${analytics.tierCounts.agency.count})`,
-              },
-              {
-                key: "scale",
-                label: `Scale $997 (${analytics.tierCounts.scale.count})`,
-              },
-              {
-                key: "growth",
-                label: `Growth $697 (${analytics.tierCounts.growth.count})`,
-              },
-              {
-                key: "lifetime",
-                label: `Lifetime (${analytics.tierCounts.lifetime.count})`,
-              },
-              {
-                key: "free",
-                label: `Free Sandbox (${analytics.tierCounts.free.count})`,
-              },
-              { key: "top_spenders", label: "Heavy Wallet Spenders" },
-              {
-                key: "churn_risk",
-                label: `Churn Risk · 0 Activity 7D (${analytics.churnRiskCount})`,
-              },
-              {
-                key: "past_due",
-                label: `Failed Recharge / Past Due (${analytics.failedRechargesCount})`,
-              },
-            ] as const
-          ).map((pill) => {
-            const active = tierFilter === pill.key;
-            return (
-              <button
-                key={pill.key}
-                type="button"
-                onClick={() => setTierFilter(pill.key)}
-                className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
-                  active
-                    ? "bg-[#2DD4BF] text-[#0B0D10]"
-                    : "border border-white/10 bg-[#11151A] text-slate-300 hover:border-[#2DD4BF]/40"
-                }`}
-              >
-                {pill.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {isRefreshing && members.length === 0 ? (
-          <div className="rounded-2xl border border-white/10 bg-[#11151A] p-10 flex items-center justify-center gap-2.5 font-mono text-xs text-slate-300">
-            <Loader2 className="w-4 h-4 animate-spin text-[#2DD4BF]" />
-            <span>Loading live member directory from Supabase...</span>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {filteredMembers.map((member) => {
-              const w = member.windows[timeWindow];
-              const plan = PLAN_CONFIG[member.tier];
-              const sourceMeta = SIGNUP_CHANNEL_META[member.signupSource];
-              const totalWalletSpentWin =
-                w.zoeSpendUsd + w.verificationSpendUsd + w.twilioSpendUsd;
-              const totalWholesaleWin =
-                w.zoeWholesaleUsd +
-                w.verificationWholesaleUsd +
-                w.twilioWholesaleUsd;
-              const memberProfitWin =
-                w.subscriptionPaidUsd +
-                totalWalletSpentWin -
-                totalWholesaleWin -
-                (w.subscriptionPaidUsd + w.walletLoadedUsd) * 0.029;
-              const connectRatePct =
-                w.outboundDials > 0
-                  ? ((w.liveConnects / w.outboundDials) * 100).toFixed(1)
-                  : "0.0";
-              const isGrantBusy = busyAction === `grant-${member.id}`;
-
-              return (
-                <div
-                  key={member.id}
-                  className={`rounded-2xl border bg-[#11151A] p-5 space-y-4 transition-colors ${
-                    member.usagePaused
-                      ? "border-rose-500/40 opacity-85"
-                      : member.autoRechargeFailed ||
-                          member.billingStatus === "past_due"
-                        ? "border-rose-500/45"
-                        : member.daysInactive >= 7 && member.tier !== "free"
-                          ? "border-amber-400/40"
-                          : "border-white/10 hover:border-[#2DD4BF]/40"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-[#0B0D10] border border-white/12 flex items-center justify-center font-mono text-xs font-extrabold text-[#2DD4BF] shrink-0 uppercase">
-                        {member.name
-                          .trim()
-                          .split(" ")
-                          .map((n) => n[0])
-                          .join("")
-                          .slice(0, 2) || "VC"}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-extrabold text-white truncate">
-                            {member.company}
-                          </h3>
-                          <span
-                            className={`rounded-lg px-2 py-0.5 font-mono text-[10px] font-bold ${plan.badgeClass}`}
-                          >
-                            {plan.shortLabel}
-                          </span>
-                          {member.usagePaused && (
-                            <span className="rounded-lg bg-rose-500/20 border border-rose-500/40 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-300">
-                              USAGE PAUSED
-                            </span>
-                          )}
-                          {member.autoRechargeFailed && (
-                            <span className="rounded-lg bg-rose-500/20 border border-rose-500/40 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-300">
-                              RECHARGE FAILED
-                            </span>
-                          )}
-                          {member.daysInactive >= 7 &&
-                            member.tier !== "free" && (
-                              <span className="rounded-lg bg-amber-400/15 border border-amber-400/40 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
-                                IDLE {member.daysInactive}D
-                              </span>
-                            )}
-                        </div>
-
-                        <div className="text-xs text-slate-400 truncate mt-0.5">
-                          {member.name.trim()} ·{" "}
-                          <span className="font-mono text-slate-300">
-                            {member.email}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]">
-                          <span
-                            className={`rounded-md border px-2 py-0.5 font-semibold ${sourceMeta.tagClass}`}
-                          >
-                            Via: {sourceMeta.label}
-                          </span>
-                          <span className="font-mono text-slate-500">
-                            Joined {member.joinedAt} · Active{" "}
-                            {member.lastActiveLabel}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-4 gap-2 rounded-xl border border-white/8 bg-[#0B0D10] p-3 font-mono">
-                    <div>
-                      <div className="text-[10px] text-slate-400 uppercase">
-                        Client Cells
-                      </div>
-                      <div className="text-sm font-extrabold text-[#2DD4BF] tabular-nums">
-                        {member.clientCellsCount}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-400 uppercase">
-                        Rep Seats
-                      </div>
-                      <div className="text-sm font-extrabold text-white tabular-nums">
-                        {member.repSeatsCount}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-400 uppercase">
-                        Leads Stored
-                      </div>
-                      <div className="text-sm font-extrabold text-white tabular-nums">
-                        {fmtNum(member.totalLeadsStored)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-400 uppercase">
-                        Twilio Lines
-                      </div>
-                      <div className="text-sm font-extrabold text-white tabular-nums">
-                        {member.rentedNumbersCount}
-                        {member.atRiskNumbersCount > 0 && (
-                          <span className="text-[10px] text-amber-300 ml-1">
-                            ({member.atRiskNumbersCount} risk)
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-3.5 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-1.5">
-                        <Wallet className="w-3.5 h-3.5 text-[#2DD4BF]" />
-                        <span className="font-bold text-white">
-                          Wallet Balance:{" "}
-                          <span className="font-mono text-[#2DD4BF]">
-                            {fmtUsd(member.walletBalanceUsd, 2)}
-                          </span>
-                        </span>
-                        <span className="font-mono text-[10px] text-slate-400">
-                          (
-                          {member.autoRechargeEnabled
-                            ? `Auto +$${member.autoRechargeAmountUsd} ON`
-                            : "Auto-Recharge OFF"}
-                          )
-                        </span>
-                      </div>
-
-                      <span className="font-mono text-[11px] font-bold text-emerald-300">
-                        Net Margin ({timeWindow}): +{fmtUsd(memberProfitWin, 0)}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1 border-t border-white/8 font-mono text-[11px]">
-                      <div>
-                        <div className="text-[9px] text-slate-400 uppercase">
-                          Lifetime Sub
-                        </div>
-                        <div className="font-bold text-white">
-                          {fmtUsd(
-                            member.windows.lifetime.subscriptionPaidUsd +
-                              member.lifetimeLicensePaidUsd
-                          )}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[9px] text-slate-400 uppercase">
-                          Loaded ({timeWindow})
-                        </div>
-                        <div className="font-bold text-white">
-                          {fmtUsd(w.walletLoadedUsd, 0)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[9px] text-slate-400 uppercase">
-                          AI Zoe $
-                        </div>
-                        <div className="font-bold text-[#2DD4BF]">
-                          {fmtUsd(w.zoeSpendUsd, 2)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[9px] text-slate-400 uppercase">
-                          Phone Verif $
-                        </div>
-                        <div className="font-bold text-sky-300">
-                          {fmtUsd(w.verificationSpendUsd, 2)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[9px] text-slate-400 uppercase">
-                          Dialer/Lines $
-                        </div>
-                        <div className="font-bold text-indigo-300">
-                          {fmtUsd(w.twilioSpendUsd, 2)}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                    <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-2.5 space-y-1">
-                      <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
-                        <span>6-CH BLITZES</span>
-                        <Zap className="w-3 h-3 text-[#2DD4BF]" />
-                      </div>
-                      <div className="font-mono text-base font-extrabold text-white tabular-nums">
-                        {fmtNum(w.blitzTotal)}
-                      </div>
-                      <div className="font-mono text-[10px] text-slate-400">
-                        {fmtNum(w.cookerRuns)} AI Cooker runs
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-2.5 space-y-1">
-                      <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
-                        <span>DIALS MADE</span>
-                        <Phone className="w-3 h-3 text-indigo-300" />
-                      </div>
-                      <div className="font-mono text-base font-extrabold text-white tabular-nums">
-                        {fmtNum(w.outboundDials)}
-                      </div>
-                      <div className="font-mono text-[10px] text-slate-400">
-                        {fmtNum(w.outboundMinutes)}m · {connectRatePct}% conn
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-2.5 space-y-1">
-                      <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
-                        <span>AI ZOE MINS</span>
-                        <Bot className="w-3 h-3 text-[#2DD4BF]" />
-                      </div>
-                      <div className="font-mono text-base font-extrabold text-white tabular-nums">
-                        {fmtNum(w.zoeMinutes)}m
-                      </div>
-                      <div className="font-mono text-[10px] text-emerald-300">
-                        {w.zoeCalls} calls · {w.meetingsBooked} booked
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-2.5 space-y-1">
-                      <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
-                        <span>PHONE VERIF</span>
-                        <ShieldCheck className="w-3 h-3 text-sky-300" />
-                      </div>
-                      <div className="font-mono text-base font-extrabold text-white tabular-nums">
-                        {fmtNum(w.verificationsPaid + w.verificationsCached)}
-                      </div>
-                      <div className="font-mono text-[10px] text-[#2DD4BF]">
-                        {fmtNum(w.verificationsCached)} free $0 cache
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div className="flex flex-wrap items-center gap-1 font-mono text-[10px] text-slate-400">
-                      <span className="rounded-md bg-[#0B0D10] border border-white/8 px-2 py-0.5">
-                        SMS {fmtNum(w.blitzByChannel.sms)}
-                      </span>
-                      <span className="rounded-md bg-[#0B0D10] border border-white/8 px-2 py-0.5">
-                        IG {fmtNum(w.blitzByChannel.instagram)}
-                      </span>
-                      <span className="rounded-md bg-[#0B0D10] border border-white/8 px-2 py-0.5">
-                        WA {fmtNum(w.blitzByChannel.whatsapp)}
-                      </span>
-                      <span className="rounded-md bg-[#0B0D10] border border-white/8 px-2 py-0.5">
-                        FB {fmtNum(w.blitzByChannel.facebook)}
-                      </span>
-                      <span className="rounded-md bg-[#0B0D10] border border-white/8 px-2 py-0.5">
-                        TT {fmtNum(w.blitzByChannel.tiktok)}
-                      </span>
-                      <span className="rounded-md bg-[#0B0D10] border border-white/8 px-2 py-0.5">
-                        Email {fmtNum(w.blitzByChannel.email)}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={isGrantBusy}
-                        onClick={() =>
-                          void handleGrantWalletCredit(member.id, 25)
-                        }
-                        title="Grant +$25 bonus wallet credit"
-                        className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-[#0B0D10] hover:border-[#2DD4BF]/40 disabled:opacity-50 px-2.5 py-1.5 font-mono text-[11px] font-bold text-slate-200 cursor-pointer"
-                      >
-                        {isGrantBusy ? (
-                          <Loader2 className="w-3 h-3 animate-spin text-[#2DD4BF]" />
-                        ) : (
-                          <Gift className="w-3 h-3 text-[#2DD4BF]" />
-                        )}
-                        <span>+$25</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => openMemberDrawer(member)}
-                        className="inline-flex items-center gap-1 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] px-3 py-1.5 text-xs font-extrabold text-[#0B0D10] cursor-pointer"
-                      >
-                        <span>Full Drilldown</span>
-                        <ArrowUpRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+        </>
+      )}
 
       {/* =========================================================
           SLIDE-OVER MEMBER "GOD-MODE" DRILLDOWN DRAWER
@@ -3338,7 +4058,8 @@ export default function FounderHqPage() {
 
               <div className="space-y-1.5">
                 <label className="block font-mono text-[10px] uppercase text-slate-400">
-                  Instant Plan Tier Override (Persists to Supabase &amp; Recalculates MRR)
+                  Instant Plan Tier Override (Persists to Supabase &amp;
+                  Recalculates MRR)
                 </label>
                 <div className="flex flex-wrap gap-1.5">
                   {(

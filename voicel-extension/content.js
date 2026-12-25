@@ -1,9 +1,9 @@
-// Voicel Lead Extractor — Multi-Platform Content Engine & Shadow-DOM UI (Update 3 of 3)
+// Voicel Lead Extractor — Multi-Platform Content Engine & Shadow-DOM UI (Update 3 of 3 + AI Chloe Auto-Scrape Bridge)
 // Features:
 // - Google Maps 2-Phase Zero-Scroll Bulk Engine (150 / 300 / 500+ target pills, multi-zone /search?tbm=map harvester)
 // - 8-Worker Parallel Website Enricher Pool (Emails + fallback Phones + IG, FB, TT, LI, X, YT, WA)
 // - Instagram, TikTok, Facebook Pages/Places & Google Turbo X-Ray Bulk Extractors
-// - Silent Voicel Session Sync & Live Workspace Bridge (voicel.xyz + localhost:3000)
+// - Silent Voicel Session Sync, Live Workspace Bridge & Hands-Free AI Chloe Auto-Scrape Trigger (voicel.xyz + localhost:3000)
 
 (() => {
   if (window.__VOICEL_EXTRACTOR_MOUNTED__) return;
@@ -16,7 +16,7 @@
     (HOST === "localhost" && window.location.port === "3000");
 
   // ============================================================================
-  // 1. SILENT VOICEL APP BRIDGE (voicel.xyz & localhost:3000)
+  // 1. SILENT VOICEL APP BRIDGE + AI CHLOE AUTO-SCRAPE LISTENER (voicel.xyz & localhost:3000)
   // ============================================================================
   if (IS_VOICEL_APP) {
     const syncAuthToExtension = () => {
@@ -47,6 +47,45 @@
 
     syncAuthToExtension();
     window.addEventListener("focus", syncAuthToExtension);
+
+    // Optional AI Chloe Hands-Free Auto-Scrape Bridge
+    window.addEventListener("message", (event) => {
+      if (event.source !== window || !event.data) return;
+      const msg = event.data;
+      if (msg.source !== "voicel-chloe-auto-scrape") return;
+
+      window.postMessage(
+        { source: "voicel-chloe-extension-ack", missionId: msg.missionId },
+        "*"
+      );
+
+      if (msg.workspaceId) {
+        chrome.runtime
+          .sendMessage({
+            type: "VOICEL_SAVE_SETTINGS",
+            selectedWorkspaceId: msg.workspaceId,
+          })
+          .catch(() => {});
+      }
+
+      const firstQuery =
+        Array.isArray(msg.queries) && msg.queries[0]
+          ? `${msg.queries[0]} ${msg.city || ""}`.trim()
+          : "";
+
+      if (firstQuery) {
+        const autoParams = new URLSearchParams({
+          voicel_auto: "1",
+          voicel_target: String(msg.targetMax || 300),
+          voicel_ws: String(msg.workspaceId || "house"),
+          voicel_list: String(msg.listName || `${firstQuery} · Chloe`),
+        });
+        const mapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(
+          firstQuery
+        )}?${autoParams.toString()}`;
+        window.open(mapsUrl, "_blank", "noopener,noreferrer");
+      }
+    });
 
     chrome.runtime.onMessage.addListener((msg) => {
       if (!msg || msg.type !== "VOICEL_BRIDGE_PROSPECTS_IMPORTED") return;
@@ -122,6 +161,17 @@
 
           parsedStore.allProspects = [...mappedForLocal, ...existing];
           window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsedStore));
+
+          // Notify active Voicel tab (including AI Chloe mission runner) of incoming batch
+          window.postMessage(
+            {
+              source: "voicel-extension-leads-imported",
+              count: mappedForLocal.length,
+              listName: payload.listName || "Extension Import",
+              workspaceId: activeWs,
+            },
+            "*"
+          );
         } catch {
           // Ignore localStorage parse error
         }
@@ -211,6 +261,7 @@
     theme: "dark",
     minimized: false,
     isRunning: false,
+    autoImportOnComplete: false,
     phase: "idle", // idle | harvesting | enriching | done
     targetMax: 300, // 150 | 300 | 550 (displayed as 150 / 300 / 500+)
     harvestProgressPct: 0,
@@ -616,6 +667,22 @@
     }
   }
 
+  function finalizeCompletedRun() {
+    state.phase = "done";
+    state.isRunning = false;
+    state.harvestProgressPct = 100;
+    const m = computeMetrics();
+    state.statusText = `Complete · ${m.total} leads (${m.phones} phones, ${m.emails} emails, ${m.socials} w/ socials).`;
+    persistQueueDebounced();
+
+    if (state.autoImportOnComplete && state.leadsMap.size > 0) {
+      state.autoImportOnComplete = false;
+      setTimeout(() => {
+        pushDirectlyToVoicel();
+      }, 450);
+    }
+  }
+
   async function runSingleEnrichWorker(job) {
     state.activeWorkers += 1;
     scheduleRender();
@@ -661,12 +728,7 @@
 
       if (state.phase === "enriching") {
         if (enrichPendingQueue.length === 0 && state.activeWorkers === 0) {
-          state.phase = "done";
-          state.isRunning = false;
-          state.harvestProgressPct = 100;
-          const m = computeMetrics();
-          state.statusText = `Complete · ${m.total} leads (${m.phones} phones, ${m.emails} emails, ${m.socials} w/ socials).`;
-          persistQueueDebounced();
+          finalizeCompletedRun();
         } else {
           state.statusText = `Phase 2 · Enriching websites (${state.enrichCompleted}/${state.enrichTotalQueued}) · ${state.activeWorkers}x parallel`;
         }
@@ -1429,12 +1491,7 @@
       pumpEnrichWorkers();
       scheduleRender();
     } else {
-      state.phase = "done";
-      state.isRunning = false;
-      state.harvestProgressPct = 100;
-      const m = computeMetrics();
-      state.statusText = `Complete · ${m.total} leads (${m.phones} phones, ${m.emails} emails, ${m.socials} socials).`;
-      persistQueueDebounced();
+      finalizeCompletedRun();
       scheduleRender();
     }
   }
@@ -2139,9 +2196,8 @@
           pumpEnrichWorkers();
           scheduleRender();
         } else {
-          stopExtraction(
-            `Completed scan · ${state.leadsMap.size} leads ready for Voicel.`
-          );
+          finalizeCompletedRun();
+          renderUI();
         }
         return;
       }
@@ -2159,6 +2215,7 @@
 
   function stopExtraction(customStatus) {
     state.isRunning = false;
+    state.autoImportOnComplete = false;
     state.phase = "idle";
     runAbortToken += 1;
     if (loopTimer) {
@@ -2175,6 +2232,7 @@
   function clearQueue() {
     runAbortToken += 1;
     state.isRunning = false;
+    state.autoImportOnComplete = false;
     state.phase = "idle";
     state.harvestProgressPct = 0;
     if (loopTimer) {
@@ -3441,7 +3499,7 @@
   }
 
   // ============================================================================
-  // 10. INITIAL HYDRATION, POPUP STORAGE SYNC & SPA URL WATCHER
+  // 10. INITIAL HYDRATION, POPUP STORAGE SYNC, AUTO-TRIGGER & SPA URL WATCHER
   // ============================================================================
   async function bootstrap() {
     try {
@@ -3476,7 +3534,25 @@
       // Use defaults if background worker is waking up
     }
 
-    state.listName = inferSuggestedListName();
+    const bootUrl = new URL(window.location.href);
+    const isChloeAutoRun = bootUrl.searchParams.get("voicel_auto") === "1";
+    const autoTarget = Number(bootUrl.searchParams.get("voicel_target"));
+    const autoWs = bootUrl.searchParams.get("voicel_ws");
+    const autoList = bootUrl.searchParams.get("voicel_list");
+
+    if (autoTarget && [150, 300, 550].includes(autoTarget)) {
+      state.targetMax = autoTarget;
+    }
+    if (autoWs) {
+      state.selectedWorkspaceId = autoWs;
+    }
+    if (autoList) {
+      state.listName = autoList;
+      state.listNameTouched = true;
+    } else {
+      state.listName = inferSuggestedListName();
+    }
+
     renderUI();
 
     chrome.runtime
@@ -3491,12 +3567,27 @@
           ) {
             state.workspaces = session.voicelWorkspaces;
           }
-          state.selectedWorkspaceId =
-            session.selectedWorkspaceId || state.selectedWorkspaceId;
+          if (!autoWs) {
+            state.selectedWorkspaceId =
+              session.selectedWorkspaceId || state.selectedWorkspaceId;
+          }
           scheduleRender();
         }
       })
       .catch(() => {});
+
+    // Hands-free AI Chloe Auto-Start & Auto-Import once Google Maps hydrates
+    if (isChloeAutoRun && state.platform === "google_maps") {
+      state.autoImportOnComplete = true;
+      state.leadsMap.clear();
+      state.featureIdIndex.clear();
+      state.phoneIndex.clear();
+      state.statusText = "AI Chloe Mission active · starting zero-scroll harvest...";
+      renderUI();
+      setTimeout(() => {
+        if (!state.isRunning) startExtraction();
+      }, 1800);
+    }
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {

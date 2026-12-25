@@ -69,9 +69,169 @@ export interface CsvMappingPreview {
 
 export interface ImportSummaryResult {
   importedCount: number;
+  totalRowsSubmitted: number;
+  duplicatesRemovedCount: number;
+  duplicatesMergedIntoExisting: number;
+  intraCsvDuplicatesCollapsed: number;
+  estimatedVerifySavedUsd: number;
   listName: string;
+  workspaceName: string;
   channelCounts: Record<string, number>;
   createdChannelLists: string[];
+  importedIds: string[];
+}
+
+export interface DuplicateScanPreview {
+  duplicateCount: number;
+  affectedGroups: number;
+  duplicateIds: string[];
+  unverifiedDuplicatesCount: number;
+  estimatedVerifySavingsUsd: number;
+  sampleDuplicates: Array<{
+    company: string;
+    reason: string;
+    copies: number;
+  }>;
+}
+
+export interface DuplicateCleanupResult {
+  removedCount: number;
+  mergedGroupsCount: number;
+  enrichedFieldsCount: number;
+  estimatedVerifySavingsUsd: number;
+  workspaceName: string;
+  listScope: string;
+}
+
+export interface StickyVaultReceipt {
+  id: string;
+  kind: "import" | "dedupe" | "verify" | "chloe";
+  title: string;
+  subtitle: string;
+  createdAtLabel: string;
+  workspaceName: string;
+  listName?: string;
+  importedCount?: number;
+  totalRowsSubmitted?: number;
+  duplicatesRemovedCount?: number;
+  mergedFieldsCount?: number;
+  estimatedSavedUsd?: number;
+  channelCounts?: Record<string, number>;
+  importedIds?: string[];
+  customBatchNote?: string;
+}
+
+export interface ScrapePlannerState {
+  targetTotalLeads: number;
+  targetDays: number;
+  activeCity: string;
+  completedQueryKeys: string[];
+  customQueries: string[];
+  dailyNotes: string;
+  updatedAtLabel: string;
+}
+
+export type AppNotificationKind =
+  | "import"
+  | "dedupe"
+  | "verify"
+  | "zoe"
+  | "ticket"
+  | "message"
+  | "broadcast"
+  | "chloe"
+  | "system";
+
+export interface AppNotification {
+  id: string;
+  kind: AppNotificationKind;
+  title: string;
+  body: string;
+  badge?: string;
+  href?: string;
+  workspaceId?: string;
+  createdAt: string;
+  read: boolean;
+}
+
+export type SupportTicketStatus = "Open" | "In Progress" | "Closed";
+export type SupportTicketPriority = "Normal" | "High" | "Urgent";
+export type SupportTicketCategory =
+  | "Setup & Onboarding"
+  | "Dialer & Numbers"
+  | "AI Zoe / Blitz"
+  | "Scraping & Leads"
+  | "Billing & Founding 25"
+  | "Custom Build (Sivectra)";
+
+export interface SupportTicketReply {
+  id: string;
+  authorName: string;
+  authorEmail: string;
+  authorRole: "client" | "founder";
+  body: string;
+  createdAt: string;
+}
+
+export interface SupportTicket {
+  id: string;
+  ticketNumber: string;
+  workspaceId: string;
+  workspaceName: string;
+  clientName: string;
+  clientEmail: string;
+  subject: string;
+  category: SupportTicketCategory;
+  priority: SupportTicketPriority;
+  status: SupportTicketStatus;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+  closedAt?: string;
+  replies: SupportTicketReply[];
+}
+
+export interface DirectThreadMessage {
+  id: string;
+  workspaceId: string;
+  workspaceName: string;
+  senderName: string;
+  senderEmail: string;
+  senderRole: "client" | "founder";
+  recipientEmail: string;
+  body: string;
+  createdAt: string;
+  read: boolean;
+}
+
+export type ChloeMissionStatus =
+  | "scheduled"
+  | "running"
+  | "completed"
+  | "failed";
+
+export interface ChloeScheduledMission {
+  id: string;
+  title: string;
+  promptSummary: string;
+  targetWorkspaceId: string;
+  targetWorkspaceName: string;
+  targetListName?: string;
+  scheduledForIso: string;
+  repeatDaily?: boolean;
+  status: ChloeMissionStatus;
+  nucleusPatch?: Partial<OfferNucleus>;
+  scrapeConfig?: {
+    city: string;
+    queries: string[];
+    maxLeadsPerQuery: number;
+    pushViaExtension: boolean;
+  };
+  runDedupe: boolean;
+  verifyPhoneCap: number;
+  createdAt: string;
+  executedAt?: string;
+  logs: string[];
 }
 
 interface ProvisionNumbersInput {
@@ -122,12 +282,18 @@ interface PersistedWorkspaceState {
   wallet: UsageWallet;
   goals: WorkspaceGoals;
   bannerVisible: boolean;
+  scrapePlanner: ScrapePlannerState;
+  notifications: AppNotification[];
+  supportTickets: SupportTicket[];
+  directMessages: DirectThreadMessage[];
+  chloeMissions: ChloeScheduledMission[];
 }
 
 interface VoicelContextValue {
   isCloudSynced: boolean;
   isSyncingCloud: boolean;
   userEmail: string | null;
+  isFounderUser: boolean;
   refreshCloudWorkspace: () => Promise<void>;
 
   clientCells: ClientCell[];
@@ -136,6 +302,7 @@ interface VoicelContextValue {
   activeNucleus: OfferNucleus;
   switchCell: (cellId: string) => void;
   updateActiveNucleus: (patch: Partial<OfferNucleus>) => void;
+  updateCellNucleus: (cellId: string, patch: Partial<OfferNucleus>) => void;
   createClientCell: (input: {
     name: string;
     niche: string;
@@ -155,9 +322,7 @@ interface VoicelContextValue {
   campaigns: Campaign[];
   goals: WorkspaceGoals;
 
-  /** Live counts across every social & contact channel for Prospects filter pills */
   socialChannelCounts: Record<SocialChannelFilterKey, number>;
-  /** Master lists + auto-segmented channel sub-lists available for filtering & Blitz */
   availableLists: {
     masterLists: string[];
     channelSubLists: string[];
@@ -215,12 +380,88 @@ interface VoicelContextValue {
     csvText: string;
     listName: string;
     mapping?: Partial<LeadImportColumnMapping>;
+    workspaceId?: string;
+    autoDedupe?: boolean;
+    batchNote?: string;
   }) => ImportSummaryResult;
   importCsvText: (csvText: string, listName?: string) => number;
   verifyProspectsBatch: (options?: {
     ids?: string[];
     maxCount?: number;
+    listName?: string;
+    workspaceId?: string;
   }) => Promise<BatchVerifySummary>;
+
+  /** Pre-Verification Duplicate Scanner, Smart Merger & Sticky X Fail-Safe Receipt */
+  duplicateScanPreview: DuplicateScanPreview;
+  scanAndCleanDuplicates: (options?: {
+    workspaceId?: string;
+    listName?: string;
+  }) => DuplicateCleanupResult;
+  stickyVaultReceipt: StickyVaultReceipt | null;
+  dismissStickyVaultReceipt: () => void;
+  appendBatchNoteToReceiptLeads: (noteText: string) => void;
+
+  /** 40,000-Lead Master Scrape Planner & Daily Rep Scratchpad */
+  scrapePlanner: ScrapePlannerState;
+  updateScrapePlanner: (patch: Partial<ScrapePlannerState>) => void;
+  toggleScrapeQueryCompleted: (queryKey: string) => void;
+
+  /** Account Notifications, Direct Messaging & Client/Founder Support Tickets */
+  notifications: AppNotification[];
+  unreadNotificationsCount: number;
+  pushNotification: (
+    input: Omit<AppNotification, "id" | "createdAt" | "read">
+  ) => void;
+  markNotificationRead: (id: string) => void;
+  markAllNotificationsRead: () => void;
+  clearNotifications: () => void;
+
+  directMessages: DirectThreadMessage[];
+  unreadMessagesCount: number;
+  sendDirectMessage: (input: {
+    body: string;
+    recipientEmail?: string;
+    workspaceId?: string;
+    workspaceName?: string;
+    senderRole?: "client" | "founder";
+  }) => DirectThreadMessage | null;
+  markAllDirectMessagesRead: () => void;
+
+  supportTickets: SupportTicket[];
+  openTicketsCount: number;
+  createSupportTicket: (input: {
+    subject: string;
+    category: SupportTicketCategory;
+    priority: SupportTicketPriority;
+    description: string;
+  }) => SupportTicket;
+  replyToSupportTicket: (
+    ticketId: string,
+    body: string,
+    authorRole?: "client" | "founder"
+  ) => void;
+  updateSupportTicketStatus: (
+    ticketId: string,
+    status: SupportTicketStatus
+  ) => void;
+  sendFounderBroadcast: (input: {
+    title: string;
+    body: string;
+    badge?: string;
+  }) => void;
+
+  /** AI Chloe Autonomous Pipeline Executor & Scheduler */
+  chloeMissions: ChloeScheduledMission[];
+  scheduleChloeMission: (
+    input: Omit<ChloeScheduledMission, "id" | "createdAt" | "status" | "logs">
+  ) => ChloeScheduledMission;
+  updateChloeMission: (
+    id: string,
+    patch: Partial<ChloeScheduledMission>
+  ) => void;
+  deleteChloeMission: (id: string) => void;
+  executeChloeMissionNow: (missionId: string) => Promise<void>;
 
   pickOutboundNumber: (
     targetPhone: string,
@@ -314,6 +555,184 @@ function getProspectClientRef(p: Prospect): string | undefined {
   return (p as ProspectWithRef).clientRefId;
 }
 
+const FOUNDER_EMAILS = new Set([
+  "getvoicel@gmail.com",
+  "arnold@sivectra.com",
+  "arnold@voicel.xyz",
+]);
+
+const SHARED_SOCIAL_OR_DIR_HOSTS = new Set([
+  "facebook.com",
+  "fb.com",
+  "m.me",
+  "instagram.com",
+  "tiktok.com",
+  "linkedin.com",
+  "x.com",
+  "twitter.com",
+  "youtube.com",
+  "youtu.be",
+  "linktr.ee",
+  "beacons.ai",
+  "yelp.com",
+  "google.com",
+  "maps.google.com",
+  "sites.google.com",
+  "calendly.com",
+  "cal.com",
+  "square.site",
+  "bit.ly",
+]);
+
+const BUSINESS_INDICATOR_WORDS = new Set([
+  "agency",
+  "advertising",
+  "advisors",
+  "associates",
+  "auto",
+  "builders",
+  "branding",
+  "capital",
+  "center",
+  "clinic",
+  "cleaning",
+  "co",
+  "company",
+  "consulting",
+  "construction",
+  "contractor",
+  "contractors",
+  "corp",
+  "creative",
+  "dental",
+  "dentist",
+  "dentistry",
+  "design",
+  "digital",
+  "electric",
+  "enterprises",
+  "esthetic",
+  "esthetics",
+  "firm",
+  "group",
+  "heating",
+  "health",
+  "holdings",
+  "home",
+  "homes",
+  "hvac",
+  "inc",
+  "insurance",
+  "investments",
+  "kitchen",
+  "lab",
+  "labs",
+  "laser",
+  "law",
+  "lead",
+  "leads",
+  "llc",
+  "local",
+  "management",
+  "marketing",
+  "media",
+  "medical",
+  "medspa",
+  "mortgage",
+  "network",
+  "outdoor",
+  "partners",
+  "pest",
+  "plumbing",
+  "pool",
+  "pools",
+  "productions",
+  "properties",
+  "realty",
+  "remodeling",
+  "repair",
+  "restoration",
+  "roof",
+  "roofing",
+  "salon",
+  "seo",
+  "service",
+  "services",
+  "social",
+  "solar",
+  "solutions",
+  "spa",
+  "staffing",
+  "strategies",
+  "studio",
+  "studios",
+  "systems",
+  "team",
+  "tech",
+  "technologies",
+  "the",
+  "vision",
+  "water",
+  "web",
+  "wellness",
+]);
+
+const ACTION_VERBS = new Set([
+  "add",
+  "automate",
+  "book",
+  "build",
+  "call",
+  "capture",
+  "catch",
+  "close",
+  "connect",
+  "convert",
+  "create",
+  "cut",
+  "deliver",
+  "deploy",
+  "dial",
+  "double",
+  "drive",
+  "eliminate",
+  "equip",
+  "fill",
+  "fix",
+  "generate",
+  "get",
+  "give",
+  "grow",
+  "handle",
+  "have",
+  "help",
+  "increase",
+  "install",
+  "launch",
+  "lock",
+  "make",
+  "plug",
+  "power",
+  "protect",
+  "put",
+  "qualify",
+  "recover",
+  "replace",
+  "run",
+  "save",
+  "scale",
+  "schedule",
+  "send",
+  "set",
+  "spin",
+  "stop",
+  "triple",
+  "turn",
+]);
+
+const DEFAULT_BOILERPLATE_CTA =
+  "do mornings or afternoons work better for a quick 15-minute walkthrough?";
+
 const LEGACY_UNSCOPED_STORAGE_KEY = "voicel_v3_unicorn_workspace";
 const SCOPED_STORAGE_PREFIX = "voicel_v4_account_";
 
@@ -330,7 +749,6 @@ const CELL_PALETTE = [
   "#FB7185",
 ];
 
-// Embedded 3-second synthesized tone WAV data URL so demo recordings play cleanly even offline
 const DEMO_AUDIO_DATA_URL =
   "data:audio/wav;base64,UklGRlQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YTAAAAAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP//AAD//wAA";
 
@@ -339,11 +757,45 @@ const ZERO_WALLET: UsageWallet = {
   balanceUsd: 0,
 };
 
+const DEFAULT_SCRAPE_PLANNER: ScrapePlannerState = {
+  targetTotalLeads: 40000,
+  targetDays: 30,
+  activeCity: "Las Vegas, NV",
+  completedQueryKeys: [],
+  customQueries: [],
+  dailyNotes:
+    "Goal: 1,334 scraped leads/day (1 metro/day = 40,000 leads in 30 days).\n• Dedupe BEFORE verifying numbers ($0.004 cache guard).\n• Mobiles → Call + SMS + WhatsApp | Landlines → IG/FB DM + Email.",
+  updatedAtLabel: "Ready",
+};
+
+const WELCOME_NOTIFICATION: AppNotification = {
+  id: "notif-welcome-voicel",
+  kind: "system",
+  title: "Living Cell OS Active · Dedupe & Speed-to-Lead Ready",
+  body: "Pre-verify duplicate protection, 1-click Offer Nucleus playbooks, and 40k Master Scrape Planner are live in your workspace.",
+  badge: "System Ready",
+  href: "/prospects",
+  createdAt: "Today",
+  read: false,
+};
+
+const WELCOME_DIRECT_MESSAGE: DirectThreadMessage = {
+  id: "dm-welcome-founder",
+  workspaceId: "house",
+  workspaceName: "Voicel Support",
+  senderName: "Arnold · Founder (Voicel / Sivectra)",
+  senderEmail: "getvoicel@gmail.com",
+  senderRole: "founder",
+  recipientEmail: "member",
+  body: "Welcome inside Voicel! Message me directly right here anytime, or open a priority ticket if you want help dialing in your Offer Nucleus, local numbers, or custom Sivectra builds.",
+  createdAt: "Today",
+  read: false,
+};
+
 const CLEAN_HOUSE_CELLS: ClientCell[] = INITIAL_CLIENT_CELLS.filter(
   (c) => c.type === "house"
 );
 
-// Clean default state: 0 leads, 0 calls, $0.00 wallet, zero cross-account residue
 const DEFAULT_WORKSPACE_STATE: PersistedWorkspaceState = {
   clientCells:
     CLEAN_HOUSE_CELLS.length > 0 ? CLEAN_HOUSE_CELLS : INITIAL_CLIENT_CELLS,
@@ -359,6 +811,11 @@ const DEFAULT_WORKSPACE_STATE: PersistedWorkspaceState = {
   wallet: ZERO_WALLET,
   goals: INITIAL_GOALS,
   bannerVisible: true,
+  scrapePlanner: DEFAULT_SCRAPE_PLANNER,
+  notifications: [WELCOME_NOTIFICATION],
+  supportTickets: [],
+  directMessages: [WELCOME_DIRECT_MESSAGE],
+  chloeMissions: [],
 };
 
 function isUuid(val: string): boolean {
@@ -370,6 +827,373 @@ function isUuid(val: string): boolean {
 function normalizeDigits10(raw?: string | null): string {
   const digits = String(raw || "").replace(/\D/g, "");
   return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+function formatNowShort(): string {
+  return new Date().toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function cleanWebsiteDedupeKey(rawUrl?: string | null): string {
+  const val = String(rawUrl || "").trim().toLowerCase();
+  if (!val || val.length < 4) return "";
+  const stripped = val
+    .replace(/^https?:\/\//i, "")
+    .replace(/^www\./i, "")
+    .split(/[?#]/)[0]
+    .replace(/\/+$/, "");
+  if (!stripped || !stripped.includes(".")) return "";
+
+  const segments = stripped.split("/").filter(Boolean);
+  const host = segments[0] || "";
+  if (!host) return "";
+
+  if (SHARED_SOCIAL_OR_DIR_HOSTS.has(host)) {
+    return segments.length >= 2 ? `${host}/${segments[1]}` : "";
+  }
+  return host;
+}
+
+function cleanCompanyAddressDedupeKey(company?: string, address?: string): string {
+  const c = String(company || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  const a = String(address || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .slice(0, 18);
+  if (!c || c === "importedbusiness" || c === "importedlead" || c.length < 4) {
+    return "";
+  }
+  return a ? `${c}::${a}` : "";
+}
+
+function areProspectsDuplicates(a: Prospect, b: Prospect): {
+  isDup: boolean;
+  reason: string;
+} {
+  const phoneA = normalizeDigits10(a.phone);
+  const phoneB = normalizeDigits10(b.phone);
+  if (phoneA.length === 10 && phoneB.length === 10 && phoneA === phoneB) {
+    return { isDup: true, reason: `Same phone (${a.phone})` };
+  }
+
+  const emailA = (a.email || "").trim().toLowerCase();
+  const emailB = (b.email || "").trim().toLowerCase();
+  if (emailA && emailB && emailA.includes("@") && emailA === emailB) {
+    return { isDup: true, reason: `Same email (${emailA})` };
+  }
+
+  // Only match by domain when leads don't have two distinct valid phone numbers
+  const hasTwoDifferentPhones =
+    phoneA.length === 10 && phoneB.length === 10 && phoneA !== phoneB;
+
+  const webA = cleanWebsiteDedupeKey(a.website);
+  const webB = cleanWebsiteDedupeKey(b.website);
+  if (!hasTwoDifferentPhones && webA && webB && webA === webB) {
+    return { isDup: true, reason: `Same website (${webA})` };
+  }
+
+  if (!phoneA && !phoneB && !emailA && !emailB) {
+    const caA = cleanCompanyAddressDedupeKey(a.company, a.address);
+    const caB = cleanCompanyAddressDedupeKey(b.company, b.address);
+    if (caA && caB && caA === caB) {
+      return { isDup: true, reason: "Same business & address" };
+    }
+  }
+
+  return { isDup: false, reason: "" };
+}
+
+function mergeDuplicateIntoPrimary(primary: Prospect, dup: Prospect): {
+  merged: Prospect;
+  enrichedCount: number;
+} {
+  let enrichedCount = 0;
+  const next: Prospect = {
+    ...primary,
+    socials: { ...(primary.socials || {}) },
+    tags: [...(primary.tags || [])],
+  };
+
+  if (!next.phone && dup.phone) {
+    next.phone = dup.phone;
+    enrichedCount++;
+  }
+  if (
+    next.lineType === "unverified" &&
+    dup.lineType !== "unverified" &&
+    normalizeDigits10(next.phone) === normalizeDigits10(dup.phone)
+  ) {
+    next.lineType = dup.lineType;
+    next.smsEligible = dup.smsEligible;
+    next.carrier = dup.carrier || next.carrier;
+    next.validatedAt = dup.validatedAt || next.validatedAt;
+    enrichedCount++;
+  }
+  if (!next.email && dup.email) {
+    next.email = dup.email;
+    enrichedCount++;
+  }
+  if (!next.website && dup.website) {
+    next.website = dup.website;
+    enrichedCount++;
+  }
+  if (!next.address && dup.address) {
+    next.address = dup.address;
+    enrichedCount++;
+  }
+  if ((!next.reviewCount || next.reviewCount === 0) && dup.reviewCount) {
+    next.reviewCount = dup.reviewCount;
+  }
+
+  const primaryNameIsCompany =
+    !next.name ||
+    next.name === "(no name)" ||
+    next.name.toLowerCase() === next.company.toLowerCase();
+  const dupHasDistinctName =
+    Boolean(dup.name) &&
+    dup.name !== "(no name)" &&
+    dup.name.toLowerCase() !== dup.company.toLowerCase();
+
+  if (primaryNameIsCompany && dupHasDistinctName) {
+    next.name = dup.name;
+    enrichedCount++;
+  }
+
+  const socialKeys: (keyof ProspectSocials)[] = [
+    "instagram",
+    "facebook",
+    "tiktok",
+    "whatsapp",
+    "linkedin",
+    "x",
+    "youtube",
+  ];
+  const dupSocials = dup.socials || {};
+  for (const sk of socialKeys) {
+    if (!next.socials?.[sk] && dupSocials[sk]) {
+      next.socials = { ...(next.socials || {}), [sk]: dupSocials[sk] };
+      enrichedCount++;
+    }
+  }
+
+  for (const tag of dup.tags || []) {
+    if (tag && !next.tags.includes(tag)) {
+      next.tags.push(tag);
+    }
+  }
+
+  if (
+    dup.notes &&
+    dup.notes.trim() &&
+    !String(next.notes || "").includes(dup.notes.trim())
+  ) {
+    next.notes = next.notes
+      ? `${next.notes}\n${dup.notes.trim()}`
+      : dup.notes.trim();
+    enrichedCount++;
+  }
+
+  next.channelLists = buildAutoChannelLists(next.listName || "Default List", {
+    phone: next.phone,
+    email: next.email,
+    smsEligible: next.smsEligible,
+    lineType: next.lineType,
+    socials: next.socials,
+  });
+
+  return { merged: next, enrichedCount };
+}
+
+function scorePrimaryCandidate(p: Prospect): number {
+  let score = 0;
+  if (p.validatedAt || p.lineType !== "unverified") score += 50;
+  if (p.dials > 0 || (p.touchpoints?.length || 0) > 1) score += 35;
+  if (isUuid(p.id)) score += 20;
+  if (p.phone) score += 10;
+  if (p.email) score += 8;
+  if (p.website) score += 5;
+  score += Object.values(p.socials || {}).filter(Boolean).length * 4;
+  return score;
+}
+
+// ============================================================================
+// SMART MAPS IDENTITY & GRAMMAR CLEANER FOR INSTANT 0ms BLITZ PREVIEW
+// ============================================================================
+function titleCaseWord(w: string): string {
+  return w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : "";
+}
+
+function cleanRepNames(rawRep?: string): { first: string; full: string } {
+  const cleaned = String(rawRep || "Arnold")
+    .trim()
+    .replace(/\s+/g, " ");
+  if (!cleaned) return { first: "Arnold", full: "Arnold" };
+  const parts = cleaned.split(" ").map((p) =>
+    /^[a-z]+$/i.test(p) ? titleCaseWord(p) : p
+  );
+  return { first: parts[0] || "Arnold", full: parts.join(" ") };
+}
+
+function cleanSenderBrand(rawBrand?: string): string {
+  const stripped = String(rawBrand || "Voicel")
+    .replace(/\bhouse\s+view\b/gi, "")
+    .replace(/\bdefault\s+cell\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/[\s\-·|]+$/g, "")
+    .trim();
+  return stripped || "Voicel";
+}
+
+function extractCityFromAddress(address?: string): string {
+  const raw = String(address || "").trim();
+  if (!raw) return "";
+  const parts = raw
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  for (let i = 0; i < parts.length; i++) {
+    if (/^[A-Z]{2}(\s+\d{5}(-\d{4})?)?$/i.test(parts[i]) && i > 0) {
+      const cand = parts[i - 1].replace(/^\d+\s+/, "").trim();
+      if (cand && cand.length <= 28 && !/\d/.test(cand)) return cand;
+    }
+  }
+  return "";
+}
+
+function cleanConversationalCompany(rawTitle: string, city: string): string {
+  let s = String(rawTitle || "").trim();
+  if (!s || s === "(no name)" || s === "Imported Lead") return "your team";
+
+  const splitTag = s.split(/\s+(?:-|–|—|\||:)\s+/)[0]?.trim();
+  if (splitTag && splitTag.length >= 3) s = splitTag;
+
+  s = s
+    .replace(
+      /,?\s+\b(LLC|L\.L\.C\.|Inc\.?|Corp\.?|Corporation|Co\.?|Ltd\.?|PLLC)\b.*$/i,
+      ""
+    )
+    .trim();
+
+  const withoutInLoc = s
+    .replace(/\s+\bin\s+[A-Z][A-Za-z\s,]{2,25}$/i, "")
+    .trim();
+  if (withoutInLoc.length >= 3) s = withoutInLoc;
+
+  if (city) {
+    const escaped = city.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const strippedCity = s
+      .replace(
+        new RegExp(
+          `\\s+(?:north\\s+|south\\s+|east\\s+|west\\s+)?${escaped}$`,
+          "i"
+        ),
+        ""
+      )
+      .trim();
+    if (strippedCity.split(/\s+/).length >= 2) s = strippedCity;
+  }
+
+  if (s.split(/\s+/).length >= 3) {
+    const trimmed = s
+      .replace(
+        /\s+\b(Digital\s+Marketing|Outdoor\s+Advertising|Marketing\s+Firm(?:\s+Studio)?|Marketing\s+Agency|Advertising\s+Agency|Creative\s+Agency|Social\s+Media|SEO\s+Agency|SEO|Web\s+Design|Lead\s+Generation|Strategies|Solutions|Studio)\b$/i,
+        ""
+      )
+      .trim();
+    if (
+      trimmed.length >= 3 &&
+      !BUSINESS_INDICATOR_WORDS.has(trimmed.toLowerCase()) &&
+      trimmed.toLowerCase() !== "the"
+    ) {
+      s = trimmed;
+    }
+  }
+
+  return s.replace(/\s{2,}/g, " ").trim() || "your team";
+}
+
+function resolveProspectIdentityForCook(prospect: Prospect | null) {
+  const city = extractCityFromAddress(prospect?.address);
+  const rawCompany = String(
+    prospect?.company || prospect?.name || "your team"
+  ).trim();
+  const rawName = String(prospect?.name || "").trim();
+  const shortCompany = cleanConversationalCompany(rawCompany, city);
+
+  const byMatch = `${rawName} ${rawCompany}`.match(
+    /\b(?:by|with)\s+([A-Z][a-z]{2,11})\b/i
+  );
+  if (byMatch?.[1]) {
+    const cand = titleCaseWord(byMatch[1]);
+    if (!BUSINESS_INDICATOR_WORDS.has(cand.toLowerCase())) {
+      return { shortCompany, firstName: cand, hasHumanName: true, city };
+    }
+  }
+
+  if (
+    !rawName ||
+    rawName === "(no name)" ||
+    rawName.toLowerCase() === rawCompany.toLowerCase() ||
+    rawName.toLowerCase() === shortCompany.toLowerCase() ||
+    /[\d/&@|]/.test(rawName)
+  ) {
+    return { shortCompany, firstName: "", hasHumanName: false, city };
+  }
+
+  const tokens = rawName
+    .replace(/[^A-Za-z\s'-]/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (
+    tokens.length > 0 &&
+    tokens.length <= 3 &&
+    !tokens.some((t) => BUSINESS_INDICATOR_WORDS.has(t.toLowerCase())) &&
+    /^[A-Za-z]{2,14}$/.test(tokens[0])
+  ) {
+    return {
+      shortCompany,
+      firstName: titleCaseWord(tokens[0]),
+      hasHumanName: true,
+      city,
+    };
+  }
+
+  return { shortCompany, firstName: "", hasHumanName: false, city };
+}
+
+function normalizePhraseCasing(raw: string): string {
+  const trimmed = String(raw || "")
+    .trim()
+    .replace(/[.!?]+$/g, "");
+  if (!trimmed) return "";
+  const idx = trimmed.indexOf(" ");
+  const firstWord = idx > 0 ? trimmed.slice(0, idx) : trimmed;
+  const rest = idx > 0 ? trimmed.slice(idx) : "";
+  const keepFirstUpper =
+    /^(AI|SMS|DM|IG|FB|CRM|OS|B2B|ROI|SEO|PPC|HVAC|Q[1-4]|Zoe|Voicel|Sivectra)\b/.test(
+      firstWord
+    ) || /^[A-Z0-9]{2,}$/.test(firstWord);
+  const normFirst = keepFirstUpper
+    ? firstWord
+    : firstWord.charAt(0).toLowerCase() + firstWord.slice(1);
+  return `${normFirst}${rest}`
+    .replace(/\bai\b/g, "AI")
+    .replace(/\bzoe\b/gi, "Zoe")
+    .replace(/\bsms\b/gi, "SMS");
+}
+
+function formatWeOfferClause(rawOffer: string): string {
+  const clean = normalizePhraseCasing(rawOffer);
+  if (!clean) return "we have AI Zoe call every inbound lead in under 15 seconds";
+  if (/^we\s+/i.test(clean)) return `we ${clean.replace(/^we\s+/i, "")}`;
+  const firstToken = clean.split(/\s+/)[0]?.toLowerCase() || "";
+  return ACTION_VERBS.has(firstToken) ? `we ${clean}` : `we install ${clean}`;
 }
 
 async function getAccessToken(): Promise<string | null> {
@@ -408,7 +1232,7 @@ function mapDbNucleusToUi(
     ),
     ctaQuestion: String(
       n.ctaQuestion ||
-        "Do mornings or afternoons work better for a quick 15-minute walkthrough?"
+        "Want me to trigger a 12-second live AI Zoe test call to your cell?"
     ),
     brandTone: (
       ["Casual Peer", "Direct Executive", "High-Energy Closer"].includes(
@@ -926,7 +1750,6 @@ function readScopedWorkspace(userId: string | null): PersistedWorkspaceState {
         typeof parsed.activeCellId === "string"
           ? parsed.activeCellId
           : DEFAULT_WORKSPACE_STATE.activeCellId,
-      // Respect empty [] arrays so deleted leads NEVER reappear from fallback
       allProspects: Array.isArray(parsed.allProspects)
         ? parsed.allProspects
         : [],
@@ -968,6 +1791,22 @@ function readScopedWorkspace(userId: string | null): PersistedWorkspaceState {
         typeof parsed.bannerVisible === "boolean"
           ? parsed.bannerVisible
           : DEFAULT_WORKSPACE_STATE.bannerVisible,
+      scrapePlanner: parsed.scrapePlanner
+        ? { ...DEFAULT_SCRAPE_PLANNER, ...parsed.scrapePlanner }
+        : DEFAULT_SCRAPE_PLANNER,
+      notifications: Array.isArray(parsed.notifications)
+        ? parsed.notifications
+        : DEFAULT_WORKSPACE_STATE.notifications,
+      supportTickets: Array.isArray(parsed.supportTickets)
+        ? parsed.supportTickets
+        : [],
+      directMessages:
+        Array.isArray(parsed.directMessages) && parsed.directMessages.length > 0
+          ? parsed.directMessages
+          : DEFAULT_WORKSPACE_STATE.directMessages,
+      chloeMissions: Array.isArray(parsed.chloeMissions)
+        ? parsed.chloeMissions
+        : [],
     };
   } catch {
     return DEFAULT_WORKSPACE_STATE;
@@ -1023,7 +1862,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
   const currentUserIdRef = useRef<string | null>(null);
-  // Tracks leads currently being deleted so in-flight syncs or CSV uploads never resurrect them
   const pendingDeletedTokensRef = useRef<Set<string>>(new Set());
 
   const {
@@ -1040,6 +1878,11 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     wallet,
     goals,
     bannerVisible,
+    scrapePlanner,
+    notifications,
+    supportTickets,
+    directMessages,
+    chloeMissions,
   } = store;
 
   const [activeLeadDrawerId, setActiveLeadDrawerId] = useState<string | null>(
@@ -1058,6 +1901,15 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     useState<BatchVerifySummary | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  // Sticky Fail-Safe Receipt (NEVER auto-dismisses; only closes when user clicks X)
+  const [stickyVaultReceipt, setStickyVaultReceipt] =
+    useState<StickyVaultReceipt | null>(null);
+
+  const isFounderUser = useMemo(() => {
+    if (!userEmail) return false;
+    return FOUNDER_EMAILS.has(userEmail.trim().toLowerCase());
+  }, [userEmail]);
+
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
   }, []);
@@ -1067,6 +1919,48 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     const timer = setTimeout(() => setToastMessage(null), 3600);
     return () => clearTimeout(timer);
   }, [toastMessage]);
+
+  const pushNotification = useCallback(
+    (input: Omit<AppNotification, "id" | "createdAt" | "read">) => {
+      const item: AppNotification = {
+        ...input,
+        id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        createdAt: `Today · ${formatNowShort()}`,
+        read: false,
+      };
+      setStore((prev) => ({
+        ...prev,
+        notifications: [item, ...(prev.notifications || [])].slice(0, 120),
+      }));
+    },
+    []
+  );
+
+  const markNotificationRead = useCallback((id: string) => {
+    setStore((prev) => ({
+      ...prev,
+      notifications: (prev.notifications || []).map((n) =>
+        n.id === id ? { ...n, read: true } : n
+      ),
+    }));
+  }, []);
+
+  const markAllNotificationsRead = useCallback(() => {
+    setStore((prev) => ({
+      ...prev,
+      notifications: (prev.notifications || []).map((n) => ({
+        ...n,
+        read: true,
+      })),
+    }));
+  }, []);
+
+  const clearNotifications = useCallback(() => {
+    setStore((prev) => ({
+      ...prev,
+      notifications: [],
+    }));
+  }, []);
 
   // 1. Purge old shared cross-account localStorage key on boot
   useEffect(() => {
@@ -1081,8 +1975,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // 2. Authoritative Cloud Hydration from Supabase (/api/workspaces + /api/prospects + /api/calls)
-  // Strictly isolated by signed-in user ID, trusts empty [] arrays, and never auto-seeds demo leads.
+  // 2. Authoritative Cloud Hydration from Supabase
   const refreshCloudWorkspace = useCallback(async () => {
     const sb = getBrowserSupabase();
     if (!sb) return;
@@ -1103,7 +1996,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    // If switching between accounts, immediately isolate state before network resolves
     if (currentUserIdRef.current !== uid) {
       currentUserIdRef.current = uid;
       setCurrentUserId(uid);
@@ -1112,6 +2004,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       setActiveLeadDrawerId(null);
       setSelectedListFilter("All");
       setActiveDialerIndex(0);
+      setStickyVaultReceipt(null);
     }
 
     setIsSyncingCloud(true);
@@ -1135,7 +2028,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         }),
       ]);
 
-      // Abort if user signed out or switched accounts mid-request
       if (currentUserIdRef.current !== uid) return;
 
       if (!wsRes.ok) return;
@@ -1257,7 +2149,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           clientCells: mappedCells,
           activeCellId: keepActive,
-          // Always trust Supabase [] when GET /api/prospects succeeds
           allProspects: prOk ? cloudProspects : prev.allProspects,
           allCalls: callsOk ? cloudCalls : prev.allCalls,
           allPoolNumbers: remapWs(prev.allPoolNumbers),
@@ -1321,7 +2212,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
 
       if (session?.access_token && nextUid) {
         if (currentUserIdRef.current !== nextUid) {
-          // Account login or account switch: clear previous account's in-memory state immediately
           currentUserIdRef.current = nextUid;
           setCurrentUserId(nextUid);
           pendingDeletedTokensRef.current.clear();
@@ -1329,10 +2219,10 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           setActiveLeadDrawerId(null);
           setSelectedListFilter("All");
           setActiveDialerIndex(0);
+          setStickyVaultReceipt(null);
         }
         void refreshCloudWorkspace();
       } else {
-        // Signed out: completely wipe in-memory state so next user never sees anything
         currentUserIdRef.current = null;
         setCurrentUserId(null);
         pendingDeletedTokensRef.current.clear();
@@ -1342,6 +2232,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         setActiveLeadDrawerId(null);
         setSelectedListFilter("All");
         setActiveDialerIndex(0);
+        setStickyVaultReceipt(null);
       }
     });
 
@@ -1419,6 +2310,80 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     [allZoeLeads, activeCell.id]
   );
 
+  // ==========================================================================
+  // LIVE PRE-VERIFICATION DUPLICATE SCANNER PREVIEW (`duplicateScanPreview`)
+  // ==========================================================================
+  const duplicateScanPreview = useMemo<DuplicateScanPreview>(() => {
+    if (prospects.length < 2) {
+      return {
+        duplicateCount: 0,
+        affectedGroups: 0,
+        duplicateIds: [],
+        unverifiedDuplicatesCount: 0,
+        estimatedVerifySavingsUsd: 0,
+        sampleDuplicates: [],
+      };
+    }
+
+    const ordered = [...prospects].sort(
+      (a, b) => scorePrimaryCandidate(b) - scorePrimaryCandidate(a)
+    );
+
+    const keptPrimaries: Prospect[] = [];
+    const duplicateIds: string[] = [];
+    let unverifiedDups = 0;
+    const groupCounts = new Map<
+      string,
+      { company: string; reason: string; copies: number }
+    >();
+
+    for (const candidate of ordered) {
+      let matchedPrimary: Prospect | null = null;
+      let matchReason = "";
+
+      for (const prim of keptPrimaries) {
+        const check = areProspectsDuplicates(prim, candidate);
+        if (check.isDup) {
+          matchedPrimary = prim;
+          matchReason = check.reason;
+          break;
+        }
+      }
+
+      if (matchedPrimary) {
+        duplicateIds.push(candidate.id);
+        if (
+          candidate.phone &&
+          candidate.lineType === "unverified" &&
+          !candidate.validatedAt
+        ) {
+          unverifiedDups += 1;
+        }
+        const existingGroup = groupCounts.get(matchedPrimary.id);
+        if (existingGroup) {
+          existingGroup.copies += 1;
+        } else {
+          groupCounts.set(matchedPrimary.id, {
+            company: matchedPrimary.company || matchedPrimary.name,
+            reason: matchReason,
+            copies: 2,
+          });
+        }
+      } else {
+        keptPrimaries.push(candidate);
+      }
+    }
+
+    return {
+      duplicateCount: duplicateIds.length,
+      affectedGroups: groupCounts.size,
+      duplicateIds,
+      unverifiedDuplicatesCount: unverifiedDups,
+      estimatedVerifySavingsUsd: Number((unverifiedDups * 0.004).toFixed(3)),
+      sampleDuplicates: Array.from(groupCounts.values()).slice(0, 5),
+    };
+  }, [prospects]);
+
   const socialChannelCounts = useMemo<
     Record<SocialChannelFilterKey, number>
   >(() => {
@@ -1484,6 +2449,28 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     };
   }, [prospects]);
 
+  const unreadNotificationsCount = useMemo(
+    () => (notifications || []).filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  const unreadMessagesCount = useMemo(
+    () =>
+      (directMessages || []).filter(
+        (m) =>
+          !m.read &&
+          (isFounderUser
+            ? m.senderRole === "client"
+            : m.senderRole === "founder")
+      ).length,
+    [directMessages, isFounderUser]
+  );
+
+  const openTicketsCount = useMemo(
+    () => (supportTickets || []).filter((t) => t.status !== "Closed").length,
+    [supportTickets]
+  );
+
   const getProspectCallHistory = useCallback(
     (prospect: Prospect): CallRecord[] => {
       const targetDigits = normalizeDigits10(prospect.phone);
@@ -1530,18 +2517,21 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     [clientCells, showToast]
   );
 
-  const updateActiveNucleus = useCallback(
-    (patch: Partial<OfferNucleus>) => {
-      const mergedNucleus: OfferNucleus = { ...activeCell.nucleus, ...patch };
+  const updateCellNucleus = useCallback(
+    (cellId: string, patch: Partial<OfferNucleus>) => {
+      const targetCell =
+        clientCells.find((c) => c.id === cellId) || activeCell;
+      const mergedNucleus: OfferNucleus = { ...targetCell.nucleus, ...patch };
+
       setStore((prev) => ({
         ...prev,
         clientCells: prev.clientCells.map((c) =>
-          c.id === activeCell.id ? { ...c, nucleus: mergedNucleus } : c
+          c.id === targetCell.id ? { ...c, nucleus: mergedNucleus } : c
         ),
       }));
-      showToast(`Updated Offer Nucleus for ${activeCell.name}`);
+      showToast(`Updated Offer Nucleus for ${targetCell.name}`);
 
-      if (isUuid(activeCell.id)) {
+      if (isUuid(targetCell.id)) {
         void (async () => {
           const token = await getAccessToken();
           if (!token) return;
@@ -1552,20 +2542,30 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
               "Content-Type": "application/json",
             },
             body: JSON.stringify({
-              workspaceId: activeCell.id,
-              name: mergedNucleus.businessName || activeCell.name,
-              industry: mergedNucleus.niche || activeCell.niche,
+              workspaceId: targetCell.id,
+              name:
+                targetCell.type === "house"
+                  ? targetCell.name
+                  : mergedNucleus.businessName || targetCell.name,
+              industry: mergedNucleus.niche || targetCell.niche,
               nucleus: {
                 ...mapUiNucleusToDbPayload(mergedNucleus, goals.repName),
-                accentHex: activeCell.accentHex,
-                monthlyRetainerUsd: activeCell.monthlyRetainerUsd,
+                accentHex: targetCell.accentHex,
+                monthlyRetainerUsd: targetCell.monthlyRetainerUsd,
               },
             }),
           });
         })();
       }
     },
-    [activeCell, goals.repName, showToast]
+    [activeCell, clientCells, goals.repName, showToast]
+  );
+
+  const updateActiveNucleus = useCallback(
+    (patch: Partial<OfferNucleus>) => {
+      updateCellNucleus(activeCell.id, patch);
+    },
+    [activeCell.id, updateCellNucleus]
   );
 
   const createClientCell = useCallback(
@@ -1587,14 +2587,14 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           input.icpSummary?.trim() || "High-intent local service inquiries",
         coreOffer:
           input.coreOffer.trim() ||
-          "Free consultation + priority appointment slot",
+          "schedule a priority consultation slot right away",
         painPointSolved:
-          "Missed form inquiries and slow manual follow-up across channels",
-        proofPoint: "Top-rated local specialist with verified reviews",
+          "losing warm inquiries to slow manual callbacks across channels",
+        proofPoint: "Top-rated local specialist with verified 5-star reviews",
         bookingLink:
           input.bookingLink?.trim() || "https://cal.com/voicel/client",
         ctaQuestion:
-          "Do mornings or afternoons work better for a quick 10-minute slot?",
+          "Does tomorrow morning or afternoon work better for a quick 10-minute slot?",
         brandTone: "Casual Peer",
       };
 
@@ -1617,6 +2617,13 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         clientCells: [...prev.clientCells, created],
       }));
       showToast(`Created isolated Client Cell "${created.name}"`);
+      pushNotification({
+        kind: "system",
+        title: `Created Client Cell: ${created.name}`,
+        body: `Isolated Lead Vault, Offer Nucleus & AI Zoe webhook provisioned for ${created.name}.`,
+        badge: "New Cell",
+        href: "/agency",
+      });
 
       void (async () => {
         const token = await getAccessToken();
@@ -1663,7 +2670,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
 
       return created;
     },
-    [clientCells.length, goals.repName, showToast]
+    [clientCells.length, goals.repName, pushNotification, showToast]
   );
 
   const cloneClientCell = useCallback(
@@ -1750,10 +2757,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     (prospectId: string, text: string, channel = "Note") => {
       const clean = text.trim();
       if (!clean) return;
-      const stamp = new Date().toLocaleTimeString([], {
-        hour: "numeric",
-        minute: "2-digit",
-      });
+      const stamp = formatNowShort();
       const createdAt = `Today · ${stamp}`;
       const existing = allProspects.find((p) => p.id === prospectId);
       const nextTouch: ProspectTouchpoint = {
@@ -1823,10 +2827,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       label: string;
       destination?: string;
     }) => {
-      const stamp = new Date().toLocaleTimeString([], {
-        hour: "numeric",
-        minute: "2-digit",
-      });
+      const stamp = formatNowShort();
       const createdAt = `Today · ${stamp}`;
       const target = allProspects.find((p) => p.id === params.prospectId);
       const tp: ProspectTouchpoint = {
@@ -1894,10 +2895,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       prospectId: string,
       file: Omit<ProspectAttachment, "id" | "uploadedAt">
     ) => {
-      const stamp = new Date().toLocaleTimeString([], {
-        hour: "numeric",
-        minute: "2-digit",
-      });
+      const stamp = formatNowShort();
       setStore((prev) => ({
         ...prev,
         allProspects: prev.allProspects.map((p) => {
@@ -1926,7 +2924,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
-  // Real 25 MB Cloud Upload to Supabase Storage Bucket (lead-files)
   const uploadProspectFile = useCallback(
     async (prospectId: string, rawFile: File): Promise<boolean> => {
       if (rawFile.size > 25 * 1024 * 1024) {
@@ -1967,10 +2964,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
             uploadedAt: String(data.attachment.uploadedAt || "Just now"),
           };
 
-          const stamp = new Date().toLocaleTimeString([], {
-            hour: "numeric",
-            minute: "2-digit",
-          });
+          const stamp = formatNowShort();
 
           const fileTp: ProspectTouchpoint = {
             id: `tp-cf-${Date.now()}`,
@@ -2161,7 +3155,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
             const saved = data?.prospects?.[0];
             if (saved?.id) {
               const realUuid = String(saved.id);
-              // If user deleted this lead while POST was in flight, delete the cloud row immediately
               if (pendingDeletedTokensRef.current.has(tempId)) {
                 await fetch("/api/prospects", {
                   method: "DELETE",
@@ -2262,7 +3255,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
 
       const idSet = new Set(cleanIds);
 
-      // Collect both primary `id` and `clientRefId` for every deleted row
       const clientRefs: string[] = [];
       for (const p of allProspects) {
         if (idSet.has(p.id)) {
@@ -2276,7 +3268,6 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         pendingDeletedTokensRef.current.add(t);
       }
 
-      // Check whether this operation wipes 100% of leads in the active Living Cell
       const activeWsId = activeCell.id;
       const hadLeadsInActiveWs = allProspects.some(
         (p) => (p.workspaceId || "house") === activeWsId
@@ -2339,11 +3330,256 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           for (const t of allDeleteTokens) {
             pendingDeletedTokensRef.current.delete(t);
           }
-          showToast("Network error while deleting leads — please check connection");
+          showToast(
+            "Network error while deleting leads — please check connection"
+          );
         }
       })();
     },
     [activeCell.id, allProspects, refreshCloudWorkspace, showToast]
+  );
+
+  // ==========================================================================
+  // MANUAL 1-CLICK DUPLICATE SCANNER & SMART MERGER (`scanAndCleanDuplicates`)
+  // ==========================================================================
+  const scanAndCleanDuplicates = useCallback(
+    (options?: {
+      workspaceId?: string;
+      listName?: string;
+    }): DuplicateCleanupResult => {
+      const targetWsId = options?.workspaceId || activeCell.id;
+      const targetCellObj =
+        clientCells.find((c) => c.id === targetWsId) || activeCell;
+      const listScope = options?.listName || "All";
+
+      const wsLeads = allProspects.filter((p) => {
+        if ((p.workspaceId || "house") !== targetWsId) return false;
+        if (
+          listScope !== "All" &&
+          p.listName !== listScope &&
+          !(p.channelLists || []).includes(listScope)
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+      const ordered = [...wsLeads].sort(
+        (a, b) => scorePrimaryCandidate(b) - scorePrimaryCandidate(a)
+      );
+
+      const primaries: Prospect[] = [];
+      const removeIdSet = new Set<string>();
+      const modifiedPrimaryIds = new Set<string>();
+      const mergedGroupsSet = new Set<string>();
+      let enrichedFieldsCount = 0;
+      let unverifiedRemoved = 0;
+
+      for (const candidate of ordered) {
+        let matchIdx = -1;
+        for (let i = 0; i < primaries.length; i++) {
+          if (areProspectsDuplicates(primaries[i], candidate).isDup) {
+            matchIdx = i;
+            break;
+          }
+        }
+
+        if (matchIdx >= 0) {
+          const currentPrimary = primaries[matchIdx];
+          const { merged, enrichedCount } = mergeDuplicateIntoPrimary(
+            currentPrimary,
+            candidate
+          );
+          primaries[matchIdx] = merged;
+          removeIdSet.add(candidate.id);
+          mergedGroupsSet.add(currentPrimary.id);
+          if (enrichedCount > 0) {
+            modifiedPrimaryIds.add(currentPrimary.id);
+            enrichedFieldsCount += enrichedCount;
+          }
+          if (
+            candidate.phone &&
+            candidate.lineType === "unverified" &&
+            !candidate.validatedAt
+          ) {
+            unverifiedRemoved += 1;
+          }
+        } else {
+          primaries.push(candidate);
+        }
+      }
+
+      const removedCount = removeIdSet.size;
+      const savedUsd = Number((unverifiedRemoved * 0.004).toFixed(3));
+
+      if (removedCount === 0) {
+        const cleanReceipt: StickyVaultReceipt = {
+          id: `rcpt-dedupe-clean-${Date.now()}`,
+          kind: "dedupe",
+          title: `Zero Duplicates Found in ${targetCellObj.name}`,
+          subtitle: `Scanned ${wsLeads.length.toLocaleString()} lead(s) (${listScope}) — every phone, email & domain is 100% unique and safe to verify.`,
+          createdAtLabel: `Today · ${formatNowShort()}`,
+          workspaceName: targetCellObj.name,
+          listName: listScope,
+          duplicatesRemovedCount: 0,
+          mergedFieldsCount: 0,
+          estimatedSavedUsd: 0,
+        };
+        setStickyVaultReceipt(cleanReceipt);
+        showToast("Vault is 100% clean — 0 duplicate leads found!");
+        return {
+          removedCount: 0,
+          mergedGroupsCount: 0,
+          enrichedFieldsCount: 0,
+          estimatedVerifySavingsUsd: 0,
+          workspaceName: targetCellObj.name,
+          listScope,
+        };
+      }
+
+      const updatedPrimaryMap = new Map(primaries.map((p) => [p.id, p]));
+      const removedIdsArray = Array.from(removeIdSet);
+
+      // Update modified primaries in memory
+      setStore((prev) => ({
+        ...prev,
+        allProspects: prev.allProspects
+          .filter((p) => !removeIdSet.has(p.id))
+          .map((p) => updatedPrimaryMap.get(p.id) || p),
+      }));
+
+      // Permanently delete removed duplicates in Supabase
+      deleteProspects(removedIdsArray);
+
+      // Sync enriched socials/emails on kept primary leads to Supabase
+      const cloudPatches = Array.from(modifiedPrimaryIds)
+        .map((id) => updatedPrimaryMap.get(id))
+        .filter((p): p is Prospect => Boolean(p && isUuid(p.id)))
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          phone: p.phone,
+          email: p.email,
+          website: p.website,
+          address: p.address,
+          notes: p.notes,
+          tags: p.tags,
+          socials: p.socials,
+          lineType: p.lineType,
+          smsEligible: p.smsEligible,
+          carrier: p.carrier,
+          validatedAt: p.validatedAt,
+          channelLists: p.channelLists,
+        }));
+
+      if (cloudPatches.length > 0) {
+        void (async () => {
+          const token = await getAccessToken();
+          if (!token) return;
+          await fetch("/api/prospects", {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ updates: cloudPatches }),
+          });
+        })();
+      }
+
+      const receipt: StickyVaultReceipt = {
+        id: `rcpt-dedupe-${Date.now()}`,
+        kind: "dedupe",
+        title: `Removed ${removedCount.toLocaleString()} Duplicate Lead${
+          removedCount === 1 ? "" : "s"
+        } Before Phone Verification`,
+        subtitle: `Smart-merged ${enrichedFieldsCount} social/email/contact field(s) onto ${mergedGroupsSet.size} primary Lead Card(s) in ${targetCellObj.name} and saved $${savedUsd.toFixed(
+          3
+        )} in lookup fees.`,
+        createdAtLabel: `Today · ${formatNowShort()}`,
+        workspaceName: targetCellObj.name,
+        listName: listScope,
+        duplicatesRemovedCount: removedCount,
+        mergedFieldsCount: enrichedFieldsCount,
+        estimatedSavedUsd: savedUsd,
+      };
+      setStickyVaultReceipt(receipt);
+
+      pushNotification({
+        kind: "dedupe",
+        title: `Cleaned ${removedCount} Duplicate Leads (${targetCellObj.name})`,
+        body: `Merged ${enrichedFieldsCount} missing contact/social fields onto primary cards & saved $${savedUsd.toFixed(
+          3
+        )} in PhoneValidator lookups.`,
+        badge: "Dedupe Guard",
+        href: "/prospects",
+        workspaceId: targetWsId,
+      });
+
+      return {
+        removedCount,
+        mergedGroupsCount: mergedGroupsSet.size,
+        enrichedFieldsCount,
+        estimatedVerifySavingsUsd: savedUsd,
+        workspaceName: targetCellObj.name,
+        listScope,
+      };
+    },
+    [
+      activeCell,
+      allProspects,
+      clientCells,
+      deleteProspects,
+      pushNotification,
+      showToast,
+    ]
+  );
+
+  const dismissStickyVaultReceipt = useCallback(() => {
+    setStickyVaultReceipt(null);
+  }, []);
+
+  const appendBatchNoteToReceiptLeads = useCallback(
+    (noteText: string) => {
+      const clean = noteText.trim();
+      if (!clean || !stickyVaultReceipt) return;
+      const targetIds = new Set(stickyVaultReceipt.importedIds || []);
+
+      if (targetIds.size > 0) {
+        const stamp = formatNowShort();
+        setStore((prev) => ({
+          ...prev,
+          allProspects: prev.allProspects.map((p) => {
+            if (!targetIds.has(p.id)) return p;
+            return {
+              ...p,
+              notes: p.notes ? `${clean}\n${p.notes}` : clean,
+              touchpoints: [
+                {
+                  id: `tp-bnote-${Date.now()}-${p.id.slice(-4)}`,
+                  kind: "note",
+                  title: "Import Batch Note Added",
+                  detail: clean,
+                  author: prev.goals.repName,
+                  createdAt: `Today · ${stamp}`,
+                },
+                ...(p.touchpoints || []),
+              ],
+            };
+          }),
+        }));
+      }
+
+      setStickyVaultReceipt((prev) =>
+        prev ? { ...prev, customBatchNote: clean } : null
+      );
+      showToast(
+        targetIds.size > 0
+          ? `Pinned batch note across ${targetIds.size.toLocaleString()} imported leads`
+          : "Pinned note to receipt"
+      );
+    },
+    [showToast, stickyVaultReceipt]
   );
 
   const previewCsvForMapping = useCallback(
@@ -2369,116 +3605,344 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  // ==========================================================================
+  // CSV IMPORTER WITH AUTO-DEDUPE GUARD + STICKY X FAIL-SAFE RECEIPT
+  // ==========================================================================
   const importMappedCsv = useCallback(
     (params: {
       csvText: string;
       listName: string;
       mapping?: Partial<LeadImportColumnMapping>;
+      workspaceId?: string;
+      autoDedupe?: boolean;
+      batchNote?: string;
     }): ImportSummaryResult => {
+      const targetWsId = params.workspaceId || activeCell.id;
+      const targetCellObj =
+        clientCells.find((c) => c.id === targetWsId) || activeCell;
       const cleanListName = params.listName.trim() || "CSV Import";
-      const {
-        prospects: parsed,
-        channelCounts,
-        createdChannelLists,
-      } = parseMappedCsvToProspects({
-        csvText: params.csvText,
-        listName: cleanListName,
-        ownerName: goals.repName,
-        workspaceId: activeCell.id,
-        mappingOverride: params.mapping,
-      });
+      const autoDedupe = params.autoDedupe !== false;
+      const cleanBatchNote = (params.batchNote || "").trim();
 
-      if (parsed.length === 0) {
+      const { prospects: rawParsed, createdChannelLists } =
+        parseMappedCsvToProspects({
+          csvText: params.csvText,
+          listName: cleanListName,
+          ownerName: goals.repName,
+          workspaceId: targetWsId,
+          mappingOverride: params.mapping,
+        });
+
+      if (rawParsed.length === 0) {
         showToast("No valid prospect rows detected — check column mapping");
         return {
           importedCount: 0,
+          totalRowsSubmitted: 0,
+          duplicatesRemovedCount: 0,
+          duplicatesMergedIntoExisting: 0,
+          intraCsvDuplicatesCollapsed: 0,
+          estimatedVerifySavedUsd: 0,
           listName: cleanListName,
+          workspaceName: targetCellObj.name,
           channelCounts: {},
           createdChannelLists: [],
+          importedIds: [],
         };
       }
 
-      setStore((prev) => ({
-        ...prev,
-        allProspects: [...parsed, ...prev.allProspects],
-      }));
+      // Attach optional batch note if provided during import
+      const stampedParsed: ProspectWithRef[] = cleanBatchNote
+        ? rawParsed.map((p) => ({
+            ...p,
+            notes: p.notes ? `${cleanBatchNote}\n${p.notes}` : cleanBatchNote,
+          }))
+        : rawParsed;
 
-      showToast(
-        `Imported ${parsed.length} leads into "${cleanListName}" + ${createdChannelLists.length} auto-segmented channel list(s)`
+      const existingInCell = allProspects.filter(
+        (p) => (p.workspaceId || "house") === targetWsId
+      );
+      const workingExisting = existingInCell.map((p) => ({ ...p }));
+      const modifiedExistingIds = new Set<string>();
+
+      const netNewToInsert: ProspectWithRef[] = [];
+      let duplicatesMergedIntoExisting = 0;
+      let intraCsvDuplicatesCollapsed = 0;
+      let totalMergedFields = 0;
+
+      if (!autoDedupe) {
+        netNewToInsert.push(...stampedParsed);
+      } else {
+        for (const incoming of stampedParsed) {
+          // 1. Check against existing leads already in this Cell
+          let existingIdx = -1;
+          for (let i = 0; i < workingExisting.length; i++) {
+            if (areProspectsDuplicates(workingExisting[i], incoming).isDup) {
+              existingIdx = i;
+              break;
+            }
+          }
+
+          if (existingIdx >= 0) {
+            const { merged, enrichedCount } = mergeDuplicateIntoPrimary(
+              workingExisting[existingIdx],
+              incoming
+            );
+            workingExisting[existingIdx] = merged;
+            duplicatesMergedIntoExisting += 1;
+            if (enrichedCount > 0) {
+              modifiedExistingIds.add(merged.id);
+              totalMergedFields += enrichedCount;
+            }
+            continue;
+          }
+
+          // 2. Check against earlier rows in this same uploaded CSV
+          let batchIdx = -1;
+          for (let j = 0; j < netNewToInsert.length; j++) {
+            if (areProspectsDuplicates(netNewToInsert[j], incoming).isDup) {
+              batchIdx = j;
+              break;
+            }
+          }
+
+          if (batchIdx >= 0) {
+            const { merged, enrichedCount } = mergeDuplicateIntoPrimary(
+              netNewToInsert[batchIdx],
+              incoming
+            );
+            netNewToInsert[batchIdx] = {
+              ...merged,
+              clientRefId: netNewToInsert[batchIdx].clientRefId,
+            };
+            intraCsvDuplicatesCollapsed += 1;
+            totalMergedFields += enrichedCount;
+            continue;
+          }
+
+          netNewToInsert.push(incoming);
+        }
+      }
+
+      const totalDuplicatesCaught =
+        duplicatesMergedIntoExisting + intraCsvDuplicatesCollapsed;
+      const estimatedSavedUsd = Number(
+        (totalDuplicatesCaught * 0.004).toFixed(3)
       );
 
-      if (isUuid(activeCell.id)) {
+      // Recompute accurate channelCounts on net-new inserted leads
+      const finalChannelCounts: Record<string, number> = {
+        phone: 0,
+        email: 0,
+        website: 0,
+        instagram: 0,
+        facebook: 0,
+        tiktok: 0,
+        whatsapp: 0,
+        linkedin: 0,
+        x: 0,
+        youtube: 0,
+      };
+
+      for (const p of netNewToInsert) {
+        if (p.phone) finalChannelCounts.phone += 1;
+        if (p.email) finalChannelCounts.email += 1;
+        if (p.website) finalChannelCounts.website += 1;
+        if (p.socials?.instagram) finalChannelCounts.instagram += 1;
+        if (p.socials?.facebook) finalChannelCounts.facebook += 1;
+        if (p.socials?.tiktok) finalChannelCounts.tiktok += 1;
+        if (p.socials?.whatsapp) finalChannelCounts.whatsapp += 1;
+        if (p.socials?.linkedin) finalChannelCounts.linkedin += 1;
+        if (p.socials?.x) finalChannelCounts.x += 1;
+        if (p.socials?.youtube) finalChannelCounts.youtube += 1;
+      }
+
+      const updatedExistingMap = new Map(
+        workingExisting.map((p) => [p.id, p])
+      );
+
+      setStore((prev) => ({
+        ...prev,
+        allProspects: [
+          ...netNewToInsert,
+          ...prev.allProspects.map((p) => updatedExistingMap.get(p.id) || p),
+        ],
+      }));
+
+      const importedIds = netNewToInsert.map((p) => p.id);
+
+      // Pin the Fail-Safe Sticky Receipt (stays on screen until user presses X!)
+      const receipt: StickyVaultReceipt = {
+        id: `rcpt-import-${Date.now()}`,
+        kind: "import",
+        title:
+          netNewToInsert.length > 0
+            ? `Imported ${netNewToInsert.length.toLocaleString()} Net-New Leads into "${cleanListName}"`
+            : `All ${rawParsed.length.toLocaleString()} Rows Already Existed in ${targetCellObj.name} (0 Duplicates Added)`,
+        subtitle:
+          totalDuplicatesCaught > 0
+            ? `Auto-Dedupe Guard caught & removed ${totalDuplicatesCaught.toLocaleString()} duplicate(s) (${duplicatesMergedIntoExisting} matched existing vault · ${intraCsvDuplicatesCollapsed} duplicate CSV rows), merged ${totalMergedFields} extra social/email field(s), and saved $${estimatedSavedUsd.toFixed(
+                3
+              )} in lookup fees.`
+            : `Scanned all ${rawParsed.length.toLocaleString()} rows — 0 duplicates found. Auto-segmented into ${createdChannelLists.length} channel list(s) inside ${targetCellObj.name}.`,
+        createdAtLabel: `Today · ${formatNowShort()}`,
+        workspaceName: targetCellObj.name,
+        listName: cleanListName,
+        importedCount: netNewToInsert.length,
+        totalRowsSubmitted: rawParsed.length,
+        duplicatesRemovedCount: totalDuplicatesCaught,
+        mergedFieldsCount: totalMergedFields,
+        estimatedSavedUsd,
+        channelCounts: finalChannelCounts,
+        importedIds,
+        customBatchNote: cleanBatchNote || undefined,
+      };
+      setStickyVaultReceipt(receipt);
+
+      pushNotification({
+        kind: "import",
+        title: `Imported ${netNewToInsert.length.toLocaleString()} Leads → ${cleanListName}`,
+        body:
+          totalDuplicatesCaught > 0
+            ? `Added to ${targetCellObj.name}. Auto-removed ${totalDuplicatesCaught} duplicate(s) & saved $${estimatedSavedUsd.toFixed(
+                3
+              )}.`
+            : `Added ${netNewToInsert.length} unique leads into ${targetCellObj.name} (0 duplicates).`,
+        badge: targetCellObj.name,
+        href: "/prospects",
+        workspaceId: targetWsId,
+      });
+
+      showToast(
+        totalDuplicatesCaught > 0
+          ? `Imported ${netNewToInsert.length} unique leads · Auto-removed ${totalDuplicatesCaught} duplicate(s)!`
+          : `Imported ${netNewToInsert.length} leads into "${cleanListName}"`
+      );
+
+      // Persist net-new leads + any enriched existing cards to Supabase
+      if (isUuid(targetWsId)) {
         void (async () => {
           const token = await getAccessToken();
           if (!token) return;
-          const res = await fetch("/api/prospects", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              workspaceId: activeCell.id,
-              prospects: parsed.map((p) => ({ ...p, clientRefId: p.id })),
-            }),
-          });
-          if (res.ok) {
-            const data = await res.json();
-            const savedList: ProspectWithRef[] = data.prospects || [];
 
-            // If user deleted any imported rows while POST was still uploading, delete them in Supabase immediately
-            const raceDeletedUuids = savedList
-              .filter(
-                (s) =>
-                  (s.clientRefId &&
-                    pendingDeletedTokensRef.current.has(s.clientRefId)) ||
-                  pendingDeletedTokensRef.current.has(s.id)
-              )
-              .map((s) => s.id);
+          if (netNewToInsert.length > 0) {
+            const res = await fetch("/api/prospects", {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                workspaceId: targetWsId,
+                prospects: netNewToInsert.map((p) => ({
+                  ...p,
+                  clientRefId: p.id,
+                })),
+              }),
+            });
+            if (res.ok) {
+              const data = await res.json();
+              const savedList: ProspectWithRef[] = data.prospects || [];
 
-            if (raceDeletedUuids.length > 0) {
-              await fetch("/api/prospects", {
-                method: "DELETE",
-                headers: {
-                  Authorization: `Bearer ${token}`,
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({ ids: raceDeletedUuids }),
-              });
+              const raceDeletedUuids = savedList
+                .filter(
+                  (s) =>
+                    (s.clientRefId &&
+                      pendingDeletedTokensRef.current.has(s.clientRefId)) ||
+                    pendingDeletedTokensRef.current.has(s.id)
+                )
+                .map((s) => s.id);
+
+              if (raceDeletedUuids.length > 0) {
+                await fetch("/api/prospects", {
+                  method: "DELETE",
+                  headers: {
+                    Authorization: `Bearer ${token}`,
+                    "Content-Type": "application/json",
+                  },
+                  body: JSON.stringify({ ids: raceDeletedUuids }),
+                });
+              }
+
+              const refToSaved = new Map(
+                savedList
+                  .filter((s) => s.clientRefId)
+                  .map((s) => [String(s.clientRefId), s])
+              );
+              if (refToSaved.size > 0) {
+                setStore((prev) => ({
+                  ...prev,
+                  allProspects: prev.allProspects.map((p) => {
+                    const cloudMatch = refToSaved.get(p.id);
+                    return cloudMatch
+                      ? ({
+                          ...p,
+                          id: cloudMatch.id,
+                          clientRefId: p.id,
+                        } as Prospect)
+                      : p;
+                  }),
+                }));
+                setStickyVaultReceipt((cur) => {
+                  if (!cur || !cur.importedIds) return cur;
+                  return {
+                    ...cur,
+                    importedIds: cur.importedIds.map(
+                      (oldId) => refToSaved.get(oldId)?.id || oldId
+                    ),
+                  };
+                });
+              }
             }
+          }
 
-            const refToSaved = new Map(
-              savedList
-                .filter((s) => s.clientRefId)
-                .map((s) => [String(s.clientRefId), s])
-            );
-            if (refToSaved.size > 0) {
-              setStore((prev) => ({
-                ...prev,
-                allProspects: prev.allProspects.map((p) => {
-                  const cloudMatch = refToSaved.get(p.id);
-                  return cloudMatch
-                    ? ({
-                        ...p,
-                        id: cloudMatch.id,
-                        clientRefId: p.id,
-                      } as Prospect)
-                    : p;
-                }),
-              }));
-            }
+          const existingPatches = Array.from(modifiedExistingIds)
+            .map((id) => updatedExistingMap.get(id))
+            .filter((p): p is Prospect => Boolean(p && isUuid(p.id)))
+            .map((p) => ({
+              id: p.id,
+              email: p.email,
+              website: p.website,
+              socials: p.socials,
+              notes: p.notes,
+              tags: p.tags,
+              channelLists: p.channelLists,
+            }));
+
+          if (existingPatches.length > 0) {
+            await fetch("/api/prospects", {
+              method: "PATCH",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ updates: existingPatches }),
+            });
           }
         })();
       }
 
       return {
-        importedCount: parsed.length,
+        importedCount: netNewToInsert.length,
+        totalRowsSubmitted: rawParsed.length,
+        duplicatesRemovedCount: totalDuplicatesCaught,
+        duplicatesMergedIntoExisting,
+        intraCsvDuplicatesCollapsed,
+        estimatedVerifySavedUsd: estimatedSavedUsd,
         listName: cleanListName,
-        channelCounts,
+        workspaceName: targetCellObj.name,
+        channelCounts: finalChannelCounts,
         createdChannelLists,
+        importedIds,
       };
     },
-    [activeCell.id, goals.repName, showToast]
+    [
+      activeCell,
+      allProspects,
+      clientCells,
+      goals.repName,
+      pushNotification,
+      showToast,
+    ]
   );
 
   const importCsvText = useCallback(
@@ -2493,11 +3957,27 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     async (options?: {
       ids?: string[];
       maxCount?: number;
+      listName?: string;
+      workspaceId?: string;
     }): Promise<BatchVerifySummary> => {
+      const targetWsId = options?.workspaceId || activeCell.id;
+      const targetCellObj =
+        clientCells.find((c) => c.id === targetWsId) || activeCell;
       const idFilter = options?.ids ? new Set(options.ids) : null;
-      const candidates = prospects.filter((p) => {
+      const listFilter = options?.listName?.trim();
+
+      const candidates = allProspects.filter((p) => {
+        if ((p.workspaceId || "house") !== targetWsId) return false;
         if (!p.phone) return false;
         if (idFilter && !idFilter.has(p.id)) return false;
+        if (
+          listFilter &&
+          listFilter !== "All" &&
+          p.listName !== listFilter &&
+          !(p.channelLists || []).includes(listFilter)
+        ) {
+          return false;
+        }
         return p.lineType === "unverified" && !p.validatedAt;
       });
 
@@ -2529,7 +4009,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           method: "POST",
           headers,
           body: JSON.stringify({
-            workspaceId: activeCell.id,
+            workspaceId: targetWsId,
             items: batch.map((p) => ({ id: p.id, phone: p.phone })),
           }),
         });
@@ -2619,6 +4099,16 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
             mode: "live",
           };
           setLastBatchSummary(liveSummary);
+          pushNotification({
+            kind: "verify",
+            title: `Verified ${liveSummary.totalProcessed} Phone Numbers (${targetCellObj.name})`,
+            body: `${liveSummary.cacheHits} cached ($0.000) · ${liveSummary.liveLookups} live ($${liveSummary.estimatedCostUsd.toFixed(
+              3
+            )}). Segmented SMS-Ready Mobile vs. Landline.`,
+            badge: "Carrier Guard",
+            href: "/prospects",
+            workspaceId: targetWsId,
+          });
           showToast(
             `Verified ${liveSummary.totalProcessed} numbers (${liveSummary.cacheHits} cached $0 · $${liveSummary.estimatedCostUsd.toFixed(3)} live)`
           );
@@ -2664,12 +4154,550 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         mode: "local",
       };
       setLastBatchSummary(fallbackSummary);
+      pushNotification({
+        kind: "verify",
+        title: `Segmented ${batch.length} Numbers (${targetCellObj.name})`,
+        body: "Split SMS-Ready Mobiles vs. Call/Social-Only Landlines.",
+        badge: "Carrier Guard",
+        href: "/prospects",
+        workspaceId: targetWsId,
+      });
       showToast("Verified numbers & segmented Mobile vs Landline");
       return fallbackSummary;
     },
-    [activeCell.id, prospects, showToast]
+    [activeCell, allProspects, clientCells, pushNotification, showToast]
   );
 
+  // ==========================================================================
+  // MASTER 40K SCRAPE PLANNER & DAILY NOTES
+  // ==========================================================================
+  const updateScrapePlanner = useCallback(
+    (patch: Partial<ScrapePlannerState>) => {
+      setStore((prev) => ({
+        ...prev,
+        scrapePlanner: {
+          ...(prev.scrapePlanner || DEFAULT_SCRAPE_PLANNER),
+          ...patch,
+          updatedAtLabel: `Saved ${formatNowShort()}`,
+        },
+      }));
+    },
+    []
+  );
+
+  const toggleScrapeQueryCompleted = useCallback((queryKey: string) => {
+    setStore((prev) => {
+      const cur = prev.scrapePlanner || DEFAULT_SCRAPE_PLANNER;
+      const exists = cur.completedQueryKeys.includes(queryKey);
+      const nextKeys = exists
+        ? cur.completedQueryKeys.filter((k) => k !== queryKey)
+        : [...cur.completedQueryKeys, queryKey];
+      return {
+        ...prev,
+        scrapePlanner: {
+          ...cur,
+          completedQueryKeys: nextKeys,
+          updatedAtLabel: `Updated ${formatNowShort()}`,
+        },
+      };
+    });
+  }, []);
+
+  // ==========================================================================
+  // DIRECT MESSAGING, CLIENT/FOUNDER SUPPORT TICKETS & BROADCASTS
+  // ==========================================================================
+  const sendDirectMessage = useCallback(
+    (input: {
+      body: string;
+      recipientEmail?: string;
+      workspaceId?: string;
+      workspaceName?: string;
+      senderRole?: "client" | "founder";
+    }): DirectThreadMessage | null => {
+      const cleanBody = input.body.trim();
+      if (!cleanBody) return null;
+
+      const role: "client" | "founder" =
+        input.senderRole || (isFounderUser ? "founder" : "client");
+      const msg: DirectThreadMessage = {
+        id: `dm-${Date.now()}`,
+        workspaceId: input.workspaceId || activeCell.id,
+        workspaceName: input.workspaceName || activeCell.name,
+        senderName:
+          role === "founder"
+            ? "Arnold · Founder (Voicel / Sivectra)"
+            : goals.repName || userEmail || "Voicel Member",
+        senderEmail: userEmail || "member@voicel.xyz",
+        senderRole: role,
+        recipientEmail:
+          input.recipientEmail ||
+          (role === "founder" ? "all-members" : "getvoicel@gmail.com"),
+        body: cleanBody,
+        createdAt: `Today · ${formatNowShort()}`,
+        read: false,
+      };
+
+      setStore((prev) => ({
+        ...prev,
+        directMessages: [...(prev.directMessages || []), msg],
+      }));
+
+      pushNotification({
+        kind: "message",
+        title:
+          role === "founder"
+            ? "Founder Message Sent"
+            : "Message Sent to Founder Desk",
+        body: cleanBody.slice(0, 120),
+        badge: "Inbox",
+        href: "/inbox",
+        workspaceId: msg.workspaceId,
+      });
+
+      return msg;
+    },
+    [activeCell.id, activeCell.name, goals.repName, isFounderUser, pushNotification, userEmail]
+  );
+
+  const markAllDirectMessagesRead = useCallback(() => {
+    setStore((prev) => ({
+      ...prev,
+      directMessages: (prev.directMessages || []).map((m) => ({
+        ...m,
+        read: true,
+      })),
+    }));
+  }, []);
+
+  const createSupportTicket = useCallback(
+    (input: {
+      subject: string;
+      category: SupportTicketCategory;
+      priority: SupportTicketPriority;
+      description: string;
+    }): SupportTicket => {
+      const num = 1001 + (supportTickets?.length || 0);
+      const stamp = `Today · ${formatNowShort()}`;
+      const ticket: SupportTicket = {
+        id: `tkt-${Date.now()}`,
+        ticketNumber: `VCL-${num}`,
+        workspaceId: activeCell.id,
+        workspaceName: activeCell.name,
+        clientName: goals.repName || "Voicel Operator",
+        clientEmail: userEmail || "member@voicel.xyz",
+        subject: input.subject.trim() || "Workspace Support Request",
+        category: input.category,
+        priority: input.priority,
+        status: "Open",
+        description: input.description.trim(),
+        createdAt: stamp,
+        updatedAt: stamp,
+        replies: [],
+      };
+
+      setStore((prev) => ({
+        ...prev,
+        supportTickets: [ticket, ...(prev.supportTickets || [])],
+      }));
+
+      pushNotification({
+        kind: "ticket",
+        title: `Ticket ${ticket.ticketNumber} Opened · ${ticket.priority}`,
+        body: `${ticket.subject} (${activeCell.name})`,
+        badge: "Ticket Open",
+        href: isFounderUser ? "/founder" : "/inbox",
+        workspaceId: activeCell.id,
+      });
+      showToast(`Opened ticket ${ticket.ticketNumber}`);
+      return ticket;
+    },
+    [
+      activeCell.id,
+      activeCell.name,
+      goals.repName,
+      isFounderUser,
+      pushNotification,
+      showToast,
+      supportTickets?.length,
+      userEmail,
+    ]
+  );
+
+  const replyToSupportTicket = useCallback(
+    (
+      ticketId: string,
+      body: string,
+      authorRole?: "client" | "founder"
+    ) => {
+      const clean = body.trim();
+      if (!clean) return;
+      const role: "client" | "founder" =
+        authorRole || (isFounderUser ? "founder" : "client");
+      const stamp = `Today · ${formatNowShort()}`;
+      const reply: SupportTicketReply = {
+        id: `trep-${Date.now()}`,
+        authorName:
+          role === "founder"
+            ? "Arnold · Founder"
+            : goals.repName || "Member",
+        authorEmail: userEmail || "member@voicel.xyz",
+        authorRole: role,
+        body: clean,
+        createdAt: stamp,
+      };
+
+      setStore((prev) => ({
+        ...prev,
+        supportTickets: (prev.supportTickets || []).map((t) =>
+          t.id === ticketId
+            ? {
+                ...t,
+                status:
+                  role === "founder" && t.status === "Open"
+                    ? "In Progress"
+                    : t.status,
+                updatedAt: stamp,
+                replies: [...t.replies, reply],
+              }
+            : t
+        ),
+      }));
+
+      pushNotification({
+        kind: "ticket",
+        title:
+          role === "founder"
+            ? "Founder Replied to Support Ticket"
+            : "Ticket Reply Logged",
+        body: clean.slice(0, 120),
+        badge: "Ticket Update",
+        href: "/inbox",
+      });
+      showToast("Posted reply to ticket");
+    },
+    [goals.repName, isFounderUser, pushNotification, showToast, userEmail]
+  );
+
+  const updateSupportTicketStatus = useCallback(
+    (ticketId: string, status: SupportTicketStatus) => {
+      const stamp = `Today · ${formatNowShort()}`;
+      let ticketNum = "";
+      setStore((prev) => ({
+        ...prev,
+        supportTickets: (prev.supportTickets || []).map((t) => {
+          if (t.id !== ticketId) return t;
+          ticketNum = t.ticketNumber;
+          return {
+            ...t,
+            status,
+            updatedAt: stamp,
+            closedAt: status === "Closed" ? stamp : undefined,
+          };
+        }),
+      }));
+
+      pushNotification({
+        kind: "ticket",
+        title: `Ticket ${ticketNum || ""} Marked ${status}`,
+        body:
+          status === "Closed"
+            ? "Ticket resolved & closed by Founder Desk."
+            : `Ticket status updated to ${status}.`,
+        badge: status,
+        href: "/inbox",
+      });
+      showToast(`Ticket marked ${status}`);
+    },
+    [pushNotification, showToast]
+  );
+
+  const sendFounderBroadcast = useCallback(
+    (input: { title: string; body: string; badge?: string }) => {
+      pushNotification({
+        kind: "broadcast",
+        title: input.title.trim() || "Founder Broadcast",
+        body: input.body.trim(),
+        badge: input.badge || "Founder Announcement",
+        href: "/inbox",
+      });
+      showToast("Broadcast pushed to Notification Center");
+    },
+    [pushNotification, showToast]
+  );
+
+  // ==========================================================================
+  // AI CHLOE AUTONOMOUS PIPELINE MISSIONS & SCHEDULER
+  // ==========================================================================
+  const scheduleChloeMission = useCallback(
+    (
+      input: Omit<ChloeScheduledMission, "id" | "createdAt" | "status" | "logs">
+    ): ChloeScheduledMission => {
+      const created: ChloeScheduledMission = {
+        ...input,
+        id: `chloe-${Date.now()}`,
+        createdAt: `Today · ${formatNowShort()}`,
+        status: "scheduled",
+        logs: [
+          `Scheduled for ${new Date(input.scheduledForIso).toLocaleString()} → Target Cell: ${input.targetWorkspaceName}`,
+        ],
+      };
+
+      setStore((prev) => ({
+        ...prev,
+        chloeMissions: [created, ...(prev.chloeMissions || [])],
+      }));
+
+      pushNotification({
+        kind: "chloe",
+        title: `AI Chloe Scheduled: ${created.title}`,
+        body: `Target: ${created.targetWorkspaceName} · Deploys ${new Date(
+          created.scheduledForIso
+        ).toLocaleString()}`,
+        badge: "AI Chloe",
+        workspaceId: created.targetWorkspaceId,
+      });
+
+      showToast(`AI Chloe scheduled "${created.title}"`);
+      return created;
+    },
+    [pushNotification, showToast]
+  );
+
+  const updateChloeMission = useCallback(
+    (id: string, patch: Partial<ChloeScheduledMission>) => {
+      setStore((prev) => ({
+        ...prev,
+        chloeMissions: (prev.chloeMissions || []).map((m) =>
+          m.id === id ? { ...m, ...patch } : m
+        ),
+      }));
+    },
+    []
+  );
+
+  const deleteChloeMission = useCallback(
+    (id: string) => {
+      setStore((prev) => ({
+        ...prev,
+        chloeMissions: (prev.chloeMissions || []).filter((m) => m.id !== id),
+      }));
+      showToast("Removed scheduled AI Chloe mission");
+    },
+    [showToast]
+  );
+
+  const executeChloeMissionNow = useCallback(
+    async (missionId: string): Promise<void> => {
+      const mission = (chloeMissions || []).find((m) => m.id === missionId);
+      if (!mission || mission.status === "running") return;
+
+      const logs: string[] = [
+        ...mission.logs,
+        `[${formatNowShort()}] Deploying autonomous pipeline in ${mission.targetWorkspaceName}...`,
+      ];
+
+      updateChloeMission(missionId, { status: "running", logs });
+
+      try {
+        // Step 1: Update Offer Nucleus if configured
+        if (
+          mission.nucleusPatch &&
+          Object.keys(mission.nucleusPatch).length > 0
+        ) {
+          updateCellNucleus(mission.targetWorkspaceId, mission.nucleusPatch);
+          logs.push(
+            `[${formatNowShort()}] ✓ Synced Offer Nucleus DNA for ${mission.targetWorkspaceName}.`
+          );
+        }
+
+        // Step 2 & 3: Sync Scrape Queries + Dispatch Chrome Extension Auto-Scrape Bridge
+        if (mission.scrapeConfig) {
+          updateScrapePlanner({
+            activeCity: mission.scrapeConfig.city,
+            customQueries: Array.from(
+              new Set([
+                ...(scrapePlanner?.customQueries || []),
+                ...mission.scrapeConfig.queries,
+              ])
+            ),
+          });
+          logs.push(
+            `[${formatNowShort()}] ✓ Loaded ${mission.scrapeConfig.queries.length} scrape queries for ${mission.scrapeConfig.city}.`
+          );
+
+          if (
+            mission.scrapeConfig.pushViaExtension &&
+            typeof window !== "undefined"
+          ) {
+            window.postMessage(
+              {
+                source: "voicel-chloe-auto-scrape",
+                missionId: mission.id,
+                targetWorkspaceId: mission.targetWorkspaceId,
+                targetWorkspaceName: mission.targetWorkspaceName,
+                city: mission.scrapeConfig.city,
+                queries: mission.scrapeConfig.queries,
+                maxLeadsPerQuery: mission.scrapeConfig.maxLeadsPerQuery || 200,
+                runDedupeAfter: mission.runDedupe,
+                verifyPhoneCap: mission.verifyPhoneCap,
+              },
+              "*"
+            );
+            logs.push(
+              `[${formatNowShort()}] ✓ Dispatched zero-CSV scrape command to Voicel Chrome Extractor.`
+            );
+          }
+        }
+
+        // Step 4: Pre-Verification Duplicate Scrub & Smart Merge
+        let dedupeRemoved = 0;
+        if (mission.runDedupe) {
+          const dRes = scanAndCleanDuplicates({
+            workspaceId: mission.targetWorkspaceId,
+            listName: mission.targetListName || "All",
+          });
+          dedupeRemoved = dRes.removedCount;
+          logs.push(
+            `[${formatNowShort()}] ✓ Duplicate Scrub finished (${dRes.removedCount} removed · ${dRes.enrichedFieldsCount} fields merged).`
+          );
+        }
+
+        // Step 5: Guardrailed SMS Carrier Verification
+        let verifiedTotal = 0;
+        if (mission.verifyPhoneCap > 0) {
+          const vRes = await verifyProspectsBatch({
+            workspaceId: mission.targetWorkspaceId,
+            listName: mission.targetListName,
+            maxCount: mission.verifyPhoneCap,
+          });
+          verifiedTotal = vRes.totalProcessed;
+          logs.push(
+            `[${formatNowShort()}] ✓ Carrier Verified ${vRes.totalProcessed} numbers (${vRes.cacheHits} cached $0 · $${vRes.estimatedCostUsd.toFixed(
+              3
+            )} live).`
+          );
+        }
+
+        const nextIso = mission.repeatDaily
+          ? new Date(
+              new Date(mission.scheduledForIso).getTime() + 24 * 60 * 60 * 1000
+            ).toISOString()
+          : mission.scheduledForIso;
+
+        updateChloeMission(missionId, {
+          status: mission.repeatDaily ? "scheduled" : "completed",
+          scheduledForIso: nextIso,
+          executedAt: `Today · ${formatNowShort()}`,
+          logs,
+        });
+
+        setStickyVaultReceipt({
+          id: `rcpt-chloe-${Date.now()}`,
+          kind: "chloe",
+          title: `AI Chloe Completed: ${mission.title}`,
+          subtitle: `Cell: ${mission.targetWorkspaceName} · Removed ${dedupeRemoved} duplicate(s) · Verified ${verifiedTotal} SMS/Mobile number(s).`,
+          createdAtLabel: `Today · ${formatNowShort()}`,
+          workspaceName: mission.targetWorkspaceName,
+          listName: mission.targetListName,
+          duplicatesRemovedCount: dedupeRemoved,
+        });
+
+        pushNotification({
+          kind: "chloe",
+          title: `AI Chloe Deployed: ${mission.title}`,
+          body: `Completed in ${mission.targetWorkspaceName} (${dedupeRemoved} duplicates scrubbed · ${verifiedTotal} phones verified for SMS).`,
+          badge: "AI Chloe ✓",
+          href: "/prospects",
+          workspaceId: mission.targetWorkspaceId,
+        });
+      } catch (err) {
+        logs.push(
+          `[${formatNowShort()}] Error: ${
+            err instanceof Error ? err.message : "Pipeline step failed"
+          }`
+        );
+        updateChloeMission(missionId, { status: "failed", logs });
+      }
+    },
+    [
+      chloeMissions,
+      pushNotification,
+      scanAndCleanDuplicates,
+      scrapePlanner?.customQueries,
+      updateCellNucleus,
+      updateChloeMission,
+      updateScrapePlanner,
+      verifyProspectsBatch,
+    ]
+  );
+
+  // Background ticker: automatically triggers scheduled Chloe missions when their timestamp arrives
+  // + listens for Chrome Extractor auto-push events
+  useEffect(() => {
+    if (!hydrated) return;
+
+    const interval = window.setInterval(() => {
+      const now = Date.now();
+      const due = (chloeMissions || []).find(
+        (m) =>
+          m.status === "scheduled" &&
+          new Date(m.scheduledForIso).getTime() <= now
+      );
+      if (due) {
+        void executeChloeMissionNow(due.id);
+      }
+    }, 12000);
+
+    const handleExtensionBridge = (event: MessageEvent) => {
+      if (event.source !== window || !event.data) return;
+      const payload = event.data as {
+        source?: string;
+        csvText?: string;
+        listName?: string;
+        workspaceId?: string;
+        verifyPhoneCap?: number;
+      };
+      if (
+        payload.source === "voicel-extension-csv-push" &&
+        payload.csvText
+      ) {
+        const imported = importMappedCsv({
+          csvText: payload.csvText,
+          listName: payload.listName || "Chrome Extractor Push",
+          workspaceId: payload.workspaceId || activeCell.id,
+          autoDedupe: true,
+        });
+        if (
+          payload.verifyPhoneCap &&
+          payload.verifyPhoneCap > 0 &&
+          imported.importedIds.length > 0
+        ) {
+          void verifyProspectsBatch({
+            ids: imported.importedIds,
+            maxCount: payload.verifyPhoneCap,
+            workspaceId: payload.workspaceId || activeCell.id,
+          });
+        }
+      }
+    };
+
+    window.addEventListener("message", handleExtensionBridge);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("message", handleExtensionBridge);
+    };
+  }, [
+    activeCell.id,
+    chloeMissions,
+    executeChloeMissionNow,
+    hydrated,
+    importMappedCsv,
+    verifyProspectsBatch,
+  ]);
+
+  // ==========================================================================
+  // TELEPHONY, POOL ROTATION, PERSONAL PHONE ($0) & UPGRADED BLITZ COOKER
+  // ==========================================================================
   const pickOutboundNumber = useCallback(
     (targetPhone: string, preferredId?: string): TwilioPoolNumber | null => {
       const available = poolNumbers.filter(
@@ -2924,10 +4952,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         createdAt: new Date().toISOString(),
       };
 
-      const stamp = new Date().toLocaleTimeString([], {
-        hour: "numeric",
-        minute: "2-digit",
-      });
+      const stamp = formatNowShort();
 
       const targetProspect = input.prospectId
         ? allProspects.find((p) => p.id === input.prospectId)
@@ -3092,6 +5117,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  // Upgraded Instant 0ms Smart Cooker (matches Block 1 /api/blitz/cook rules)
   const cookBlitzMessage = useCallback(
     (params: {
       prospect: Prospect | null;
@@ -3101,33 +5127,39 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       variationSeed?: number;
     }): CookedMessageResult => {
       const { prospect, channel, stage, angle, variationSeed = 0 } = params;
-      const firstName =
-        prospect?.name && prospect.name !== "(no name)"
-          ? prospect.name.split(/[\s_]+/)[0]
-          : "there";
-      const company = prospect?.company || "your team";
-      const repFirst = goals.repName.split(" ")[0] || "Arnold";
+      const id = resolveProspectIdentityForCook(prospect);
+      const rep = cleanRepNames(goals.repName);
       const nuc = activeNucleus;
+      const brand = cleanSenderBrand(nuc.businessName);
 
-      const greetings = ["Hey", "Hi", "Yo"][variationSeed % 3];
-      const isShortSocial =
-        channel === "instagram" ||
-        channel === "tiktok" ||
-        channel === "facebook";
-      const isTextChat = channel === "sms" || channel === "whatsapp";
+      const weOffer = formatWeOfferClause(nuc.coreOffer);
+      const pain =
+        normalizePhraseCasing(nuc.painPointSolved) ||
+        "losing warm leads to slow follow-up";
+      const proof =
+        String(nuc.proofPoint || "3.4x more booked appointments")
+          .trim()
+          .replace(/[.]+$/g, "");
+      const booking = String(
+        nuc.bookingLink || "https://voicel.xyz/founding"
+      ).trim();
 
-      let hook = "";
-      if (angle === "curiosity") {
-        hook = isShortSocial
-          ? `came across ${company}'s page — quick question:`
-          : `quick question about ${company} —`;
-      } else if (angle === "pain_value") {
-        hook = `noticed ${company} scaling locally and most ${nuc.niche.toLowerCase()} teams lose leads to ${nuc.painPointSolved.toLowerCase()}.`;
-      } else if (angle === "social_proof") {
-        hook = `we just helped a ${nuc.niche.toLowerCase()} cell hit ${nuc.proofPoint}.`;
-      } else {
-        hook = `reaching out directly because we ${nuc.coreOffer.toLowerCase()}.`;
-      }
+      const rawCta = String(nuc.ctaQuestion || "").trim();
+      const hasCustomCta =
+        Boolean(rawCta) &&
+        rawCta.toLowerCase() !== DEFAULT_BOILERPLATE_CTA;
+      const shortCta = hasCustomCta
+        ? rawCta
+        : "Want me to trigger a 12-sec live AI test call to your cell?";
+      const emailCta = hasCustomCta
+        ? rawCta
+        : "Open to a quick 10-minute live demo this week?";
+
+      const localTag = id.city ? ` here in ${id.city}` : "";
+      const greetWord = ["Hey", "Hi"][variationSeed % 2];
+      const salutation = id.hasHumanName
+        ? `${greetWord} ${id.firstName}`
+        : `${greetWord} ${id.shortCompany} team`;
 
       let body = "";
       let subject: string | undefined;
@@ -3135,19 +5167,61 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       if (channel === "email") {
         subject =
           stage === "opener"
-            ? `Quick question for ${company} (${nuc.businessName})`
+            ? angle === "social_proof"
+              ? `idea for ${id.shortCompany}`
+              : `quick question for ${id.shortCompany}`
             : stage === "followup"
-              ? `Re: ${company} — quick thought`
-              : `Closing the loop for ${company}`;
+              ? `re: ${id.shortCompany}`
+              : `closing the loop for ${id.shortCompany}`;
 
         if (stage === "opener") {
-          body = `${greetings} ${firstName},\n\n${repFirst} here from ${nuc.businessName} — ${hook}\n\nSpecifically, we ${nuc.coreOffer.toLowerCase()} (${nuc.proofPoint}).\n\n${nuc.ctaQuestion}\n\nBest,\n${goals.repName}`;
+          const leadLine = id.hasHumanName
+            ? `${rep.first} here with ${brand}${localTag} — came across ${id.shortCompany} and had a quick question.`
+            : `${rep.first} here with ${brand}${localTag} — came across your work and had a quick question.`;
+          const coreLine =
+            angle === "social_proof"
+              ? `We recently hit ${proof} by fixing ${pain} — specifically, ${weOffer}.`
+              : `Most teams we talk to are tired of ${pain}. To fix that, ${weOffer} (${proof}).`;
+
+          body = `${salutation},\n\n${leadLine}\n\n${coreLine}\n\n${emailCta}\n\n— ${rep.full}`;
         } else if (stage === "followup") {
-          body = `${greetings} ${firstName},\n\nBumping this to the top of your inbox in case ${nuc.painPointSolved.toLowerCase()} is on your radar for ${company} this month.\n\nHappy to walk through how it works in 10 mins: ${nuc.bookingLink}\n\n— ${repFirst}`;
+          body = `${salutation},\n\nQuick bump in case stopping ${pain} is on your radar heading into next month.\n\nHappy to show you how ${weOffer} in a quick 10-minute walkthrough.\n\n${emailCta}\n\n— ${rep.first}`;
         } else {
-          body = `${greetings} ${firstName},\n\nLast quick note from me — if ${company} is already set on ${nuc.niche.toLowerCase()} intake, no worries at all. Otherwise grab a quick slot anytime here: ${nuc.bookingLink}\n\nCheers,\n${repFirst}`;
+          body = `${salutation},\n\nLast note from me so I don't crowd your inbox — if ${proof} would move the needle for ${id.shortCompany}, grab an easy slot or check out the details anytime here:\n${booking}\n\n— ${rep.first}`;
         }
-      } else if (isShortSocial) {
+      } else if (channel === "sms") {
+        if (stage === "opener") {
+          const intro = id.hasHumanName
+            ? `${greetWord} ${id.firstName}, ${rep.first} here${localTag}. Saw ${id.shortCompany}`
+            : `${greetWord} ${id.shortCompany} team — ${rep.first} here${localTag}`;
+          if (angle === "pain_value") {
+            body = `${intro} — still dealing with ${pain}? ${
+              weOffer.charAt(0).toUpperCase() + weOffer.slice(1)
+            }. ${shortCta}`;
+          } else if (angle === "social_proof") {
+            body = `${intro} — we're seeing ${proof} when ${weOffer}. ${shortCta}`;
+          } else {
+            body = `${intro}. Quick q: how are you guys stopping ${pain} right now? ${shortCta}`;
+          }
+        } else if (stage === "followup") {
+          body = `${salutation} — ${rep.first} circling back real quick. Still open to a 2-min peek at how ${weOffer}?`;
+        } else {
+          body = `${salutation}, last ping from me — if fixing ${pain} is a priority, peek or grab a slot here: ${booking}`;
+        }
+      } else if (channel === "whatsapp") {
+        if (stage === "opener") {
+          const intro = id.hasHumanName
+            ? `${greetWord} ${id.firstName} — ${rep.first} with ${brand}${localTag}. Saw ${id.shortCompany}`
+            : `${greetWord} ${id.shortCompany} team — ${rep.first} with ${brand}${localTag}`;
+          body = `${intro} and had a quick question: how are you handling ${pain} right now? ${
+            weOffer.charAt(0).toUpperCase() + weOffer.slice(1)
+          } (${proof}). ${shortCta}`;
+        } else if (stage === "followup") {
+          body = `${salutation} — bumping this real quick in case ${pain} is still on your radar. ${shortCta}`;
+        } else {
+          body = `${salutation} — closing the loop from ${brand}! Grab a quick 10-min slot here whenever convenient: ${booking}`;
+        }
+      } else {
         const platformName =
           channel === "instagram"
             ? "IG"
@@ -3155,40 +5229,36 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
               ? "TikTok"
               : "FB";
         if (stage === "opener") {
-          body = `${greetings} ${firstName}! Saw ${company} on ${platformName} — ${hook} Are you guys taking on more volume right now if we ${nuc.coreOffer.toLowerCase()}?`;
+          const dmIntro = id.hasHumanName
+            ? `${greetWord} ${id.firstName}! Saw ${id.shortCompany} on ${platformName}${localTag}`
+            : `${greetWord}! Came across ${id.shortCompany} on ${platformName}${localTag}`;
+          if (angle === "social_proof") {
+            body = `${dmIntro} — we're seeing ${proof} when ${weOffer}. ${shortCta}`;
+          } else if (angle === "direct_ask") {
+            body = `${dmIntro} — ${weOffer} so you stop ${pain}. ${shortCta}`;
+          } else {
+            body = `${dmIntro} — quick q: how are you guys preventing ${pain} right now? ${shortCta}`;
+          }
         } else if (stage === "followup") {
-          body = `${greetings} ${firstName} — circling back real quick! Still happy to share how we hit ${nuc.proofPoint} if ${company} is open to a peek.`;
+          body = `${salutation} — circling back real quick! Still happy to show how ${weOffer} (${proof}) if you're open to a peek.`;
         } else {
-          body = `${greetings} ${firstName}, didn't want to spam your ${platformName} DMs — ${nuc.ctaQuestion} Can drop my link (${nuc.bookingLink}) if easier!`;
-        }
-      } else if (isTextChat) {
-        if (stage === "opener") {
-          body = `${greetings} ${firstName} — ${repFirst} with ${nuc.businessName}. Quick question about ${company}: ${
-            angle === "social_proof"
-              ? `we're seeing ${nuc.proofPoint} and wondered if you're open to ${nuc.coreOffer.toLowerCase()}?`
-              : `${nuc.ctaQuestion}`
-          }`;
-        } else if (stage === "followup") {
-          body = `${greetings} ${firstName}, ${repFirst} following up for ${company} — still open to seeing how we ${nuc.coreOffer.toLowerCase()}?`;
-        } else {
-          body =
-            channel === "sms"
-              ? `${greetings} ${firstName}, last ping from me! Reply "YES" if you want me to text over the 10-min calendar link for ${company}, otherwise I'll close your file for now.`
-              : `${greetings} ${firstName} — locking in our last couple spots this week (${nuc.proofPoint}). Grab 10 mins here if timing lines up: ${nuc.bookingLink}`;
+          body = `${salutation} — didn't want to crowd your ${platformName} DMs. If stopping ${pain} is on your list, check this out anytime: ${booking}`;
         }
       }
 
       const digits = (prospect?.phone || "").replace(/\D/g, "");
       const igHandle = (prospect?.socials?.instagram || "")
-        .replace(/^@/, "")
+        .replace(/^@+/, "")
         .replace(/^https?:\/\/(www\.)?instagram\.com\//i, "")
+        .replace(/^@+/, "")
         .split(/[/?#]/)[0];
       const ttHandle = (prospect?.socials?.tiktok || "")
-        .replace(/^@/, "")
-        .replace(/^https?:\/\/(www\.)?tiktok\.com\/@?/i, "")
+        .replace(/^@+/, "")
+        .replace(/^https?:\/\/(www\.)?tiktok\.com\//i, "")
+        .replace(/^@+/, "")
         .split(/[/?#]/)[0];
       const fbHandle = (prospect?.socials?.facebook || "")
-        .replace(/^https?:\/\/(www\.)?(facebook\.com|fb\.com)\//i, "")
+        .replace(/^https?:\/\/(www\.)?(facebook\.com|fb\.com|m\.me)\//i, "")
         .split(/[/?#]/)[0];
 
       let launchUrl = "#";
@@ -3215,9 +5285,13 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           ? `Instagram Direct → @${igHandle} (Auto-copies DM)`
           : "Instagram Direct (Auto-copies DM)";
       } else if (channel === "facebook") {
-        launchUrl = fbHandle
-          ? `https://m.me/${fbHandle}`
-          : "https://messenger.com";
+        const rawFb = (prospect?.socials?.facebook || "").trim();
+        launchUrl =
+          fbHandle && !/^profile\.php$/i.test(fbHandle)
+            ? `https://m.me/${fbHandle}`
+            : rawFb.startsWith("http")
+              ? rawFb
+              : "https://messenger.com";
         platformHint = fbHandle
           ? `Messenger → ${fbHandle} (Auto-copies DM)`
           : "Facebook Messenger (Auto-copies DM)";
@@ -3319,7 +5393,9 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
                 body: String(item.body),
                 launchUrl: String(item.launchUrl || "#"),
                 platformHint: String(
-                  data.platformHint || "Gemini 3.8 Flash · Batch Pre-Cooked"
+                  item.platformHint ||
+                    data.platformHint ||
+                    "Gemini 3.8 Flash · Batch Pre-Cooked"
                 ),
                 source: item.source === "gemini" ? "gemini" : "fallback",
               };
@@ -3534,6 +5610,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       const costUsd = Number(
         ((durationSec / 60) * wallet.zoeRatePerMinUsd).toFixed(2)
       );
+      const cleanBrand = cleanSenderBrand(activeNucleus.businessName);
 
       const created: ZoeInboundLead = {
         id: `zoe-${Date.now()}`,
@@ -3557,7 +5634,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         transcript: [
           {
             speaker: "Zoe AI",
-            text: `Hi ${firstName}! This is Zoe at ${activeNucleus.businessName} — you just submitted our ${source} a few seconds ago. Catch you at an okay moment?`,
+            text: `Hi ${firstName}! This is Zoe at ${cleanBrand} — you just submitted our ${source} a few seconds ago. Catch you at an okay moment?`,
           },
           {
             speaker: "Lead",
@@ -3565,7 +5642,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           },
           {
             speaker: "Zoe AI",
-            text: `We like taking care of people right away! I can get your ${activeNucleus.coreOffer.toLowerCase()} locked in—does tomorrow afternoon around 3:00 PM work for you?`,
+            text: "We like taking care of people right away! Does tomorrow afternoon around 3:00 PM work to lock in your slot?",
           },
           {
             speaker: "Lead",
@@ -3597,12 +5674,28 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         ),
       }));
 
+      pushNotification({
+        kind: "zoe",
+        title: `AI Zoe Booked ${name} in 10s!`,
+        body: `Source: ${source} · Slot: Tomorrow · 3:00 PM (${activeCell.name})`,
+        badge: "<15s Booked",
+        href: "/zoe",
+        workspaceId: activeCell.id,
+      });
+
       showToast(
         `AI Zoe caught ${name} in 10s & booked calendar ($${costUsd.toFixed(2)} wallet usage)`
       );
       return created;
     },
-    [activeCell.id, activeNucleus, wallet.zoeRatePerMinUsd, showToast]
+    [
+      activeCell.id,
+      activeCell.name,
+      activeNucleus,
+      pushNotification,
+      wallet.zoeRatePerMinUsd,
+      showToast,
+    ]
   );
 
   const topUpWallet = useCallback(
@@ -3722,6 +5815,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         isCloudSynced,
         isSyncingCloud,
         userEmail,
+        isFounderUser,
         refreshCloudWorkspace,
         clientCells,
         activeCellId: activeCell.id,
@@ -3729,6 +5823,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         activeNucleus,
         switchCell,
         updateActiveNucleus,
+        updateCellNucleus,
         createClientCell,
         cloneClientCell,
         prospects,
@@ -3777,6 +5872,35 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         importMappedCsv,
         importCsvText,
         verifyProspectsBatch,
+        duplicateScanPreview,
+        scanAndCleanDuplicates,
+        stickyVaultReceipt,
+        dismissStickyVaultReceipt,
+        appendBatchNoteToReceiptLeads,
+        scrapePlanner,
+        updateScrapePlanner,
+        toggleScrapeQueryCompleted,
+        notifications,
+        unreadNotificationsCount,
+        pushNotification,
+        markNotificationRead,
+        markAllNotificationsRead,
+        clearNotifications,
+        directMessages,
+        unreadMessagesCount,
+        sendDirectMessage,
+        markAllDirectMessagesRead,
+        supportTickets,
+        openTicketsCount,
+        createSupportTicket,
+        replyToSupportTicket,
+        updateSupportTicketStatus,
+        sendFounderBroadcast,
+        chloeMissions,
+        scheduleChloeMission,
+        updateChloeMission,
+        deleteChloeMission,
+        executeChloeMissionNow,
         pickOutboundNumber,
         updatePoolNumber,
         provisionNumbers,
