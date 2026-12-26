@@ -1,8 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import {
+  escapeTelegramHtml,
+  notifyFounderTelegram,
+  notifyUserTelegram,
+} from "@/lib/telegram";
 
 export const dynamic = "force-dynamic";
+
+function getAppBaseUrl(): string {
+  const raw = (
+    process.env.NEXT_PUBLIC_APP_URL ||
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    "https://voicel.xyz"
+  ).trim();
+  return raw.replace(/\/+$/, "");
+}
 
 function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -41,7 +55,7 @@ function verifyStripeWebhookSignature(
   const tsNum = Number(timestamp);
   const nowSec = Math.floor(Date.now() / 1000);
   if (!Number.isFinite(tsNum) || Math.abs(nowSec - tsNum) > 300) {
-    return false; // Reject events older than 5 minutes
+    return false;
   }
 
   const signedPayload = `${timestamp}.${rawBody}`;
@@ -96,6 +110,70 @@ async function fetchStripePaymentIntentMethod(
   return null;
 }
 
+async function resolveWorkspaceAndOwnerLabel(
+  db: SupabaseClient,
+  workspaceId: string,
+  userId: string,
+  fallbackEmail: string,
+  fallbackName: string
+): Promise<{
+  ownerId: string;
+  email: string;
+  customerName: string;
+  cellName: string;
+}> {
+  let ownerId = isUuid(userId) ? userId : "";
+  let cellName = "Voicel Living Cell";
+  let email = fallbackEmail.trim().toLowerCase();
+  let customerName = fallbackName.trim();
+
+  if (isUuid(workspaceId)) {
+    const { data: cell } = await db
+      .from("living_cells")
+      .select("name, owner_id")
+      .eq("id", workspaceId)
+      .maybeSingle();
+    if (cell?.name) cellName = String(cell.name);
+    if (!ownerId && cell?.owner_id) ownerId = String(cell.owner_id);
+  }
+
+  if (isUuid(ownerId)) {
+    try {
+      const { data: authData } = await db.auth.admin.getUserById(ownerId);
+      if (authData?.user) {
+        if (!email && authData.user.email) {
+          email = authData.user.email.trim().toLowerCase();
+        }
+        const meta = (authData.user.user_metadata || {}) as Record<
+          string,
+          unknown
+        >;
+        if (!customerName) {
+          customerName = String(
+            meta.full_name || meta.company_name || meta.name || ""
+          ).trim();
+        }
+        if (
+          cellName === "Voicel Living Cell" ||
+          cellName === "Voicel House View"
+        ) {
+          const metaCompany = String(meta.company_name || "").trim();
+          if (metaCompany) cellName = metaCompany;
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  return {
+    ownerId,
+    email,
+    customerName: customerName || email || "Voicel Member",
+    cellName,
+  };
+}
+
 async function runLowBalanceAutoRechargeSweep(
   db: SupabaseClient,
   stripeSecret: string,
@@ -118,6 +196,7 @@ async function runLowBalanceAutoRechargeSweep(
   const { data: wallets } = await query;
   const rows = wallets || [];
   let recharged = 0;
+  const appBase = getAppBaseUrl();
 
   for (const w of rows) {
     const balance = Number(w.balance_usd ?? 0);
@@ -125,6 +204,9 @@ async function runLowBalanceAutoRechargeSweep(
     const rechargeUsd = Math.max(10, Number(w.recharge_amount_usd ?? 50));
 
     if (balance >= threshold) continue;
+
+    const wsId = String(w.workspace_id || "");
+    const ownerId = String(w.owner_id || "");
 
     const params = new URLSearchParams();
     params.set("amount", String(Math.round(rechargeUsd * 100)));
@@ -138,8 +220,8 @@ async function runLowBalanceAutoRechargeSweep(
       `Voicel Usage Wallet Auto-Recharge (+$${rechargeUsd.toFixed(2)})`
     );
     params.set("metadata[checkout_kind]", "wallet_auto_recharge");
-    params.set("metadata[workspace_id]", String(w.workspace_id));
-    params.set("metadata[user_id]", String(w.owner_id));
+    params.set("metadata[workspace_id]", wsId);
+    params.set("metadata[user_id]", ownerId);
 
     try {
       const piRes = await fetch("https://api.stripe.com/v1/payment_intents", {
@@ -152,6 +234,14 @@ async function runLowBalanceAutoRechargeSweep(
       });
       const piData = await piRes.json().catch(() => ({}));
 
+      const info = await resolveWorkspaceAndOwnerLabel(
+        db,
+        wsId,
+        ownerId,
+        "",
+        ""
+      );
+
       if (piRes.ok && piData.status === "succeeded") {
         const nextBalance = Number((balance + rechargeUsd).toFixed(4));
         await db
@@ -160,8 +250,39 @@ async function runLowBalanceAutoRechargeSweep(
             balance_usd: nextBalance,
             updated_at: new Date().toISOString(),
           })
-          .eq("workspace_id", w.workspace_id);
+          .eq("workspace_id", wsId);
         recharged++;
+
+        await notifyUserTelegram({
+          userId: info.ownerId || null,
+          email: info.email || null,
+          category: "billing",
+          alsoCopyFounder: true,
+          html: [
+            `⚡ <b>Usage Wallet Auto-Recharged (+$${rechargeUsd.toFixed(2)})</b>`,
+            `🏢 <b>Cell:</b> ${escapeTelegramHtml(info.cellName)}`,
+            `👤 <b>Member:</b> ${escapeTelegramHtml(info.customerName)}${
+              info.email ? ` (<code>${escapeTelegramHtml(info.email)}</code>)` : ""
+            }`,
+            `💳 <b>New Wallet Balance:</b> <b>$${nextBalance.toFixed(2)}</b>`,
+          ].join("\n"),
+          buttonText: "Open Settings & Wallet ↗",
+          buttonUrl: `${appBase}/settings`,
+        });
+      } else {
+        await notifyFounderTelegram({
+          category: "billing",
+          html: [
+            `⚠️ <b>Auto-Recharge Card Declined ($${rechargeUsd.toFixed(2)})</b>`,
+            `🏢 <b>Cell:</b> ${escapeTelegramHtml(info.cellName)}`,
+            `👤 <b>Member:</b> ${escapeTelegramHtml(info.customerName)}${
+              info.email ? ` (<code>${escapeTelegramHtml(info.email)}</code>)` : ""
+            }`,
+            `💳 <b>Remaining Wallet:</b> $${balance.toFixed(2)}`,
+          ].join("\n"),
+          buttonText: "Open Founder HQ ↗",
+          buttonUrl: `${appBase}/founder`,
+        });
       }
     } catch {
       // Skip failed card and continue sweep
@@ -217,9 +338,7 @@ export async function GET(req: NextRequest) {
 
 // ----------------------------------------------------------------------------
 // POST /api/webhooks/stripe
-// Processes verified Stripe webhook events:
-//   - checkout.session.completed (Subscriptions + Wallet Top-Ups)
-//   - customer.subscription.updated / deleted
+// Processes verified Stripe webhook events + Fires Instant Telegram Cash Alerts
 // ----------------------------------------------------------------------------
 export async function POST(req: NextRequest) {
   const rawBody = await req.text();
@@ -259,6 +378,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const appBase = getAppBaseUrl();
   const eventType = String(event.type || "");
   const dataWrapper =
     (event.data && typeof event.data === "object"
@@ -272,22 +392,43 @@ export async function POST(req: NextRequest) {
     (obj.metadata && typeof obj.metadata === "object"
       ? (obj.metadata as Record<string, string>)
       : null) || {};
+  const customerDetails =
+    (obj.customer_details && typeof obj.customer_details === "object"
+      ? (obj.customer_details as Record<string, unknown>)
+      : null) || {};
+
+  const checkoutEmail = String(
+    customerDetails.email || obj.customer_email || metadata.email || ""
+  )
+    .trim()
+    .toLowerCase();
+  const checkoutName = String(
+    customerDetails.name || metadata.full_name || ""
+  ).trim();
 
   // ==========================================================================
-  // 1. CHECKOUT SESSION COMPLETED (Subscription OR Usage Wallet Top-Up)
+  // 1. CHECKOUT SESSION COMPLETED (Subscription, Founding 25, OR Wallet Top-Up)
   // ==========================================================================
   if (eventType === "checkout.session.completed") {
-    const checkoutKind = String(metadata.checkout_kind || "");
+    const checkoutKind = String(metadata.checkout_kind || "").toLowerCase();
     const userId = String(metadata.user_id || "");
     const workspaceId = String(metadata.workspace_id || "");
     const stripeCustomerId = obj.customer ? String(obj.customer) : null;
+    const amountTotalCents = Number(obj.amount_total ?? 0);
+    const amountPaidUsd = Number((amountTotalCents / 100).toFixed(2));
+
+    const info = await resolveWorkspaceAndOwnerLabel(
+      db,
+      workspaceId,
+      userId,
+      checkoutEmail,
+      checkoutName
+    );
 
     // 1A. Usage Wallet Credit Top-Up (+$25 / +$50 / +$100 / +$250)
     if (checkoutKind === "wallet_topup" && isUuid(workspaceId)) {
-      const amountTotalCents = Number(obj.amount_total ?? 0);
       const topupUsd =
-        Number(metadata.topup_amount_usd || 0) ||
-        Number((amountTotalCents / 100).toFixed(2));
+        Number(metadata.topup_amount_usd || 0) || amountPaidUsd;
       const enableAuto = metadata.enable_auto_recharge === "true";
 
       const paymentIntentId = obj.payment_intent
@@ -304,11 +445,14 @@ export async function POST(req: NextRequest) {
         .maybeSingle();
 
       const resolvedOwner =
-        (existingWallet?.owner_id && String(existingWallet.owner_id)) || userId;
+        (existingWallet?.owner_id && String(existingWallet.owner_id)) ||
+        info.ownerId;
+
+      let nextBal = topupUsd;
 
       if (resolvedOwner && isUuid(resolvedOwner)) {
         const currentBal = Number(existingWallet?.balance_usd ?? 0);
-        const nextBal = Number((currentBal + topupUsd).toFixed(4));
+        nextBal = Number((currentBal + topupUsd).toFixed(4));
 
         await db.from("cell_wallets").upsert(
           {
@@ -328,6 +472,39 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      // Ping Founder HQ Immediately on Cash Collected!
+      await notifyFounderTelegram({
+        category: "billing",
+        html: [
+          `💰 <b>USAGE WALLET TOP-UP! (+$${topupUsd.toFixed(2)})</b>`,
+          `🏢 <b>Business:</b> ${escapeTelegramHtml(info.cellName)}`,
+          `👤 <b>Member:</b> ${escapeTelegramHtml(info.customerName)}${
+            info.email ? ` (<code>${escapeTelegramHtml(info.email)}</code>)` : ""
+          }`,
+          `💳 <b>New Wallet Balance:</b> <b>$${nextBal.toFixed(2)}</b>${
+            enableAuto ? ` · ⚡ Auto-Recharge ON` : ""
+          }`,
+        ].join("\n"),
+        buttonText: "Open Founder Money Trail ↗",
+        buttonUrl: `${appBase}/founder`,
+      });
+
+      // Also send receipt to Member if they connected Telegram (and aren't Founder)
+      if (resolvedOwner && info.email !== "getvoicel@gmail.com") {
+        await notifyUserTelegram({
+          userId: resolvedOwner,
+          email: info.email || null,
+          category: "billing",
+          html: [
+            `💳 <b>Usage Wallet Credited (+$${topupUsd.toFixed(2)})</b>`,
+            `🏢 <b>Cell:</b> ${escapeTelegramHtml(info.cellName)}`,
+            `✅ <b>Updated Balance:</b> <b>$${nextBal.toFixed(2)}</b>`,
+          ].join("\n"),
+          buttonText: "Open Voicel Wallet ↗",
+          buttonUrl: `${appBase}/settings`,
+        });
+      }
+
       return NextResponse.json({
         ok: true,
         fulfilled: "wallet_topup",
@@ -336,17 +513,75 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 1B. SaaS Plan Subscription ($697 Growth / $997 Scale / $1,997 Agency)
-    const rawPlan = String(metadata.plan_tier || "growth").toLowerCase();
-    const planTier = ["growth", "scale", "agency"].includes(rawPlan)
-      ? rawPlan
-      : "growth";
+    // 1B. SaaS Plan Subscription ($697 Growth / $997 Scale / $1,997 Agency) OR Founding 25 License
+    const isLifetimePaymentLink =
+      checkoutKind === "founding_lifetime" ||
+      metadata.plan_tier === "lifetime" ||
+      (obj.mode === "payment" && amountPaidUsd >= 1400);
 
-    if (isUuid(userId)) {
+    const rawPlan = isLifetimePaymentLink
+      ? "lifetime"
+      : String(metadata.plan_tier || "growth").toLowerCase();
+
+    const planTier = ["growth", "scale", "agency", "lifetime"].includes(rawPlan)
+      ? rawPlan
+      : amountPaidUsd >= 1600
+        ? "agency"
+        : amountPaidUsd >= 840
+          ? "scale"
+          : "growth";
+
+    let matchedOwnerId = info.ownerId;
+
+    // Match Payment Link buyers by email if metadata.user_id wasn't attached
+    if (!isUuid(matchedOwnerId) && info.email) {
+      const { data: billingMatch } = await db
+        .from("user_billing")
+        .select("user_id")
+        .ilike("email", info.email)
+        .maybeSingle();
+      if (billingMatch?.user_id) {
+        matchedOwnerId = String(billingMatch.user_id);
+      }
+    }
+
+    if (isUuid(matchedOwnerId)) {
+      const cellTierValue = planTier === "lifetime" ? "agency" : planTier;
       await db
         .from("living_cells")
-        .update({ plan_tier: planTier, status: "active" })
-        .eq("owner_id", userId);
+        .update({ plan_tier: cellTierValue, status: "active" })
+        .eq("owner_id", matchedOwnerId);
+
+      const tierMrrMap: Record<string, number> = {
+        agency: 1997,
+        scale: 997,
+        growth: 697,
+        lifetime: 0,
+      };
+
+      await db
+        .from("user_billing")
+        .upsert(
+          {
+            user_id: matchedOwnerId,
+            ...(info.email ? { email: info.email } : {}),
+            tier: planTier,
+            mrr_usd: tierMrrMap[planTier] ?? 697,
+            ...(isLifetimePaymentLink
+              ? { lifetime_license_paid_usd: amountPaidUsd }
+              : {}),
+            billing_status: "active",
+            ...(stripeCustomerId
+              ? { stripe_customer_id: stripeCustomerId }
+              : {}),
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "user_id" }
+        )
+        .then(
+          (r) => r,
+          () => null
+        );
 
       if (stripeCustomerId && isUuid(workspaceId)) {
         await db
@@ -360,13 +595,56 @@ export async function POST(req: NextRequest) {
     } else if (isUuid(workspaceId)) {
       await db
         .from("living_cells")
-        .update({ plan_tier: planTier, status: "active" })
+        .update({
+          plan_tier: planTier === "lifetime" ? "agency" : planTier,
+          status: "active",
+        })
         .eq("id", workspaceId);
+    }
+
+    const planDisplayMap: Record<string, string> = {
+      growth: "Growth ($697/mo)",
+      scale: "Scale ($997/mo)",
+      agency: "Agency Multi-Cell ($1,997/mo)",
+      lifetime: "Founding 25 Lifetime License",
+    };
+    const planLabel = planDisplayMap[planTier] || planTier.toUpperCase();
+
+    // Fire Instant Cash Alert to Founder Phone!
+    await notifyFounderTelegram({
+      category: "billing",
+      html: [
+        isLifetimePaymentLink
+          ? `👑 <b>NEW FOUNDING 25 LIFETIME SALE! (+$${amountPaidUsd.toLocaleString("en-US")})</b>`
+          : `💰 <b>NEW STRIPE SUBSCRIPTION! (+$${amountPaidUsd.toLocaleString("en-US")})</b>`,
+        `🚀 <b>Plan:</b> <b>${escapeTelegramHtml(planLabel)}</b>`,
+        `🏢 <b>Workspace:</b> ${escapeTelegramHtml(info.cellName)}`,
+        `👤 <b>Customer:</b> ${escapeTelegramHtml(info.customerName)}${
+          info.email ? ` (<code>${escapeTelegramHtml(info.email)}</code>)` : ""
+        }`,
+      ].join("\n"),
+      buttonText: "Open Founder HQ Telemetry ↗",
+      buttonUrl: `${appBase}/founder`,
+    });
+
+    if (isUuid(matchedOwnerId) && info.email !== "getvoicel@gmail.com") {
+      await notifyUserTelegram({
+        userId: matchedOwnerId,
+        email: info.email || null,
+        category: "billing",
+        html: [
+          `🎉 <b>Voicel Plan Activated · ${escapeTelegramHtml(planLabel)}</b>`,
+          `🏢 <b>Workspace:</b> ${escapeTelegramHtml(info.cellName)}`,
+          `Amount Paid: <b>$${amountPaidUsd.toFixed(2)}</b>`,
+        ].join("\n"),
+        buttonText: "Launch Voicel Command ↗",
+        buttonUrl: `${appBase}/dashboard`,
+      });
     }
 
     return NextResponse.json({
       ok: true,
-      fulfilled: "subscription",
+      fulfilled: isLifetimePaymentLink ? "founding_lifetime" : "subscription",
       planTier,
     });
   }
@@ -404,6 +682,30 @@ export async function POST(req: NextRequest) {
         .update({ plan_tier: nextTier })
         .eq("id", workspaceId);
     }
+
+    const info = await resolveWorkspaceAndOwnerLabel(
+      db,
+      workspaceId,
+      userId,
+      checkoutEmail,
+      checkoutName
+    );
+
+    await notifyFounderTelegram({
+      category: "billing",
+      html: [
+        eventType === "customer.subscription.deleted"
+          ? `⚠️ <b>Subscription Canceled</b>`
+          : `🔄 <b>Subscription Updated (${escapeTelegramHtml(subStatus)})</b>`,
+        `🏢 <b>Workspace:</b> ${escapeTelegramHtml(info.cellName)}`,
+        `👤 <b>Member:</b> ${escapeTelegramHtml(info.customerName)}${
+          info.email ? ` (<code>${escapeTelegramHtml(info.email)}</code>)` : ""
+        }`,
+        `📌 <b>Active Tier:</b> ${escapeTelegramHtml(nextTier.toUpperCase())}`,
+      ].join("\n"),
+      buttonText: "Open Founder HQ ↗",
+      buttonUrl: `${appBase}/founder`,
+    });
 
     return NextResponse.json({
       ok: true,
