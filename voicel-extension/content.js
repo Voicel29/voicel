@@ -1,13 +1,16 @@
-// Voicel Lead Extractor — Multi-Platform Content Engine & Shadow-DOM UI (Update 3 of 3 + AI Chloe Auto-Scrape Bridge)
+// Voicel Lead Extractor — Multi-Platform Content Engine & Shadow-DOM UI
 // Features:
 // - Google Maps 2-Phase Zero-Scroll Bulk Engine (150 / 300 / 500+ target pills, multi-zone /search?tbm=map harvester)
 // - 8-Worker Parallel Website Enricher Pool (Emails + fallback Phones + IG, FB, TT, LI, X, YT, WA)
 // - Instagram, TikTok, Facebook Pages/Places & Google Turbo X-Ray Bulk Extractors
-// - Silent Voicel Session Sync, Live Workspace Bridge & Hands-Free AI Chloe Auto-Scrape Trigger (voicel.xyz + localhost:3000)
+// - Silent Voicel Session Sync, Live Workspace Bridge & Hands-Free AI Chloe Multi-Query Mission Runner (voicel.xyz + localhost:3000)
 
 (() => {
   if (window.__VOICEL_EXTRACTOR_MOUNTED__) return;
   window.__VOICEL_EXTRACTOR_MOUNTED__ = true;
+
+  // Capture initial URL at millisecond 0 BEFORE Google Maps rewrites query params or hash
+  const INITIAL_BOOT_HREF = window.location.href;
 
   const HOST = window.location.hostname.toLowerCase();
   const IS_VOICEL_APP =
@@ -16,7 +19,7 @@
     (HOST === "localhost" && window.location.port === "3000");
 
   // ============================================================================
-  // 1. SILENT VOICEL APP BRIDGE + AI CHLOE AUTO-SCRAPE LISTENER (voicel.xyz & localhost:3000)
+  // 1. SILENT VOICEL APP BRIDGE + AI CHLOE MULTI-QUERY LISTENER (voicel.xyz & localhost:3000)
   // ============================================================================
   if (IS_VOICEL_APP) {
     const syncAuthToExtension = () => {
@@ -48,7 +51,7 @@
     syncAuthToExtension();
     window.addEventListener("focus", syncAuthToExtension);
 
-    // Optional AI Chloe Hands-Free Auto-Scrape Bridge
+    // Hands-Free AI Chloe Multi-Query Auto-Scrape Bridge
     window.addEventListener("message", (event) => {
       if (event.source !== window || !event.data) return;
       const msg = event.data;
@@ -59,36 +62,54 @@
         "*"
       );
 
-      if (msg.workspaceId) {
-        chrome.runtime
-          .sendMessage({
-            type: "VOICEL_SAVE_SETTINGS",
-            selectedWorkspaceId: msg.workspaceId,
-          })
-          .catch(() => {});
-      }
-
-      const firstQuery =
-        Array.isArray(msg.queries) && msg.queries[0]
-          ? `${msg.queries[0]} ${msg.city || ""}`.trim()
-          : "";
-
-      if (firstQuery) {
-        const autoParams = new URLSearchParams({
-          voicel_auto: "1",
-          voicel_target: String(msg.targetMax || 300),
-          voicel_ws: String(msg.workspaceId || "house"),
-          voicel_list: String(msg.listName || `${firstQuery} · Chloe`),
-        });
-        const mapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(
-          firstQuery
-        )}?${autoParams.toString()}`;
-        window.open(mapsUrl, "_blank", "noopener,noreferrer");
-      }
+      chrome.runtime
+        .sendMessage({
+          type: "VOICEL_START_CHLOE_MISSION",
+          payload: {
+            missionId: msg.missionId,
+            workspaceId: msg.workspaceId || msg.targetWorkspaceId || "house",
+            queries: Array.isArray(msg.queries) ? msg.queries : [],
+            city: msg.city || "",
+            targetMax:
+              Number(msg.targetMax || msg.maxLeadsPerQuery) || 200,
+            listName: msg.listName || "",
+            autoDedupe:
+              msg.autoDedupe !== undefined
+                ? msg.autoDedupe !== false
+                : msg.runDedupeAfter !== false,
+            autoVerify:
+              msg.autoVerify !== undefined
+                ? msg.autoVerify !== false
+                : Number(msg.verifyLimit ?? msg.verifyPhoneCap ?? 50) > 0,
+            verifyLimit: Number(
+              msg.verifyLimit ?? msg.verifyPhoneCap ?? 50
+            ),
+          },
+        })
+        .catch(() => {});
     });
 
     chrome.runtime.onMessage.addListener((msg) => {
-      if (!msg || msg.type !== "VOICEL_BRIDGE_PROSPECTS_IMPORTED") return;
+      if (!msg || typeof msg.type !== "string") return;
+
+      // Forward live Chloe multi-query progress & completion straight to Voicel React app
+      if (msg.type === "VOICEL_CHLOE_MISSION_PROGRESS") {
+        window.postMessage(
+          { source: "voicel-chloe-mission-progress", ...(msg.payload || {}) },
+          "*"
+        );
+        return;
+      }
+
+      if (msg.type === "VOICEL_CHLOE_MISSION_COMPLETE") {
+        window.postMessage(
+          { source: "voicel-chloe-mission-complete", ...(msg.payload || {}) },
+          "*"
+        );
+        return;
+      }
+
+      if (msg.type !== "VOICEL_BRIDGE_PROSPECTS_IMPORTED") return;
       const payload = msg.payload || {};
 
       if (
@@ -161,17 +182,6 @@
 
           parsedStore.allProspects = [...mappedForLocal, ...existing];
           window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsedStore));
-
-          // Notify active Voicel tab (including AI Chloe mission runner) of incoming batch
-          window.postMessage(
-            {
-              source: "voicel-extension-leads-imported",
-              count: mappedForLocal.length,
-              listName: payload.listName || "Extension Import",
-              workspaceId: activeWs,
-            },
-            "*"
-          );
         } catch {
           // Ignore localStorage parse error
         }
@@ -181,6 +191,18 @@
         (payload.summary &&
           (payload.summary.inserted || 0) + (payload.summary.enriched || 0)) ||
         (Array.isArray(payload.prospects) ? payload.prospects.length : 0);
+
+      // ALWAYS notify Voicel tab (Cloud Synced AND Local Bridge) when leads land!
+      window.postMessage(
+        {
+          source: "voicel-extension-leads-imported",
+          count,
+          listName: payload.listName || "Extension Import",
+          workspaceId: payload.workspaceId || "house",
+          mode: payload.mode || "cloud",
+        },
+        "*"
+      );
 
       if (count > 0) {
         const existingBanner = document.getElementById("voicel-ext-import-toast");
@@ -262,6 +284,7 @@
     minimized: false,
     isRunning: false,
     autoImportOnComplete: false,
+    isChloeWorkerTab: false,
     phase: "idle", // idle | harvesting | enriching | done
     targetMax: 300, // 150 | 300 | 550 (displayed as 150 / 300 / 500+)
     harvestProgressPct: 0,
@@ -675,11 +698,22 @@
     state.statusText = `Complete · ${m.total} leads (${m.phones} phones, ${m.emails} emails, ${m.socials} w/ socials).`;
     persistQueueDebounced();
 
-    if (state.autoImportOnComplete && state.leadsMap.size > 0) {
+    if (state.autoImportOnComplete) {
       state.autoImportOnComplete = false;
-      setTimeout(() => {
-        pushDirectlyToVoicel();
-      }, 450);
+      if (state.leadsMap.size > 0) {
+        setTimeout(() => {
+          pushDirectlyToVoicel();
+        }, 450);
+      } else if (state.isChloeWorkerTab) {
+        state.isChloeWorkerTab = false;
+        chrome.runtime
+          .sendMessage({
+            type: "VOICEL_CHLOE_STEP_FINISHED",
+            importedCount: 0,
+            listName: state.listName,
+          })
+          .catch(() => {});
+      }
     }
   }
 
@@ -872,7 +906,9 @@
       }
     } else {
       // Fallback: inspect meta og:image / staticmap center if URL hasn't updated @lat,lng yet
-      const metaImg = document.querySelector('meta[itemprop="image"], meta[property="og:image"]');
+      const metaImg = document.querySelector(
+        'meta[itemprop="image"], meta[property="og:image"]'
+      );
       const content = (metaImg && metaImg.getAttribute("content")) || "";
       const cMatch = content.match(/center=(-?\d+\.\d+)(?:%2C|,)(-?\d+\.\d+)/i);
       if (cMatch) {
@@ -961,9 +997,7 @@
 
     if (Array.isArray(placeArr[34])) {
       const flat = JSON.stringify(placeArr[34]);
-      const m = flat.match(
-        /"((?:Open|Closed|Closes|Opens)[^"]{0,40})"/i
-      );
+      const m = flat.match(/"((?:Open|Closed|Closes|Opens)[^"]{0,40})"/i);
       if (m && m[1]) return m[1];
     }
     return "";
@@ -2321,6 +2355,23 @@
         state.statusText = `Done! ${totalInserted} imported${
           totalEnriched > 0 ? ` + ${totalEnriched} enriched` : ""
         } in "${finalListName}".`;
+
+        if (state.isChloeWorkerTab) {
+          state.isChloeWorkerTab = false;
+          const importedTotal =
+            totalInserted + totalEnriched || leads.length;
+          state.statusText = `Imported ${importedTotal} leads · advancing Chloe mission...`;
+          renderUI();
+          setTimeout(() => {
+            chrome.runtime
+              .sendMessage({
+                type: "VOICEL_CHLOE_STEP_FINISHED",
+                importedCount: importedTotal,
+                listName: finalListName,
+              })
+              .catch(() => {});
+          }, 600);
+        }
       }
     } catch (err) {
       state.errorMessage =
@@ -3499,7 +3550,7 @@
   }
 
   // ============================================================================
-  // 10. INITIAL HYDRATION, POPUP STORAGE SYNC, AUTO-TRIGGER & SPA URL WATCHER
+  // 10. INITIAL HYDRATION, CHLOE TAB DETECTION, AUTO-TRIGGER & SPA URL WATCHER
   // ============================================================================
   async function bootstrap() {
     try {
@@ -3534,11 +3585,50 @@
       // Use defaults if background worker is waking up
     }
 
-    const bootUrl = new URL(window.location.href);
-    const isChloeAutoRun = bootUrl.searchParams.get("voicel_auto") === "1";
-    const autoTarget = Number(bootUrl.searchParams.get("voicel_target"));
-    const autoWs = bootUrl.searchParams.get("voicel_ws");
-    const autoList = bootUrl.searchParams.get("voicel_list");
+    // Use INITIAL_BOOT_HREF captured at millisecond 0 so Google Maps URL rewrites never erase auto-run flags
+    const bootUrl = new URL(INITIAL_BOOT_HREF);
+    let isChloeAutoRun =
+      bootUrl.searchParams.get("voicel_auto") === "1" ||
+      INITIAL_BOOT_HREF.includes("voicel_chloe=1") ||
+      INITIAL_BOOT_HREF.includes("voicel_auto=1") ||
+      window.location.hash.includes("voicel_chloe=1");
+    let rawAutoTarget = Number(bootUrl.searchParams.get("voicel_target"));
+    let autoTarget =
+      rawAutoTarget >= 450
+        ? 550
+        : rawAutoTarget >= 220
+        ? 300
+        : rawAutoTarget > 0
+        ? 150
+        : 0;
+    let autoWs = bootUrl.searchParams.get("voicel_ws");
+    let autoList = bootUrl.searchParams.get("voicel_list");
+    let chloeStepLabel = "";
+
+    // Check background mission controller by Chrome Tab ID
+    try {
+      const chloeCheck = await chrome.runtime.sendMessage({
+        type: "VOICEL_GET_CHLOE_TAB_MISSION",
+      });
+      if (
+        chloeCheck &&
+        chloeCheck.ok &&
+        chloeCheck.isChloeWorker &&
+        chloeCheck.mission
+      ) {
+        const m = chloeCheck.mission;
+        isChloeAutoRun = true;
+        state.isChloeWorkerTab = true;
+        autoTarget = m.targetMax || 300;
+        autoWs = m.workspaceId || "house";
+        autoList = m.currentListName || "";
+        chloeStepLabel = `(${(m.currentIndex || 0) + 1}/${
+          (m.queries && m.queries.length) || 1
+        })`;
+      }
+    } catch {
+      // Fallback to URL check
+    }
 
     if (autoTarget && [150, 300, 550].includes(autoTarget)) {
       state.targetMax = autoTarget;
@@ -3582,11 +3672,20 @@
       state.leadsMap.clear();
       state.featureIdIndex.clear();
       state.phoneIndex.clear();
-      state.statusText = "AI Chloe Mission active · starting zero-scroll harvest...";
+      state.statusText =
+        `AI Chloe Mission ${chloeStepLabel} active · auto-starting harvest...`.trim();
       renderUI();
-      setTimeout(() => {
-        if (!state.isRunning) startExtraction();
-      }, 1800);
+
+      const tryAutoStart = (attempt = 1) => {
+        if (state.isRunning) return;
+        const ctx = getGoogleMapsSearchContext();
+        if (ctx.query || attempt >= 4) {
+          startExtraction();
+        } else {
+          setTimeout(() => tryAutoStart(attempt + 1), 800);
+        }
+      };
+      setTimeout(() => tryAutoStart(1), 1500);
     }
   }
 

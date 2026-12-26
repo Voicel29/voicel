@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Bot,
@@ -28,7 +28,7 @@ import {
   type SupportTicketCategory,
   type SupportTicketPriority,
 } from "@/context/VoicelContext";
-import type { OfferNucleus } from "@/lib/types";
+import type { OfferNucleus, Prospect } from "@/lib/types";
 
 type ChloePanelTab = "chat" | "builder" | "queue";
 type BuilderPlaybookKey =
@@ -86,9 +86,101 @@ interface ChloeChatTurn {
   role: "user" | "chloe";
   text: string;
   timestamp: string;
+  missionId?: string;
+  isLiveRunning?: boolean;
+  liveStatusLine?: string;
   executedSteps?: string[];
   mapsQuickLinks?: { label: string; url: string }[];
   scheduledBadge?: string;
+}
+
+interface PendingScrapeContinuation {
+  missionId: string;
+  missionTitle: string;
+  workspaceId: string;
+  workspaceName: string;
+  city: string;
+  queries: string[];
+  runDedupe: boolean;
+  verifySms: {
+    enabled: boolean;
+    maxCount: number;
+    listName?: string;
+  } | null;
+  openTicket: {
+    subject: string;
+    category: SupportTicketCategory;
+    priority: SupportTicketPriority;
+    description: string;
+  } | null;
+  navigateTo: string | null;
+}
+
+// Module-level pure helpers so eslint(react-hooks/purity) never flags Date.now() inside component
+let chloeSeqCounter = 1000;
+function makeChloeId(prefix: string): string {
+  chloeSeqCounter += 1;
+  const isoStamp = new Date().toISOString().replace(/\D/g, "").slice(8, 17);
+  return `${prefix}-${isoStamp}-${chloeSeqCounter}`;
+}
+
+function currentIsoTimestamp(): string {
+  return new Date().toISOString();
+}
+
+function plusOneHourIsoTimestamp(): string {
+  const d = new Date();
+  d.setHours(d.getHours() + 1);
+  return d.toISOString();
+}
+
+function getDefaultTomorrow7AmLocal(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(7, 0, 0, 0);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
+
+function nowTimeLabel(): string {
+  return new Date().toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function readSupabaseTokenFromStorage(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i) || "";
+      if (
+        (key.startsWith("sb-") && key.includes("auth-token")) ||
+        key.includes("supabase.auth.token")
+      ) {
+        const raw = window.localStorage.getItem(key);
+        if (!raw) continue;
+        if (/^eyJ[A-Za-z0-9_-]+\./.test(raw)) return raw;
+        const parsed = JSON.parse(raw) as {
+          access_token?: string;
+          currentSession?: { access_token?: string };
+          session?: { access_token?: string };
+        };
+        if (parsed?.access_token) return parsed.access_token;
+        if (parsed?.currentSession?.access_token) {
+          return parsed.currentSession.access_token;
+        }
+        if (parsed?.session?.access_token) {
+          return parsed.session.access_token;
+        }
+      }
+    }
+  } catch {
+    // Ignore storage parse errors
+  }
+  return "";
 }
 
 const QUICK_POWER_PROMPTS: { label: string; command: string }[] = [
@@ -219,25 +311,9 @@ const BUILDER_PLAYBOOKS: Record<
   },
 };
 
-function getDefaultTomorrow7AmLocal(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 1);
-  d.setHours(7, 0, 0, 0);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-    d.getHours()
-  )}:${pad(d.getMinutes())}`;
-}
-
-function nowTimeLabel(): string {
-  return new Date().toLocaleTimeString([], {
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
 export default function AiChloeCopilot() {
   const router = useRouter();
+  const voicelCtx = useVoicel();
   const {
     clientCells,
     activeCell,
@@ -258,7 +334,7 @@ export default function AiChloeCopilot() {
     executeChloeMissionNow,
     deleteChloeMission,
     showToast,
-  } = useVoicel();
+  } = voicelCtx;
 
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimizedBadge, setIsMinimizedBadge] = useState(false);
@@ -271,6 +347,10 @@ export default function AiChloeCopilot() {
     {}
   );
   const extensionAckRef = useRef<Set<string>>(new Set());
+  const pendingContinuationsRef = useRef<
+    Map<string, PendingScrapeContinuation>
+  >(new Map());
+  const activeRunningMissionIdRef = useRef<string | null>(null);
 
   // Deferred Nucleus sync when a brand-new Client Cell is spawned on the fly
   const [pendingCellNucleusSync, setPendingCellNucleusSync] = useState<{
@@ -288,7 +368,8 @@ export default function AiChloeCopilot() {
   ]);
 
   // Visual 5-Step Pipeline Builder state
-  const [builderTargetCellId, setBuilderTargetCellId] = useState<string>("__active__");
+  const [builderTargetCellId, setBuilderTargetCellId] =
+    useState<string>("__active__");
   const [builderNewCellName, setBuilderNewCellName] = useState("");
   const [builderPlaybook, setBuilderPlaybook] =
     useState<BuilderPlaybookKey>("agency_4k");
@@ -300,9 +381,9 @@ export default function AiChloeCopilot() {
   const [builderEnableVerify, setBuilderEnableVerify] = useState(true);
   const [builderVerifyCap, setBuilderVerifyCap] = useState(50);
   const [builderVerifyList, setBuilderVerifyList] = useState("All");
-  const [builderDeployMode, setBuilderDeployMode] = useState<"now" | "scheduled">(
-    "now"
-  );
+  const [builderDeployMode, setBuilderDeployMode] = useState<
+    "now" | "scheduled"
+  >("now");
   const [builderScheduleLocal, setBuilderScheduleLocal] = useState<string>(() =>
     getDefaultTomorrow7AmLocal()
   );
@@ -324,19 +405,299 @@ export default function AiChloeCopilot() {
     [chloeMissions]
   );
 
-  // Listen for Chrome Extension ACK when Chloe dispatches an auto-scrape command
+  // Sync freshly imported Cloud or Local Bridge leads into React state
+  const syncImportedWorkspaceProspects = useCallback(
+    async (workspaceId: string): Promise<number> => {
+      const maybeRefresh = voicelCtx as unknown as {
+        refreshWorkspaceData?: () => Promise<void>;
+        reloadProspects?: () => Promise<void>;
+        setProspects?: React.Dispatch<React.SetStateAction<Prospect[]>>;
+      };
+
+      if (typeof maybeRefresh.refreshWorkspaceData === "function") {
+        await maybeRefresh.refreshWorkspaceData();
+      } else if (typeof maybeRefresh.reloadProspects === "function") {
+        await maybeRefresh.reloadProspects();
+      }
+
+      try {
+        const token = readSupabaseTokenFromStorage();
+        if (token) {
+          const res = await fetch(
+            `/api/prospects?workspaceId=${encodeURIComponent(workspaceId)}`,
+            {
+              method: "GET",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                Accept: "application/json",
+              },
+              cache: "no-store",
+            }
+          );
+
+          if (res.ok) {
+            const data = (await res.json()) as {
+              ok?: boolean;
+              prospects?: Prospect[];
+            };
+            if (Array.isArray(data.prospects)) {
+              if (typeof maybeRefresh.setProspects === "function") {
+                maybeRefresh.setProspects(data.prospects);
+              } else {
+                switchCell(workspaceId);
+              }
+              return data.prospects.length;
+            }
+          }
+        }
+      } catch {
+        // Fallback to local cell refresh below
+      }
+
+      switchCell(workspaceId);
+      return 0;
+    },
+    [switchCell, voicelCtx]
+  );
+
+  const updateMissionChatTurn = useCallback(
+    (
+      missionId: string,
+      patch: {
+        appendSteps?: string[];
+        liveStatusLine?: string | undefined;
+        isLiveRunning?: boolean;
+      }
+    ) => {
+      setMessages((prev) =>
+        prev.map((turn) => {
+          if (turn.missionId !== missionId) return turn;
+          const nextSteps = patch.appendSteps
+            ? [...(turn.executedSteps || []), ...patch.appendSteps]
+            : turn.executedSteps;
+          return {
+            ...turn,
+            executedSteps: nextSteps,
+            liveStatusLine:
+              patch.liveStatusLine !== undefined
+                ? patch.liveStatusLine
+                : turn.liveStatusLine,
+            isLiveRunning:
+              patch.isLiveRunning !== undefined
+                ? patch.isLiveRunning
+                : turn.isLiveRunning,
+          };
+        })
+      );
+    },
+    []
+  );
+
+  // Listen for Chrome Extension ACK, Live Scrape Progress, Batch Imports & Mission Complete
   useEffect(() => {
-    const onMsg = (event: MessageEvent) => {
+    const onMsg = async (event: MessageEvent) => {
       if (event.source !== window || !event.data) return;
-      const data = event.data as { source?: string; missionId?: string };
+      const data = event.data as {
+        source?: string;
+        missionId?: string;
+        stepIndex?: number;
+        totalSteps?: number;
+        currentQuery?: string;
+        totalImported?: number;
+        listsCreated?: string[];
+        count?: number;
+        listName?: string;
+        workspaceId?: string;
+      };
+
+      // 1. Extension acknowledged Chloe mission start
       if (data.source === "voicel-chloe-extension-ack" && data.missionId) {
         extensionAckRef.current.add(data.missionId);
         setExtensionAckIds((prev) => ({ ...prev, [data.missionId!]: true }));
+        updateMissionChatTurn(data.missionId, {
+          isLiveRunning: true,
+          liveStatusLine:
+            "Chrome Extractor linked · auto-starting zero-scroll Google Maps harvest...",
+        });
+        return;
+      }
+
+      // 2. Live query-by-query progress from background.js
+      if (data.source === "voicel-chloe-mission-progress" && data.missionId) {
+        const idx = (Number(data.stepIndex) || 0) + 1;
+        const tot = Number(data.totalSteps) || 1;
+        const q = data.currentQuery || "Google Maps";
+        const imp = Number(data.totalImported) || 0;
+        updateMissionChatTurn(data.missionId, {
+          isLiveRunning: true,
+          liveStatusLine: `Scraping query ${idx}/${tot}: "${q}" (${imp} leads imported so far)...`,
+        });
+        return;
+      }
+
+      // 3. Individual batch imported -> log receipt & sync workspace view live
+      if (data.source === "voicel-extension-leads-imported") {
+        const activeMid = activeRunningMissionIdRef.current;
+        const count = Number(data.count) || 0;
+        const lName = data.listName || "Chloe List";
+        if (activeMid && count > 0) {
+          updateMissionChatTurn(activeMid, {
+            appendSteps: [`Imported ${count} leads → list "${lName}"`],
+          });
+        }
+        if (data.workspaceId) {
+          void syncImportedWorkspaceProspects(data.workspaceId);
+        }
+        return;
+      }
+
+      // 4. ALL queries scraped & imported -> NOW run Dedupe + Carrier Verify + Notifications!
+      if (data.source === "voicel-chloe-mission-complete") {
+        const mid = data.missionId || activeRunningMissionIdRef.current || "";
+        const continuation = pendingContinuationsRef.current.get(mid);
+        pendingContinuationsRef.current.delete(mid);
+        if (activeRunningMissionIdRef.current === mid) {
+          activeRunningMissionIdRef.current = null;
+        }
+
+        const totalImported = Number(data.totalImported) || 0;
+        const listsCreated = Array.isArray(data.listsCreated)
+          ? data.listsCreated
+          : [];
+        const targetWsId =
+          continuation?.workspaceId || data.workspaceId || activeCell.id;
+        const targetWsName = continuation?.workspaceName || activeCell.name;
+
+        updateMissionChatTurn(mid, {
+          isLiveRunning: true,
+          liveStatusLine: `Scrape finished (${totalImported} leads across ${
+            listsCreated.length || 1
+          } list(s)) · syncing Cell & running Dedupe + Carrier Verify...`,
+        });
+
+        await syncImportedWorkspaceProspects(targetWsId);
+        await new Promise((r) => window.setTimeout(r, 900));
+
+        const postScrapeSteps: string[] = [
+          `Auto-Scrape Complete: ${totalImported} total leads imported across ${
+            listsCreated.length || 1
+          } list(s) into ${targetWsName}`,
+        ];
+
+        let removedDupes = 0;
+        let mergedFields = 0;
+        if (continuation?.runDedupe) {
+          const dedupeRes = scanAndCleanDuplicates({
+            workspaceId: targetWsId,
+            listName: continuation.verifySms?.listName || "All",
+          });
+          removedDupes = dedupeRes.removedCount;
+          mergedFields = dedupeRes.enrichedFieldsCount;
+          postScrapeSteps.push(
+            `Pre-Verify Dedupe: ${removedDupes} duplicate(s) removed · ${mergedFields} field(s) smart-merged`
+          );
+        }
+
+        let verifiedCount = 0;
+        let cachedHits = 0;
+        let liveVerifyCost = 0;
+        if (
+          continuation?.verifySms?.enabled &&
+          continuation.verifySms.maxCount > 0
+        ) {
+          updateMissionChatTurn(mid, {
+            isLiveRunning: true,
+            liveStatusLine: `Verifying ${continuation.verifySms.maxCount} phone numbers via Carrier Cache Guard...`,
+          });
+
+          const vRes = await verifyProspectsBatch({
+            workspaceId: targetWsId,
+            maxCount: continuation.verifySms.maxCount,
+            listName: continuation.verifySms.listName,
+          });
+          verifiedCount = vRes.totalProcessed;
+          cachedHits = vRes.cacheHits;
+          liveVerifyCost = vRes.estimatedCostUsd;
+          postScrapeSteps.push(
+            `SMS Carrier Verify: ${verifiedCount} checked (${cachedHits} cached $0 · $${liveVerifyCost.toFixed(
+              3
+            )} live)`
+          );
+        }
+
+        if (continuation?.openTicket) {
+          const tkt = createSupportTicket(continuation.openTicket);
+          postScrapeSteps.push(`Opened Support Ticket ${tkt.ticketNumber}`);
+        }
+
+        const finishMsg = `Hey! Chloe here — just finished scraping & importing ${totalImported} leads into ${targetWsName}, scrubbed ${removedDupes} duplicates, and verified ${verifiedCount} numbers! Let's make dat money now!`;
+        postScrapeSteps.push(finishMsg);
+
+        updateMissionChatTurn(mid, {
+          appendSteps: postScrapeSteps,
+          isLiveRunning: false,
+          liveStatusLine: undefined,
+        });
+
+        pushNotification({
+          kind: "chloe",
+          title: `AI Chloe Finished: ${
+            continuation?.missionTitle || "Autonomous Scrape & Verify"
+          }`,
+          body: finishMsg,
+          badge: "AI Chloe ✓",
+          href: "/prospects",
+          workspaceId: targetWsId,
+        });
+
+        showToast(finishMsg);
+
+        // Fire optional $0 Mobile Ping (Telegram / Webhook) once /api/chloe/notify is configured
+        fetch("/api/chloe/notify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            missionTitle:
+              continuation?.missionTitle || "Autonomous Pipeline Complete",
+            workspaceName: targetWsName,
+            city: continuation?.city || "",
+            totalImported,
+            listsCreated,
+            duplicatesRemoved: removedDupes,
+            verifiedCount,
+            cachedHits,
+            liveVerifyCostUsd: liveVerifyCost,
+            message: finishMsg,
+          }),
+        }).catch(() => {
+          // Safe no-op until /api/chloe/notify Telegram route is configured
+        });
+
+        if (continuation?.navigateTo) {
+          router.push(continuation.navigateTo);
+        } else if (
+          typeof window !== "undefined" &&
+          window.location.pathname === "/prospects"
+        ) {
+          await syncImportedWorkspaceProspects(targetWsId);
+        }
       }
     };
+
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, []);
+  }, [
+    activeCell.id,
+    activeCell.name,
+    createSupportTicket,
+    pushNotification,
+    router,
+    scanAndCleanDuplicates,
+    showToast,
+    syncImportedWorkspaceProspects,
+    updateMissionChatTurn,
+    verifyProspectsBatch,
+  ]);
 
   // Complete full 9-field Nucleus sync once a newly created Client Cell hydrates in state
   useEffect(() => {
@@ -385,23 +746,40 @@ export default function AiChloeCopilot() {
         {
           source: "voicel-chloe-auto-scrape",
           missionId: params.missionId,
+          workspaceId: params.targetWorkspaceId,
           targetWorkspaceId: params.targetWorkspaceId,
           targetWorkspaceName: params.targetWorkspaceName,
           city: params.city,
           queries: params.queries,
+          targetMax: params.maxLeadsPerQuery,
           maxLeadsPerQuery: params.maxLeadsPerQuery,
+          autoDedupe: params.runDedupe,
           runDedupeAfter: params.runDedupe,
+          autoVerify: params.verifyCap > 0,
+          verifyLimit: params.verifyCap,
           verifyPhoneCap: params.verifyCap,
         },
         "*"
       );
 
-      // Fallback: if extension hasn't ACKed within 900ms, open the primary Maps search tab ready for 1-click extraction
+      // Fallback ONLY if extension content script hasn't mounted on this Voicel tab yet
       window.setTimeout(() => {
         if (!extensionAckRef.current.has(params.missionId) && links[0]) {
-          window.open(links[0].url, "_blank", "noopener,noreferrer");
+          updateMissionChatTurn(params.missionId, {
+            isLiveRunning: true,
+            liveStatusLine:
+              "Opened Google Maps auto-extract tab (tip: reload chrome://extensions & refresh this Voicel tab for multi-query chaining).",
+          });
+          const fallbackParams = new URLSearchParams({
+            voicel_auto: "1",
+            voicel_target: String(params.maxLeadsPerQuery || 200),
+            voicel_ws: params.targetWorkspaceId || "house",
+            voicel_list: `${links[0].label} · Chloe`,
+          });
+          const fallbackUrl = `${links[0].url}?${fallbackParams.toString()}#voicel_chloe=1`;
+          window.open(fallbackUrl, "_blank", "noopener,noreferrer");
         }
-      }, 900);
+      }, 1400);
     }
 
     return links;
@@ -410,6 +788,8 @@ export default function AiChloeCopilot() {
   const executePlanFromChloe = async (plan: ChloeApiPlan) => {
     const executedSteps: string[] = [];
     let mapsQuickLinks: { label: string; url: string }[] = [];
+    let activeMissionId: string | undefined;
+    let waitingForExtension = false;
 
     // 1. Resolve Target Workspace / Client Cell
     let resolvedCellId = activeCell.id;
@@ -487,21 +867,27 @@ export default function AiChloeCopilot() {
         executedSteps,
         mapsQuickLinks,
         scheduledBadge: plan.schedule.humanWhen,
+        missionId: undefined,
+        waitingForExtension: false,
       };
     }
 
-    // 3. LIVE IMMEDIATE EXECUTION
+    // 3. LIVE IMMEDIATE EXECUTION — Step 1: Offer Nucleus
     if (plan.steps.updateNucleus && plan.targetCell.mode !== "create_new") {
       updateCellNucleus(resolvedCellId, plan.steps.updateNucleus);
       executedSteps.push(
         `Synced Offer Nucleus (${plan.steps.updateNucleus.niche}) in ${resolvedCellName}`
       );
-    } else if (plan.steps.updateNucleus && plan.targetCell.mode === "create_new") {
+    } else if (
+      plan.steps.updateNucleus &&
+      plan.targetCell.mode === "create_new"
+    ) {
       executedSteps.push(
         `Synced Offer Nucleus (${plan.steps.updateNucleus.niche}) into new Cell`
       );
     }
 
+    // Step 2 & 3: Scrape Plan + Chrome Extension Hands-Free Multi-Query Dispatch
     if (plan.steps.scrapePlan) {
       updateScrapePlanner({
         activeCity: plan.steps.scrapePlan.city,
@@ -517,7 +903,24 @@ export default function AiChloeCopilot() {
       );
 
       if (plan.steps.scrapePlan.pushViaExtension) {
-        const runId = `live-${Date.now()}`;
+        const runId = makeChloeId("live");
+        activeMissionId = runId;
+        activeRunningMissionIdRef.current = runId;
+        waitingForExtension = true;
+
+        pendingContinuationsRef.current.set(runId, {
+          missionId: runId,
+          missionTitle: plan.missionTitle,
+          workspaceId: resolvedCellId,
+          workspaceName: resolvedCellName,
+          city: plan.steps.scrapePlan.city,
+          queries: plan.steps.scrapePlan.queries,
+          runDedupe: plan.steps.runDedupe,
+          verifySms: plan.steps.verifySms,
+          openTicket: plan.steps.openTicket,
+          navigateTo: plan.steps.navigateTo,
+        });
+
         mapsQuickLinks = dispatchExtensionScrapeWithFallback({
           missionId: runId,
           targetWorkspaceId: resolvedCellId,
@@ -530,9 +933,18 @@ export default function AiChloeCopilot() {
             ? plan.steps.verifySms.maxCount
             : 0,
         });
+
         executedSteps.push(
-          `Dispatched Chrome Extractor auto-scrape (${plan.steps.scrapePlan.maxLeadsPerQuery}/query → ${resolvedCellName})`
+          `Dispatched Chrome Extractor hands-free scrape (${plan.steps.scrapePlan.queries.length} queries × ${plan.steps.scrapePlan.maxLeadsPerQuery} target → ${resolvedCellName})`
         );
+
+        return {
+          executedSteps,
+          mapsQuickLinks,
+          scheduledBadge: undefined,
+          missionId: activeMissionId,
+          waitingForExtension: true,
+        };
       } else {
         mapsQuickLinks = plan.steps.scrapePlan.queries.map((q) => {
           const full = `${q} ${plan.steps.scrapePlan!.city}`.trim();
@@ -546,6 +958,7 @@ export default function AiChloeCopilot() {
       }
     }
 
+    // Immediate Dedupe & Verify ONLY when there is NO live extension scrape running first
     if (plan.steps.runDedupe) {
       const dedupeRes = scanAndCleanDuplicates({
         workspaceId: resolvedCellId,
@@ -574,7 +987,7 @@ export default function AiChloeCopilot() {
       executedSteps.push(`Opened Support Ticket ${tkt.ticketNumber}`);
     }
 
-    if (executedSteps.length > 0) {
+    if (executedSteps.length > 0 && !waitingForExtension) {
       pushNotification({
         kind: "chloe",
         title: `AI Chloe Executed: ${plan.missionTitle}`,
@@ -589,7 +1002,13 @@ export default function AiChloeCopilot() {
       router.push(plan.steps.navigateTo);
     }
 
-    return { executedSteps, mapsQuickLinks, scheduledBadge: undefined };
+    return {
+      executedSteps,
+      mapsQuickLinks,
+      scheduledBadge: undefined,
+      missionId: activeMissionId,
+      waitingForExtension,
+    };
   };
 
   const handleSendCommand = async (overrideText?: string) => {
@@ -597,7 +1016,7 @@ export default function AiChloeCopilot() {
     if (!clean || isThinking) return;
 
     const userTurn: ChloeChatTurn = {
-      id: `u-${Date.now()}`,
+      id: makeChloeId("u"),
       role: "user",
       text: clean,
       timestamp: nowTimeLabel(),
@@ -628,7 +1047,7 @@ export default function AiChloeCopilot() {
             unverifiedCount,
             duplicateCount: duplicateScanPreview.duplicateCount,
             activeScrapeCity: scrapePlanner.activeCity,
-            clientNowIso: new Date().toISOString(),
+            clientNowIso: currentIsoTimestamp(),
           },
         }),
       });
@@ -638,6 +1057,8 @@ export default function AiChloeCopilot() {
         executedSteps: string[];
         mapsQuickLinks: { label: string; url: string }[];
         scheduledBadge?: string;
+        missionId?: string;
+        waitingForExtension?: boolean;
       } = { executedSteps: [], mapsQuickLinks: [] };
 
       if (plan.ok && plan.autoExecute) {
@@ -645,12 +1066,17 @@ export default function AiChloeCopilot() {
       }
 
       const chloeTurn: ChloeChatTurn = {
-        id: `c-${Date.now()}`,
+        id: makeChloeId("c"),
         role: "chloe",
         text:
           plan.reply ||
           "Done! Everything requested has been synced to your workspace.",
         timestamp: nowTimeLabel(),
+        missionId: execResult.missionId,
+        isLiveRunning: Boolean(execResult.waitingForExtension),
+        liveStatusLine: execResult.waitingForExtension
+          ? "Waiting for Chrome Extractor to finish scraping & importing before running Dedupe + SMS Verify..."
+          : undefined,
         executedSteps:
           execResult.executedSteps.length > 0
             ? execResult.executedSteps
@@ -666,7 +1092,7 @@ export default function AiChloeCopilot() {
       setMessages((prev) => [
         ...prev,
         {
-          id: `c-err-${Date.now()}`,
+          id: makeChloeId("c-err"),
           role: "chloe",
           text: "Hit a brief network hiccup — switch to the Builder tab right above to deploy or schedule the 5-step pipeline directly!",
           timestamp: nowTimeLabel(),
@@ -718,7 +1144,7 @@ export default function AiChloeCopilot() {
       const parsedFuture = new Date(builderScheduleLocal);
       const validFutureIso = !Number.isNaN(parsedFuture.getTime())
         ? parsedFuture.toISOString()
-        : new Date(Date.now() + 3600_000).toISOString();
+        : plusOneHourIsoTimestamp();
 
       const nucleusToApply = chosenPlaybook
         ? builderPlaybook === "client_dfy"
@@ -781,7 +1207,7 @@ export default function AiChloeCopilot() {
           scheduledForIso:
             builderDeployMode === "scheduled"
               ? validFutureIso
-              : new Date().toISOString(),
+              : currentIsoTimestamp(),
           repeatDaily:
             builderDeployMode === "scheduled" ? builderRepeatDaily : false,
           humanWhen:
@@ -803,10 +1229,15 @@ export default function AiChloeCopilot() {
       setMessages((prev) => [
         ...prev,
         {
-          id: `b-${Date.now()}`,
+          id: makeChloeId("b"),
           role: "chloe",
           text: syntheticPlan.reply,
           timestamp: nowTimeLabel(),
+          missionId: res.missionId,
+          isLiveRunning: Boolean(res.waitingForExtension),
+          liveStatusLine: res.waitingForExtension
+            ? "Waiting for Chrome Extractor to finish scraping & importing all queries before running Dedupe + Verify..."
+            : undefined,
           executedSteps: res.executedSteps,
           mapsQuickLinks:
             res.mapsQuickLinks.length > 0 ? res.mapsQuickLinks : undefined,
@@ -893,7 +1324,7 @@ export default function AiChloeCopilot() {
   // RENDER 3: FULL EXPANDED AI CHLOE AUTONOMOUS COMMAND STUDIO
   // ==========================================================================
   return (
-    <div className="fixed bottom-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-112 max-h-[84vh] rounded-3xl border border-[#2DD4BF]/45 bg-[#0E1217]/98 backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed bottom-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-md max-h-[84vh] rounded-3xl border border-[#2DD4BF]/45 bg-[#0E1217]/98 backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden">
       {/* Top Studio Header */}
       <div className="px-4 py-3.5 bg-[#11181C] border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -1047,6 +1478,17 @@ export default function AiChloeCopilot() {
                             <span>{st}</span>
                           </div>
                         ))}
+
+                        {m.liveStatusLine && (
+                          <div className="pt-1.5 mt-1 border-t border-white/8 flex items-start gap-1.5 text-[11px] text-amber-200">
+                            {m.isLiveRunning ? (
+                              <Loader2 className="w-3.5 h-3.5 text-amber-300 animate-spin shrink-0 mt-0.5" />
+                            ) : (
+                              <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                            )}
+                            <span>{m.liveStatusLine}</span>
+                          </div>
+                        )}
                       </div>
                     )}
 

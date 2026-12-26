@@ -25,11 +25,12 @@ export interface PhoneLookupResult {
   carrier: string;
   phoneValidatedAt: string;
   cached?: boolean;
+  errorDetail?: string;
 }
 
 function getSupabaseAdmin(): SupabaseClient | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
   if (!url || !serviceKey) return null;
   return createClient(url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -82,7 +83,11 @@ function mapLineType(
   ) {
     return { lineType: "mobile", smsEligible: true };
   }
-  if (normalized.includes("landline") || normalized.includes("fixed")) {
+  if (
+    normalized.includes("landline") ||
+    normalized.includes("fixed") ||
+    normalized.includes("wireline")
+  ) {
     return { lineType: "landline", smsEligible: false };
   }
   if (normalized.includes("voip") || normalized.includes("non-fixed")) {
@@ -132,8 +137,8 @@ async function getAuthenticatedUserId(req: NextRequest): Promise<{
 
 async function queryPhoneValidatorV5(
   e164: string,
-  apiKey: string,
-  endpointUrl: string
+  rawApiKey: string,
+  rawEndpointUrl: string
 ): Promise<{
   phoneE164: string;
   phoneLineType: PhoneLineType;
@@ -142,8 +147,11 @@ async function queryPhoneValidatorV5(
   phoneValidatedAt: string;
   rawPayload: Record<string, unknown> | null;
   billed: boolean;
+  errorDetail?: string;
 }> {
   const nowIso = new Date().toISOString();
+  const apiKey = rawApiKey.trim().replace(/^["']+|["']+$/g, "");
+  const endpointUrl = rawEndpointUrl.trim().replace(/^["']+|["']+$/g, "");
   const digits10 = e164.replace(/^\+1/, "");
 
   try {
@@ -162,6 +170,7 @@ async function queryPhoneValidatorV5(
       cache: "no-store",
     });
 
+    // Fallback to GET query params if user configured v4 / legacy endpoint URL
     if (response.status === 404 || response.status === 405) {
       const getUrl = `${endpointUrl}${
         endpointUrl.includes("?") ? "&" : "?"
@@ -181,6 +190,14 @@ async function queryPhoneValidatorV5(
     >;
 
     if (!response.ok) {
+      const errMsg =
+        String(
+          payload.error ||
+            payload.message ||
+            payload.detail ||
+            `HTTP ${response.status}`
+        ).slice(0, 160);
+      console.error(`[PhoneValidator HTTP ${response.status}]`, errMsg);
       return {
         phoneE164: e164,
         phoneLineType: "unknown",
@@ -189,6 +206,7 @@ async function queryPhoneValidatorV5(
         phoneValidatedAt: nowIso,
         rawPayload: payload,
         billed: false,
+        errorDetail: `HTTP ${response.status}: ${errMsg}`,
       };
     }
 
@@ -204,11 +222,18 @@ async function queryPhoneValidatorV5(
         : null) ||
       payload;
 
+    const lineTypeInfoObj =
+      typeof inner.line_type_info === "object" && inner.line_type_info !== null
+        ? (inner.line_type_info as Record<string, unknown>)
+        : null;
+
     const rawLineType =
       inner.line_type ??
+      inner.lineType ??
       inner.LineType ??
       inner.linetype ??
       inner.phone_type ??
+      lineTypeInfoObj?.type ??
       payload.line_type;
 
     const isValid =
@@ -219,7 +244,11 @@ async function queryPhoneValidatorV5(
 
     const mapped = mapLineType(rawLineType, isValid);
 
-    const carrierField = inner.carrier ?? inner.PhoneCompany ?? payload.carrier;
+    const carrierField =
+      inner.carrier ??
+      inner.carrier_name ??
+      inner.PhoneCompany ??
+      payload.carrier;
     const carrierObj =
       typeof carrierField === "object" && carrierField !== null
         ? (carrierField as Record<string, unknown>)
@@ -231,6 +260,8 @@ async function queryPhoneValidatorV5(
         typeof carrierObj.name === "string" &&
         carrierObj.name.trim()) ||
       (typeof inner.voip_service === "string" && inner.voip_service.trim()) ||
+      (typeof inner.invalid_reason === "string" &&
+        inner.invalid_reason.trim()) ||
       (typeof inner.ErrorDescription === "string" &&
         inner.ErrorDescription.trim()) ||
       (mapped.lineType === "invalid" ? "Invalid Number" : "Verified Carrier");
@@ -245,7 +276,7 @@ async function queryPhoneValidatorV5(
       rawPayload: payload,
       billed: true,
     };
-  } catch {
+  } catch (err) {
     return {
       phoneE164: e164,
       phoneLineType: "unknown",
@@ -254,12 +285,13 @@ async function queryPhoneValidatorV5(
       phoneValidatedAt: nowIso,
       rawPayload: null,
       billed: false,
+      errorDetail: err instanceof Error ? err.message : "Lookup network error",
     };
   }
 }
 
 export async function GET() {
-  const configured = Boolean(process.env.PHONEVALIDATOR_API_KEY);
+  const configured = Boolean(process.env.PHONEVALIDATOR_API_KEY?.trim());
   return NextResponse.json({
     ok: true,
     configured,
@@ -274,7 +306,7 @@ export async function POST(req: NextRequest) {
     const auth = await getAuthenticatedUserId(req);
     if (!auth.userId) {
       return NextResponse.json(
-        { error: auth.error },
+        { ok: false, error: auth.error },
         { status: auth.status || 401 }
       );
     }
@@ -308,7 +340,7 @@ export async function POST(req: NextRequest) {
 
     if (items.length === 0) {
       return NextResponse.json(
-        { error: "No phone numbers provided for lookup." },
+        { ok: false, error: "No phone numbers provided for lookup." },
         { status: 400 }
       );
     }
@@ -340,9 +372,11 @@ export async function POST(req: NextRequest) {
       }
     >();
 
-    // 1. Check phone_lookup_cache first (and parse raw_payload if an older row stored "unknown")
+    // 1. Check phone_lookup_cache first (supports both user_id-scoped and global rows + heals raw_payload!)
     if (uniqueE164s.length > 0) {
-      const { data: cachedRows } = await admin
+      let cachedRows: Array<Record<string, unknown>> | null = null;
+
+      const userScopedCache = await admin
         .from("phone_lookup_cache")
         .select(
           "phone_e164, phone_line_type, sms_eligible, phone_carrier, raw_payload, validated_at"
@@ -350,14 +384,27 @@ export async function POST(req: NextRequest) {
         .eq("user_id", auth.userId)
         .in("phone_e164", uniqueE164s);
 
+      if (!userScopedCache.error && userScopedCache.data) {
+        cachedRows = userScopedCache.data as Array<Record<string, unknown>>;
+      } else {
+        const globalCache = await admin
+          .from("phone_lookup_cache")
+          .select(
+            "phone_e164, phone_line_type, sms_eligible, phone_carrier, raw_payload, validated_at"
+          )
+          .in("phone_e164", uniqueE164s);
+        cachedRows = (globalCache.data || []) as Array<Record<string, unknown>>;
+      }
+
       for (const row of cachedRows || []) {
-        if (!row.phone_e164) continue;
+        const rowE164 = String(row.phone_e164 || "");
+        if (!rowE164) continue;
 
-        let lineType = row.phone_line_type as PhoneLineType;
+        let lineType = String(row.phone_line_type || "") as PhoneLineType;
         let smsEligible = Boolean(row.sms_eligible);
-        let carrier = row.phone_carrier || "Cached Carrier";
+        let carrier = String(row.phone_carrier || "Cached Carrier");
 
-        // Heal cached rows that stored "unknown" if raw_payload actually has the line type
+        // Self-heal older cached rows that stored "unknown" if raw_payload has the real line type
         if (
           (!lineType || lineType === "unknown") &&
           row.raw_payload &&
@@ -399,44 +446,52 @@ export async function POST(req: NextRequest) {
         }
 
         if (lineType && lineType !== "unknown") {
-          cacheByE164.set(row.phone_e164, {
+          cacheByE164.set(rowE164, {
             phone_line_type: lineType,
             sms_eligible: smsEligible,
             phone_carrier: carrier,
-            validated_at: row.validated_at || nowIso,
+            validated_at: String(row.validated_at || nowIso),
           });
         }
       }
 
+      // Also check cell_prospects for numbers already verified in any Cell
       const stillMissing = uniqueE164s.filter((num) => !cacheByE164.has(num));
       if (stillMissing.length > 0) {
         const { data: prospectRows } = await admin
           .from("cell_prospects")
-          .select(
-            "phone_e164, line_type, sms_eligible, carrier, phone_validated_at"
-          )
+          .select("*")
           .eq("owner_id", auth.userId)
-          .in("phone_e164", stillMissing)
-          .not("line_type", "in", '("unverified","unknown")');
+          .in("phone_e164", stillMissing);
 
-        for (const row of prospectRows || []) {
-          if (row.phone_e164 && !cacheByE164.has(row.phone_e164)) {
-            cacheByE164.set(row.phone_e164, {
-              phone_line_type: (row.line_type as PhoneLineType) || "mobile",
+        for (const row of (prospectRows || []) as Array<Record<string, unknown>>) {
+          const pE164 = String(row.phone_e164 || "");
+          const lType = String(row.line_type || "");
+          if (
+            pE164 &&
+            lType &&
+            lType !== "unverified" &&
+            lType !== "unknown" &&
+            !cacheByE164.has(pE164)
+          ) {
+            cacheByE164.set(pE164, {
+              phone_line_type: lType as PhoneLineType,
               sms_eligible: Boolean(row.sms_eligible),
-              phone_carrier: row.carrier || "Cached Carrier",
-              validated_at: row.phone_validated_at || nowIso,
+              phone_carrier: String(row.carrier || "Cached Carrier"),
+              validated_at: String(
+                row.phone_validated_at || row.validated_at || nowIso
+              ),
             });
           }
         }
       }
     }
 
-    // 2. Query PhoneValidator only for uncached numbers
+    // 2. Query PhoneValidator v5 ONLY for uncached numbers
     const uncachedE164s = uniqueE164s.filter((num) => !cacheByE164.has(num));
-    const apiKey = process.env.PHONEVALIDATOR_API_KEY;
+    const apiKey = (process.env.PHONEVALIDATOR_API_KEY || "").trim();
     const endpointUrl =
-      process.env.PHONEVALIDATOR_API_URL ||
+      (process.env.PHONEVALIDATOR_API_URL || "").trim() ||
       "https://api.phonevalidator.com/v5/lookups";
 
     const liveResults = new Map<
@@ -447,14 +502,20 @@ export async function POST(req: NextRequest) {
         smsEligible: boolean;
         phoneCarrier: string;
         phoneValidatedAt: string;
+        errorDetail?: string;
       }
     >();
     let billedLookups = 0;
+    let firstApiError: string | undefined;
 
     if (uncachedE164s.length > 0) {
       if (!apiKey) {
         return NextResponse.json(
-          { error: "Missing PHONEVALIDATOR_API_KEY in environment." },
+          {
+            ok: false,
+            error:
+              "Missing PHONEVALIDATOR_API_KEY in .env.local (restart npm run dev after saving).",
+          },
           { status: 500 }
         );
       }
@@ -475,29 +536,51 @@ export async function POST(req: NextRequest) {
               smsEligible: looked.smsEligible,
               phoneCarrier: looked.phoneCarrier,
               phoneValidatedAt: looked.phoneValidatedAt,
+              errorDetail: looked.errorDetail,
             });
+
+            if (looked.errorDetail && !firstApiError) {
+              firstApiError = looked.errorDetail;
+            }
 
             if (looked.billed && looked.phoneLineType !== "unknown") {
               billedLookups += 1;
-              await admin.from("phone_lookup_cache").upsert(
-                {
-                  user_id: auth.userId,
-                  phone_e164: e164,
-                  phone_line_type: looked.phoneLineType,
-                  sms_eligible: looked.smsEligible,
-                  phone_carrier: looked.phoneCarrier,
-                  raw_payload: looked.rawPayload,
-                  validated_at: looked.phoneValidatedAt,
-                },
-                { onConflict: "user_id,phone_e164" }
-              );
+              // Try user_id-scoped upsert first, fallback to phone_e164 PK if table lacks user_id column
+              const scopedUpsert = await admin
+                .from("phone_lookup_cache")
+                .upsert(
+                  {
+                    user_id: auth.userId,
+                    phone_e164: e164,
+                    phone_line_type: looked.phoneLineType,
+                    sms_eligible: looked.smsEligible,
+                    phone_carrier: looked.phoneCarrier,
+                    raw_payload: looked.rawPayload,
+                    validated_at: looked.phoneValidatedAt,
+                  },
+                  { onConflict: "user_id,phone_e164" }
+                );
+
+              if (scopedUpsert.error) {
+                await admin.from("phone_lookup_cache").upsert(
+                  {
+                    phone_e164: e164,
+                    phone_line_type: looked.phoneLineType,
+                    sms_eligible: looked.smsEligible,
+                    phone_carrier: looked.phoneCarrier,
+                    raw_payload: looked.rawPayload,
+                    validated_at: looked.phoneValidatedAt,
+                  },
+                  { onConflict: "phone_e164" }
+                );
+              }
             }
           })
         );
       }
     }
 
-    // 3. Assemble response payload
+    // 3. Assemble response payload (includes BOTH phoneLineType + lineType and phoneCarrier + carrier)
     const results: PhoneLookupResult[] = normalizedItems.map((item) => {
       if (!item.e164) {
         return {
@@ -543,6 +626,7 @@ export async function POST(req: NextRequest) {
           carrier: fresh.phoneCarrier,
           phoneValidatedAt: fresh.phoneValidatedAt,
           cached: false,
+          errorDetail: fresh.errorDetail,
         };
       }
 
@@ -560,12 +644,12 @@ export async function POST(req: NextRequest) {
       };
     });
 
-    // 4. Persist verified results onto public.cell_prospects so refresh keeps the badge
+    // 4. Persist verified results onto public.cell_prospects (UUID, client_ref_id, AND phone match!)
     await Promise.all(
       results
         .filter((r) => r.phoneLineType !== "unknown")
         .map(async (r) => {
-          const prospectUpdate = {
+          const fullProspectUpdate = {
             phone_e164: r.phoneE164,
             line_type: r.phoneLineType,
             sms_eligible: r.smsEligible,
@@ -573,42 +657,89 @@ export async function POST(req: NextRequest) {
             phone_validated_at: r.phoneValidatedAt,
           };
 
+          // Safe fallback payload in case cell_prospects doesn't have phone_e164 / phone_validated_at columns
+          const coreProspectUpdate = {
+            line_type: r.phoneLineType,
+            sms_eligible: r.smsEligible,
+            carrier: r.phoneCarrier,
+          };
+
           if (isUuid(r.id)) {
-            await admin
+            const { error } = await admin
               .from("cell_prospects")
-              .update(prospectUpdate)
+              .update(fullProspectUpdate)
               .eq("id", r.id)
               .eq("owner_id", auth.userId!);
+            if (error) {
+              await admin
+                .from("cell_prospects")
+                .update(coreProspectUpdate)
+                .eq("id", r.id)
+                .eq("owner_id", auth.userId!);
+            }
           } else if (r.id && isUuid(workspaceId)) {
-            await admin
+            const { error } = await admin
               .from("cell_prospects")
-              .update(prospectUpdate)
+              .update(fullProspectUpdate)
               .eq("workspace_id", workspaceId)
               .eq("client_ref_id", r.id)
               .eq("owner_id", auth.userId!);
+            if (error) {
+              await admin
+                .from("cell_prospects")
+                .update(coreProspectUpdate)
+                .eq("workspace_id", workspaceId)
+                .eq("client_ref_id", r.id)
+                .eq("owner_id", auth.userId!);
+            }
           }
 
           if (r.phoneE164) {
             const digits10 = r.phoneE164.replace(/^\+1/, "");
-            await admin
+            const pattern = `%${digits10.slice(0, 3)}%${digits10.slice(
+              3,
+              6
+            )}%${digits10.slice(6)}%`;
+            const { error } = await admin
               .from("cell_prospects")
-              .update(prospectUpdate)
+              .update(fullProspectUpdate)
               .eq("owner_id", auth.userId!)
-              .or(
-                `phone_e164.eq.${r.phoneE164},phone.ilike.%${digits10.slice(0, 3)}%${digits10.slice(3, 6)}%${digits10.slice(6)}%`
-              );
+              .ilike("phone", pattern);
+            if (error) {
+              await admin
+                .from("cell_prospects")
+                .update(coreProspectUpdate)
+                .eq("owner_id", auth.userId!)
+                .ilike("phone", pattern);
+            }
           }
         })
     );
 
+    const realVerified = results.filter(
+      (r) => r.phoneLineType !== "unknown"
+    ).length;
     const cacheHits = normalizedItems.filter(
       (i) => i.e164 && cacheByE164.has(i.e164)
     ).length;
 
+    if (realVerified === 0 && firstApiError) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `PhoneValidator API error (${firstApiError})`,
+          results: [],
+        },
+        { status: 502 }
+      );
+    }
+
     return NextResponse.json({
+      ok: true,
       results,
+      apiWarning: firstApiError || null,
       summary: {
-        totalProcessed: results.length,
+        totalProcessed: realVerified,
         cacheHits,
         liveLookups: billedLookups,
         estimatedCostUsd: Number((billedLookups * 0.004).toFixed(4)),
@@ -617,7 +748,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error("Phone lookup route error:", err);
     return NextResponse.json(
-      { error: "Failed to run batch phone lookup." },
+      { ok: false, error: "Failed to run batch phone lookup." },
       { status: 500 }
     );
   }

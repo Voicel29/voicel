@@ -1,5 +1,6 @@
 // Voicel Lead Extractor — Manifest V3 Background Service Worker
 // Zero-Scroll Google Maps /search?tbm=map Engine + High-Yield Website Contact Enricher ($0 Server Cost)
+// + AI Chloe Autonomous Multi-Query Mission Controller (100% immune to Google Maps URL rewrites)
 
 const DEFAULT_SETTINGS = {
   voicelBaseUrl: "https://voicel.xyz",
@@ -23,6 +24,7 @@ const DEFAULT_SETTINGS = {
   voicelLeadQueue: [],
   voicelLastListName: "",
   voicelLastPlatform: "google_maps",
+  chloeMission: null,
 };
 
 const websiteEnrichCache = new Map();
@@ -110,6 +112,19 @@ chrome.runtime.onInstalled.addListener(async () => {
   updateBadgeCount(
     Array.isArray(merged.voicelLeadQueue) ? merged.voicelLeadQueue.length : 0
   );
+});
+
+// Cleanly cancel Chloe mission if user manually closes the worker tab mid-run
+chrome.tabs.onRemoved.addListener(async (closedTabId) => {
+  try {
+    const state = await chrome.storage.local.get(DEFAULT_SETTINGS);
+    const mission = state.chloeMission;
+    if (mission && mission.active && mission.workerTabId === closedTabId) {
+      await chrome.storage.local.set({ chloeMission: null });
+    }
+  } catch {
+    // Ignore tab cleanup errors
+  }
 });
 
 function updateBadgeCount(count) {
@@ -1154,9 +1169,9 @@ async function enrichWebsiteUrl(rawUrl) {
 // 4. DIRECT VOICEL IMPORTER & SEARCH LAUNCHER
 // ============================================================================
 
-async function notifyLocalVoicelTabsIfBridge(baseUrl, importPayload) {
+async function broadcastToVoicelAppTabs(baseUrl, messagePayload) {
   try {
-    const cleanBase = baseUrl.replace(/\/$/, "");
+    const cleanBase = (baseUrl || "https://voicel.xyz").replace(/\/$/, "");
     const tabs = await chrome.tabs.query({});
     const matchingTabs = tabs.filter(
       (t) =>
@@ -1168,16 +1183,18 @@ async function notifyLocalVoicelTabsIfBridge(baseUrl, importPayload) {
 
     for (const tab of matchingTabs) {
       if (!tab.id) continue;
-      chrome.tabs
-        .sendMessage(tab.id, {
-          type: "VOICEL_BRIDGE_PROSPECTS_IMPORTED",
-          payload: importPayload,
-        })
-        .catch(() => {});
+      chrome.tabs.sendMessage(tab.id, messagePayload).catch(() => {});
     }
   } catch {
     // Non-fatal
   }
+}
+
+async function notifyLocalVoicelTabsIfBridge(baseUrl, importPayload) {
+  await broadcastToVoicelAppTabs(baseUrl, {
+    type: "VOICEL_BRIDGE_PROSPECTS_IMPORTED",
+    payload: importPayload,
+  });
 }
 
 async function importLeadsToVoicel(payload) {
@@ -1236,7 +1253,11 @@ async function importLeadsToVoicel(payload) {
     };
   }
 
-  await notifyLocalVoicelTabsIfBridge(baseUrl, data);
+  await notifyLocalVoicelTabsIfBridge(baseUrl, {
+    ...data,
+    workspaceId,
+    listName,
+  });
   return data;
 }
 
@@ -1271,10 +1292,190 @@ function buildPlatformSearchUrl(platform, keyword) {
 }
 
 // ============================================================================
+// 4B. AI CHLOE AUTONOMOUS MULTI-QUERY MISSION RUNNER (100% IMMUNE TO URL REWRITES)
+// ============================================================================
+
+function buildChloeStepSearchTerm(rawQuery, city) {
+  const q = String(rawQuery || "").trim();
+  const c = String(city || "").trim();
+  if (!c) return q;
+  const cityToken = c.toLowerCase().split(",")[0].trim();
+  if (cityToken && q.toLowerCase().includes(cityToken)) return q;
+  return `${q} ${c}`.trim();
+}
+
+async function startChloeAutonomousMission(payload) {
+  const state = await chrome.storage.local.get(DEFAULT_SETTINGS);
+  const rawQueries = Array.isArray(payload.queries)
+    ? payload.queries.map((q) => String(q || "").trim()).filter(Boolean)
+    : [];
+
+  if (rawQueries.length === 0) {
+    return { ok: false, error: "No scrape queries provided by AI Chloe." };
+  }
+
+  const city = String(payload.city || "").trim();
+  const fullQueries = rawQueries.map((q) => buildChloeStepSearchTerm(q, city));
+  const rawTarget = Number(payload.targetMax) || 200;
+  const targetMax = rawTarget >= 450 ? 550 : rawTarget >= 220 ? 300 : 150;
+  const workspaceId = String(
+    payload.workspaceId || state.selectedWorkspaceId || "house"
+  );
+
+  const firstQuery = fullQueries[0];
+  const firstListName =
+    rawQueries.length === 1 && payload.listName
+      ? String(payload.listName)
+      : `${firstQuery} · Chloe`;
+
+  const mapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(
+    firstQuery
+  )}#voicel_chloe=1`;
+  const workerTab = await chrome.tabs.create({ url: mapsUrl, active: true });
+
+  const mission = {
+    active: true,
+    missionId: String(payload.missionId || `chloe-${Date.now()}`),
+    workerTabId: workerTab.id,
+    workspaceId,
+    targetMax,
+    verifyLimit: Number(payload.verifyLimit ?? 50),
+    autoVerify: payload.autoVerify !== false,
+    autoDedupe: payload.autoDedupe !== false,
+    queries: fullQueries,
+    currentIndex: 0,
+    currentListName: firstListName,
+    totalImported: 0,
+    listsCreated: [],
+    startedAt: Date.now(),
+  };
+
+  await chrome.storage.local.set({
+    selectedWorkspaceId: workspaceId,
+    voicelLeadQueue: [],
+    chloeMission: mission,
+  });
+  updateBadgeCount(0);
+
+  await broadcastToVoicelAppTabs(state.voicelBaseUrl, {
+    type: "VOICEL_CHLOE_MISSION_PROGRESS",
+    payload: {
+      missionId: mission.missionId,
+      status: "scraping",
+      stepIndex: 0,
+      totalSteps: fullQueries.length,
+      currentQuery: firstQuery,
+      totalImported: 0,
+      listsCreated: [],
+    },
+  });
+
+  return { ok: true, mission };
+}
+
+async function advanceChloeAutonomousMission(stepReport, senderTabId) {
+  const state = await chrome.storage.local.get(DEFAULT_SETTINGS);
+  const mission = state.chloeMission;
+  if (!mission || !mission.active) {
+    return { ok: false, active: false };
+  }
+  if (senderTabId && mission.workerTabId && senderTabId !== mission.workerTabId) {
+    return { ok: false, active: false };
+  }
+
+  const importedNow = Number(stepReport.importedCount) || 0;
+  const completedList = stepReport.listName || mission.currentListName;
+  const updatedTotal = (mission.totalImported || 0) + importedNow;
+  const updatedLists = completedList
+    ? Array.from(new Set([...(mission.listsCreated || []), completedList]))
+    : mission.listsCreated || [];
+
+  const nextIndex = (mission.currentIndex || 0) + 1;
+
+  // More queries left in Chloe's queue -> navigate same worker tab to next query
+  if (nextIndex < mission.queries.length) {
+    const nextQuery = mission.queries[nextIndex];
+    const nextListName = `${nextQuery} · Chloe`;
+    const nextMission = {
+      ...mission,
+      currentIndex: nextIndex,
+      currentListName: nextListName,
+      totalImported: updatedTotal,
+      listsCreated: updatedLists,
+    };
+
+    await chrome.storage.local.set({
+      voicelLeadQueue: [],
+      chloeMission: nextMission,
+    });
+    updateBadgeCount(0);
+
+    await broadcastToVoicelAppTabs(state.voicelBaseUrl, {
+      type: "VOICEL_CHLOE_MISSION_PROGRESS",
+      payload: {
+        missionId: mission.missionId,
+        status: "scraping",
+        stepIndex: nextIndex,
+        totalSteps: mission.queries.length,
+        currentQuery: nextQuery,
+        totalImported: updatedTotal,
+        listsCreated: updatedLists,
+      },
+    });
+
+    const nextUrl = `https://www.google.com/maps/search/${encodeURIComponent(
+      nextQuery
+    )}#voicel_chloe=1`;
+    if (mission.workerTabId) {
+      await chrome.tabs.update(mission.workerTabId, { url: nextUrl });
+    } else {
+      const newTab = await chrome.tabs.create({ url: nextUrl, active: true });
+      nextMission.workerTabId = newTab.id;
+      await chrome.storage.local.set({ chloeMission: nextMission });
+    }
+
+    return { ok: true, done: false, nextQuery };
+  }
+
+  // All queries scraped & imported! Clear mission, close worker tab, and trigger Dedupe + Verify
+  const finishedSummary = {
+    missionId: mission.missionId,
+    workspaceId: mission.workspaceId,
+    totalImported: updatedTotal,
+    listsCreated: updatedLists,
+    queriesCompleted: mission.queries.length,
+    autoDedupe: mission.autoDedupe,
+    autoVerify: mission.autoVerify,
+    verifyLimit: mission.verifyLimit,
+  };
+
+  await chrome.storage.local.set({
+    voicelLeadQueue: [],
+    chloeMission: null,
+  });
+  updateBadgeCount(0);
+
+  if (mission.workerTabId) {
+    try {
+      await chrome.tabs.remove(mission.workerTabId);
+    } catch {
+      // Tab already closed
+    }
+  }
+
+  await broadcastToVoicelAppTabs(state.voicelBaseUrl, {
+    type: "VOICEL_CHLOE_MISSION_COMPLETE",
+    payload: finishedSummary,
+  });
+
+  return { ok: true, done: true, summary: finishedSummary };
+}
+
+// ============================================================================
 // 5. MESSAGE ROUTER
 // ============================================================================
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message.type !== "string") return false;
 
   (async () => {
@@ -1383,6 +1584,33 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           );
           const tab = await chrome.tabs.create({ url: targetUrl, active: true });
           sendResponse({ ok: true, tabId: tab.id, url: targetUrl });
+          break;
+        }
+
+        case "VOICEL_START_CHLOE_MISSION": {
+          const started = await startChloeAutonomousMission(
+            message.payload || message
+          );
+          sendResponse(started);
+          break;
+        }
+
+        case "VOICEL_GET_CHLOE_TAB_MISSION": {
+          const state = await chrome.storage.local.get(DEFAULT_SETTINGS);
+          const m = state.chloeMission;
+          const tabId = sender && sender.tab ? sender.tab.id : null;
+          if (m && m.active && tabId && m.workerTabId === tabId) {
+            sendResponse({ ok: true, isChloeWorker: true, mission: m });
+          } else {
+            sendResponse({ ok: true, isChloeWorker: false, mission: null });
+          }
+          break;
+        }
+
+        case "VOICEL_CHLOE_STEP_FINISHED": {
+          const tabId = sender && sender.tab ? sender.tab.id : null;
+          const nextRes = await advanceChloeAutonomousMission(message, tabId);
+          sendResponse(nextRes);
           break;
         }
 
