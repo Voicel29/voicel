@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { escapeTelegramHtml, notifyUserTelegram } from "@/lib/telegram";
 
 export const dynamic = "force-dynamic";
 
@@ -80,6 +81,18 @@ interface PreparedLead {
   noteSummary: string;
   createdAt: string;
 }
+
+type DbRow = Record<string, unknown>;
+type FrontendProspect = ReturnType<typeof toFrontendProspect>;
+
+const PLATFORM_LABELS: Record<string, string> = {
+  google_maps: "Google Maps Extractor",
+  instagram: "Instagram Keyword Extractor",
+  tiktok: "TikTok Keyword Extractor",
+  facebook: "Facebook Pages Extractor",
+  google_xray: "Voicel Turbo X-Ray",
+  csv_upload: "CSV Lead Import",
+};
 
 const JUNK_EMAIL_PATTERNS = [
   /@sentry\./i,
@@ -199,7 +212,7 @@ function cleanWebsiteUrl(rawUrl: string): string {
   }
 }
 
-function cleanEmail(candidates: Array<string | undefined>): string {
+function cleanEmail(candidates: (string | undefined)[]): string {
   for (const raw of candidates) {
     if (!raw) continue;
     const cleaned = raw
@@ -218,7 +231,7 @@ function cleanEmail(candidates: Array<string | undefined>): string {
   return "";
 }
 
-function normalizePhone(candidates: Array<string | undefined>): {
+function normalizePhone(candidates: (string | undefined)[]): {
   display: string;
   e164: string;
   digitsKey: string;
@@ -398,14 +411,7 @@ function computeLeadScore(params: {
 
 function buildIntelligenceNote(raw: IncomingLead, platform: string): string {
   const parts: string[] = [];
-  const labelMap: Record<string, string> = {
-    google_maps: "Google Maps Extractor",
-    instagram: "Instagram Keyword Extractor",
-    tiktok: "TikTok Keyword Extractor",
-    facebook: "Facebook Pages Extractor",
-    google_xray: "Voicel Turbo X-Ray",
-  };
-  parts.push(`Source: ${labelMap[platform] || "Voicel Chrome Extension"}`);
+  parts.push(`Source: ${PLATFORM_LABELS[platform] || "Voicel Chrome Extension"}`);
 
   if (raw.category) parts.push(`Category: ${String(raw.category).trim()}`);
   if (raw.rating) {
@@ -434,7 +440,7 @@ function buildIntelligenceNote(raw: IncomingLead, platform: string): string {
 }
 
 function socialDedupKey(socials: Required<IncomingSocials>): string {
-  const orderedKeys: Array<keyof IncomingSocials> = [
+  const orderedKeys: (keyof IncomingSocials)[] = [
     "instagram",
     "tiktok",
     "facebook",
@@ -466,7 +472,7 @@ async function resolveWorkspaceId(
   for (const table of tables) {
     const res = await client.from(table).select("*").limit(25);
     if (!res.error && Array.isArray(res.data) && res.data.length > 0) {
-      const owned = (res.data as Array<Record<string, unknown>>).filter((r) => {
+      const owned = (res.data as DbRow[]).filter((r) => {
         const owner = String(r.owner_id ?? r.user_id ?? "");
         return !owner || owner === userId;
       });
@@ -496,7 +502,7 @@ async function loadCachedCarriers(
       .in("phone_e164", unique.slice(0, 300));
 
     if (!res.error && Array.isArray(res.data)) {
-      const rows = res.data as Array<Record<string, unknown>>;
+      const rows = res.data as DbRow[];
       for (const row of rows) {
         const key = String(row.phone_e164 ?? row.phone ?? "").trim();
         const lineType = String(
@@ -516,7 +522,6 @@ async function loadCachedCarriers(
 }
 
 async function detectProspectsTable(client: SupabaseClient): Promise<string> {
-  // Check cell_prospects FIRST (Voicel Living Cells primary table)
   const checkCellProspects = await client
     .from("cell_prospects")
     .select("id")
@@ -532,14 +537,14 @@ async function detectProspectsTable(client: SupabaseClient): Promise<string> {
 async function adaptiveInsertRows(
   client: SupabaseClient,
   tableName: string,
-  rows: Array<Record<string, unknown>>,
+  rows: DbRow[],
   knownColumns: Set<string> | null
 ): Promise<{ inserted: number; error: string | null }> {
   if (rows.length === 0) return { inserted: 0, error: null };
 
   let activeRows = rows.map((r) => {
     if (!knownColumns || knownColumns.size === 0) return { ...r };
-    const filtered: Record<string, unknown> = {};
+    const filtered: DbRow = {};
     for (const [k, v] of Object.entries(r)) {
       if (knownColumns.has(k)) filtered[k] = v;
     }
@@ -682,6 +687,7 @@ export async function POST(req: NextRequest) {
       : new URL(req.url).origin;
 
     let userId = "";
+    let userEmail = "";
     let dbClient: SupabaseClient | null = null;
 
     if (supabaseUrl && supabaseAnonKey && token) {
@@ -698,6 +704,7 @@ export async function POST(req: NextRequest) {
 
       if (user && user.id) {
         userId = user.id;
+        userEmail = (user.email || "").trim().toLowerCase();
         dbClient = serviceRoleKey
           ? createClient(supabaseUrl, serviceRoleKey, {
               auth: { persistSession: false, autoRefreshToken: false },
@@ -876,6 +883,11 @@ export async function POST(req: NextRequest) {
       (sum, l) => sum + Object.values(l.socials).filter(Boolean).length,
       0
     );
+    const withPhoneCount = prepared.filter((l) => Boolean(l.phone)).length;
+    const withEmailCount = prepared.filter((l) => Boolean(l.email)).length;
+    const withSocialsCount = prepared.filter((l) =>
+      Object.values(l.socials).some(Boolean)
+    ).length;
 
     if (!dbClient || !userId) {
       const frontendProspects = prepared.map(toFrontendProspect);
@@ -894,11 +906,9 @@ export async function POST(req: NextRequest) {
               0,
               rawLeads.length - frontendProspects.length
             ),
-            withPhone: prepared.filter((l) => Boolean(l.phone)).length,
-            withEmail: prepared.filter((l) => Boolean(l.email)).length,
-            withSocials: prepared.filter((l) =>
-              Object.values(l.socials).some(Boolean)
-            ).length,
+            withPhone: withPhoneCount,
+            withEmail: withEmailCount,
+            withSocials: withSocialsCount,
             totalSocialLinks,
             cachedCarriers: cachedCarriersCount,
           },
@@ -916,15 +926,15 @@ export async function POST(req: NextRequest) {
       .eq("workspace_id", workspaceId);
 
     const existingRows = Array.isArray(existingRes.data)
-      ? (existingRes.data as Array<Record<string, unknown>>)
+      ? (existingRes.data as DbRow[])
       : [];
 
     const knownColumns =
       existingRows.length > 0 ? new Set(Object.keys(existingRows[0])) : null;
 
-    const existingByPhone: Record<string, Record<string, unknown>> = {};
-    const existingByEmail: Record<string, Record<string, unknown>> = {};
-    const existingBySocial: Record<string, Record<string, unknown>> = {};
+    const existingByPhone: Record<string, DbRow> = {};
+    const existingByEmail: Record<string, DbRow> = {};
+    const existingBySocial: Record<string, DbRow> = {};
 
     for (const row of existingRows) {
       const pInfo = normalizePhone([String(row.phone ?? "")]);
@@ -948,8 +958,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const rowsToInsert: Array<Record<string, unknown>> = [];
-    const insertedFrontend: Array<ReturnType<typeof toFrontendProspect>> = [];
+    const rowsToInsert: DbRow[] = [];
+    const insertedFrontend: FrontendProspect[] = [];
     let enrichedCount = 0;
     let skippedDuplicates = 0;
 
@@ -964,7 +974,7 @@ export async function POST(req: NextRequest) {
 
       if (match) {
         if (mergeExisting && match.id) {
-          const patch: Record<string, unknown> = {};
+          const patch: DbRow = {};
           if (!match.email && lead.email) patch.email = lead.email;
           if (!match.website && lead.website) patch.website = lead.website;
           if (!match.phone && lead.phone) patch.phone = lead.phone;
@@ -992,7 +1002,7 @@ export async function POST(req: NextRequest) {
             patch.channel_lists = mergedLists;
           }
 
-          const safePatch: Record<string, unknown> = {};
+          const safePatch: DbRow = {};
           for (const [k, v] of Object.entries(patch)) {
             if (!knownColumns || knownColumns.has(k)) safePatch[k] = v;
           }
@@ -1015,7 +1025,7 @@ export async function POST(req: NextRequest) {
         if (v) cleanSocials[k] = v;
       }
 
-      const dbRow: Record<string, unknown> = {
+      const dbRow: DbRow = {
         id: lead.id,
         user_id: userId,
         owner_id: userId,
@@ -1080,6 +1090,31 @@ export async function POST(req: NextRequest) {
       totalInserted += inserted;
     }
 
+    // Fire Instant Telegram Notification for Scraped / Imported Lead Batch
+    if (totalInserted > 0 || enrichedCount > 0) {
+      const sourceLabel =
+        PLATFORM_LABELS[defaultPlatform.toLowerCase()] ||
+        "Voicel Chrome Extractor";
+
+      await notifyUserTelegram({
+        userId,
+        email: userEmail,
+        category: "scrape",
+        html: [
+          `📥 <b>Leads Scraped &amp; Imported!</b>`,
+          `🔎 <b>Source:</b> ${escapeTelegramHtml(sourceLabel)}`,
+          `📂 <b>List:</b> ${escapeTelegramHtml(masterListName)}`,
+          `────────────────────`,
+          `✅ <b>New Leads Saved:</b> ${totalInserted} <i>(+${enrichedCount} enriched · ${skippedDuplicates} dupes skipped)</i>`,
+          `📞 <b>With Phone:</b> ${withPhoneCount} <i>(${cachedCarriersCount} pre-verified at $0)</i>`,
+          `📧 <b>With Email:</b> ${withEmailCount} · 🌐 <b>With Socials:</b> ${withSocialsCount} (${totalSocialLinks} links)`,
+          `⚡ <b>Blitz Sub-Lists Ready:</b> ${allCreatedChannelLists.size}`,
+        ].join("\n"),
+        buttonText: "Open List in Voicel ↗",
+        buttonUrl: deepLinks.prospectsUrl,
+      });
+    }
+
     return NextResponse.json(
       {
         ok: true,
@@ -1092,11 +1127,9 @@ export async function POST(req: NextRequest) {
           inserted: totalInserted,
           enriched: enrichedCount,
           skippedDuplicates,
-          withPhone: prepared.filter((l) => Boolean(l.phone)).length,
-          withEmail: prepared.filter((l) => Boolean(l.email)).length,
-          withSocials: prepared.filter((l) =>
-            Object.values(l.socials).some(Boolean)
-          ).length,
+          withPhone: withPhoneCount,
+          withEmail: withEmailCount,
+          withSocials: withSocialsCount,
           totalSocialLinks,
           cachedCarriers: cachedCarriersCount,
         },

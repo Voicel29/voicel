@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { escapeTelegramHtml, notifyUserTelegram } from "@/lib/telegram";
+
+export const dynamic = "force-dynamic";
 
 type PhoneLineType =
   | "mobile"
@@ -8,6 +11,8 @@ type PhoneLineType =
   | "toll_free"
   | "invalid"
   | "unknown";
+
+type DbRow = Record<string, unknown>;
 
 interface LookupItemInput {
   id?: string;
@@ -26,6 +31,15 @@ export interface PhoneLookupResult {
   phoneValidatedAt: string;
   cached?: boolean;
   errorDetail?: string;
+}
+
+function getAppBaseUrl(): string {
+  const raw = (
+    process.env.NEXT_PUBLIC_APP_URL ||
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    "https://voicel.xyz"
+  ).trim();
+  return raw.replace(/\/+$/, "");
 }
 
 function getSupabaseAdmin(): SupabaseClient | null {
@@ -140,8 +154,9 @@ function mapLineType(
   return { lineType: "unknown", smsEligible: false };
 }
 
-async function getAuthenticatedUserId(req: NextRequest): Promise<{
+async function getAuthenticatedUser(req: NextRequest): Promise<{
   userId: string | null;
+  userEmail: string | null;
   error?: string;
   status?: number;
 }> {
@@ -149,6 +164,7 @@ async function getAuthenticatedUserId(req: NextRequest): Promise<{
   if (!admin) {
     return {
       userId: null,
+      userEmail: null,
       error: "Supabase server keys are not configured yet.",
       status: 500,
     };
@@ -158,6 +174,7 @@ async function getAuthenticatedUserId(req: NextRequest): Promise<{
   if (!token) {
     return {
       userId: null,
+      userEmail: null,
       error: "Authentication required.",
       status: 401,
     };
@@ -167,12 +184,16 @@ async function getAuthenticatedUserId(req: NextRequest): Promise<{
   if (error || !data?.user?.id) {
     return {
       userId: null,
+      userEmail: null,
       error: "Invalid or expired session token.",
       status: 401,
     };
   }
 
-  return { userId: data.user.id };
+  return {
+    userId: data.user.id,
+    userEmail: (data.user.email || "").trim().toLowerCase() || null,
+  };
 }
 
 async function queryPhoneValidatorV5(
@@ -193,7 +214,6 @@ async function queryPhoneValidatorV5(
   const apiKey = rawApiKey.trim().replace(/^["']+|["']+$/g, "").trim();
   let endpointUrl = rawEndpointUrl.trim().replace(/^["']+|["']+$/g, "").trim();
 
-  // Auto-normalize bare base URL if someone set https://api.phonevalidator.com without /v5/lookups
   if (
     endpointUrl === "https://api.phonevalidator.com" ||
     endpointUrl === "https://api.phonevalidator.com/"
@@ -221,7 +241,6 @@ async function queryPhoneValidatorV5(
         cache: "no-store",
       });
     } else {
-      // Strict PhoneValidator v5 payload: ONLY phone_number (no extra keys!)
       response = await fetch(endpointUrl, {
         method: "POST",
         headers: {
@@ -235,8 +254,10 @@ async function queryPhoneValidatorV5(
         cache: "no-store",
       });
 
-      // Fallback 1: If endpoint rejected E.164 with 400/422, retry with 10-digit US string
-      if ((response.status === 400 || response.status === 422) && digits10.length === 10) {
+      if (
+        (response.status === 400 || response.status === 422) &&
+        digits10.length === 10
+      ) {
         const retryRes = await fetch(endpointUrl, {
           method: "POST",
           headers: {
@@ -254,7 +275,6 @@ async function queryPhoneValidatorV5(
         }
       }
 
-      // Fallback 2: Legacy GET endpoint if 404 or 405
       if (response.status === 404 || response.status === 405) {
         const getUrl = `${endpointUrl}${
           endpointUrl.includes("?") ? "&" : "?"
@@ -384,7 +404,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const auth = await getAuthenticatedUserId(req);
+    const auth = await getAuthenticatedUser(req);
     if (!auth.userId) {
       return NextResponse.json(
         { ok: false, error: auth.error },
@@ -453,9 +473,9 @@ export async function POST(req: NextRequest) {
       }
     >();
 
-    // 1. Check phone_lookup_cache first (supports both user_id-scoped and global rows + heals raw_payload!)
+    // 1. Check phone_lookup_cache first (supports user_id-scoped and global rows + heals raw_payload!)
     if (uniqueE164s.length > 0) {
-      let cachedRows: Array<Record<string, unknown>> | null = null;
+      let cachedRows: DbRow[] | null = null;
 
       const userScopedCache = await admin
         .from("phone_lookup_cache")
@@ -466,7 +486,7 @@ export async function POST(req: NextRequest) {
         .in("phone_e164", uniqueE164s);
 
       if (!userScopedCache.error && userScopedCache.data) {
-        cachedRows = userScopedCache.data as Array<Record<string, unknown>>;
+        cachedRows = userScopedCache.data as DbRow[];
       } else {
         const globalCache = await admin
           .from("phone_lookup_cache")
@@ -474,7 +494,7 @@ export async function POST(req: NextRequest) {
             "phone_e164, phone_line_type, sms_eligible, phone_carrier, raw_payload, validated_at"
           )
           .in("phone_e164", uniqueE164s);
-        cachedRows = (globalCache.data || []) as Array<Record<string, unknown>>;
+        cachedRows = (globalCache.data || []) as DbRow[];
       }
 
       for (const row of cachedRows || []) {
@@ -485,7 +505,6 @@ export async function POST(req: NextRequest) {
         let smsEligible = Boolean(row.sms_eligible);
         let carrier = String(row.phone_carrier || "Cached Carrier");
 
-        // Self-heal older cached rows that stored "unknown" if raw_payload has the real line type
         if (
           (!lineType || lineType === "unknown") &&
           row.raw_payload &&
@@ -536,7 +555,6 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // Also check cell_prospects for numbers already verified in any Cell
       const stillMissing = uniqueE164s.filter((num) => !cacheByE164.has(num));
       if (stillMissing.length > 0) {
         const { data: prospectRows } = await admin
@@ -545,7 +563,7 @@ export async function POST(req: NextRequest) {
           .eq("owner_id", auth.userId)
           .in("phone_e164", stillMissing);
 
-        for (const row of (prospectRows || []) as Array<Record<string, unknown>>) {
+        for (const row of (prospectRows || []) as DbRow[]) {
           const pE164 = String(row.phone_e164 || "");
           const lType = String(row.line_type || "");
           if (
@@ -594,8 +612,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             ok: false,
-            error:
-              "Missing PHONEVALIDATOR_API_KEY in environment variables.",
+            error: "Missing PHONEVALIDATOR_API_KEY in environment variables.",
           },
           { status: 500 }
         );
@@ -813,6 +830,54 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const mobileCount = results.filter(
+      (r) => r.phoneLineType === "mobile"
+    ).length;
+    const landlineVoipCount = results.filter(
+      (r) => r.phoneLineType === "landline" || r.phoneLineType === "voip"
+    ).length;
+    const invalidCount = results.filter(
+      (r) => r.phoneLineType === "invalid"
+    ).length;
+    const estimatedCostUsd = Number((billedLookups * 0.004).toFixed(4));
+    const cacheSavedUsd = Number((cacheHits * 0.004).toFixed(4));
+
+    // Fire Instant Telegram Notification for Phone Verification Batch
+    if (realVerified > 0) {
+      let cellLabel = "Active Living Cell";
+      if (isUuid(workspaceId)) {
+        const { data: cellRow } = await admin
+          .from("living_cells")
+          .select("name")
+          .eq("id", workspaceId)
+          .maybeSingle();
+        if (cellRow?.name) cellLabel = String(cellRow.name);
+      }
+
+      await notifyUserTelegram({
+        userId: auth.userId,
+        email: auth.userEmail,
+        category: "verify",
+        html: [
+          `🛡️ <b>Carrier Verification Complete!</b>`,
+          `🏢 <b>Cell:</b> ${escapeTelegramHtml(cellLabel)}`,
+          `────────────────────`,
+          `✅ <b>Numbers Checked:</b> ${realVerified}`,
+          `📱 <b>SMS-Ready Mobiles:</b> <b>${mobileCount}</b>`,
+          `☎️ <b>Landlines / VoIP:</b> ${landlineVoipCount}${
+            invalidCount > 0 ? ` · ❌ <b>Invalid:</b> ${invalidCount}` : ""
+          }`,
+          `💰 <b>$0 Cache Hits:</b> ${cacheHits} <i>(saved $${cacheSavedUsd.toFixed(
+            3
+          )})</i> · <b>Live API:</b> ${billedLookups} ($${estimatedCostUsd.toFixed(
+            3
+          )})`,
+        ].join("\n"),
+        buttonText: "Open Verified Leads ↗",
+        buttonUrl: `${getAppBaseUrl()}/prospects`,
+      });
+    }
+
     return NextResponse.json({
       ok: true,
       results,
@@ -821,7 +886,7 @@ export async function POST(req: NextRequest) {
         totalProcessed: realVerified,
         cacheHits,
         liveLookups: billedLookups,
-        estimatedCostUsd: Number((billedLookups * 0.004).toFixed(4)),
+        estimatedCostUsd,
       },
     });
   } catch (err) {

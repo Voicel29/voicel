@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import {
+  escapeTelegramHtml,
+  notifyFounderTelegram,
+  notifyUserTelegram,
+} from "@/lib/telegram";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +17,15 @@ const FOUNDER_EMAILS = new Set([
 function isFounderEmail(email?: string | null): boolean {
   if (!email) return false;
   return FOUNDER_EMAILS.has(email.trim().toLowerCase());
+}
+
+function getAppBaseUrl(): string {
+  const raw = (
+    process.env.NEXT_PUBLIC_APP_URL ||
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    "https://voicel.xyz"
+  ).trim();
+  return raw.replace(/\/+$/, "");
 }
 
 function getSupabaseAdmin(): SupabaseClient | null {
@@ -607,6 +621,7 @@ export async function POST(req: NextRequest) {
   const action = String(body.action || "");
   const email = (user.email || "").trim().toLowerCase();
   const founder = isFounderEmail(email);
+  const appBase = getAppBaseUrl();
 
   if (action === "send_message") {
     const text = String(body.body || "").trim();
@@ -715,6 +730,35 @@ export async function POST(req: NextRequest) {
         { ok: false, error: insErr?.message || "Failed to send message." },
         { status: 500 }
       );
+    }
+
+    // Fire Instant 1-on-1 Telegram Notification (Founder <-> Member)
+    if (founder) {
+      await notifyUserTelegram({
+        userId: targetClientOwnerId,
+        email: recipientEmail,
+        category: "dm_ticket",
+        html: [
+          `💬 <b>New 1-on-1 Message from Arnold (Founder)</b>`,
+          `────────────────────`,
+          escapeTelegramHtml(text.slice(0, 600)),
+        ].join("\n"),
+        buttonText: "Reply in Voicel Inbox ↗",
+        buttonUrl: `${appBase}/inbox?tab=messages`,
+      });
+    } else {
+      await notifyFounderTelegram({
+        category: "dm_ticket",
+        html: [
+          `💬 <b>New Member Direct Message!</b>`,
+          `🏢 <b>Business:</b> ${escapeTelegramHtml(workspaceName)}`,
+          `👤 <b>From:</b> ${escapeTelegramHtml(senderName)} (<code>${escapeTelegramHtml(email)}</code>)`,
+          `────────────────────`,
+          escapeTelegramHtml(text.slice(0, 600)),
+        ].join("\n"),
+        buttonText: "Reply in Founder HQ ↗",
+        buttonUrl: `${appBase}/founder`,
+      });
     }
 
     return NextResponse.json({
@@ -831,24 +875,33 @@ export async function POST(req: NextRequest) {
     const ticketNumber = `VCL-${seq}`;
     const meta = (user.user_metadata || {}) as Record<string, unknown>;
 
+    const resolvedWorkspaceName = String(
+      meta.company_name || body.workspaceName || "Living Cell"
+    );
+    const resolvedClientName = String(
+      meta.full_name || body.clientName || email || "Voicel Member"
+    );
+    const resolvedSubject = String(
+      body.subject || "Workspace Support Request"
+    ).trim();
+    const resolvedCategory = String(body.category || "Setup & Onboarding");
+    const resolvedPriority = String(body.priority || "Normal");
+    const resolvedDesc = String(body.description || "").trim();
+
     const { data: created, error: tErr } = await admin
       .from("support_tickets")
       .insert({
         ticket_number: ticketNumber,
         owner_id: user.id,
         workspace_id: String(body.workspaceId || "house"),
-        workspace_name: String(
-          meta.company_name || body.workspaceName || "Living Cell"
-        ),
-        client_name: String(
-          meta.full_name || body.clientName || email || "Voicel Member"
-        ),
+        workspace_name: resolvedWorkspaceName,
+        client_name: resolvedClientName,
         client_email: email,
-        subject: String(body.subject || "Workspace Support Request").trim(),
-        category: String(body.category || "Setup & Onboarding"),
-        priority: String(body.priority || "Normal"),
+        subject: resolvedSubject,
+        category: resolvedCategory,
+        priority: resolvedPriority,
         status: "Open",
-        description: String(body.description || "").trim(),
+        description: resolvedDesc,
         replies: [],
       })
       .select("*")
@@ -860,6 +913,22 @@ export async function POST(req: NextRequest) {
         { status: 500 }
       );
     }
+
+    // Ping Founder Phone Immediately on New Support Ticket
+    await notifyFounderTelegram({
+      category: "dm_ticket",
+      html: [
+        `🎫 <b>New Support Ticket · ${escapeTelegramHtml(ticketNumber)}</b>`,
+        `⚡ <b>Priority:</b> ${escapeTelegramHtml(resolvedPriority)} · <b>${escapeTelegramHtml(resolvedCategory)}</b>`,
+        `🏢 <b>Member:</b> ${escapeTelegramHtml(resolvedClientName)} (${escapeTelegramHtml(resolvedWorkspaceName)})`,
+        `📧 <code>${escapeTelegramHtml(email)}</code>`,
+        `📌 <b>Subject:</b> ${escapeTelegramHtml(resolvedSubject)}`,
+        `────────────────────`,
+        escapeTelegramHtml(resolvedDesc.slice(0, 450)),
+      ].join("\n"),
+      buttonText: "Open Founder Ticket Desk ↗",
+      buttonUrl: `${appBase}/founder`,
+    });
 
     return NextResponse.json({
       ok: true,
@@ -905,13 +974,15 @@ export async function POST(req: NextRequest) {
     const currentReplies = Array.isArray(existing.replies)
       ? existing.replies
       : [];
+    const authorDisplayName = founder
+      ? "Arnold · Founder (Voicel)"
+      : String(
+          body.authorName || meta.full_name || existing.client_name || email
+        );
+
     const newReply = {
       id: `trep-${Date.now()}`,
-      authorName: founder
-        ? "Arnold · Founder (Voicel)"
-        : String(
-            body.authorName || meta.full_name || existing.client_name || email
-          ),
+      authorName: authorDisplayName,
       authorEmail: email,
       authorRole: founder ? "founder" : "client",
       body: replyBody,
@@ -939,6 +1010,38 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const tNum = String(existing.ticket_number || "VCL-Ticket");
+    const tSub = String(existing.subject || "Support Ticket");
+
+    if (founder) {
+      await notifyUserTelegram({
+        userId: existing.owner_id ? String(existing.owner_id) : null,
+        email: String(existing.client_email || ""),
+        category: "dm_ticket",
+        html: [
+          `🎫 <b>Founder Reply on ${escapeTelegramHtml(tNum)}</b>`,
+          `📌 <b>${escapeTelegramHtml(tSub)}</b>`,
+          `────────────────────`,
+          escapeTelegramHtml(replyBody.slice(0, 500)),
+        ].join("\n"),
+        buttonText: "View Ticket in Voicel ↗",
+        buttonUrl: `${appBase}/inbox?tab=tickets`,
+      });
+    } else {
+      await notifyFounderTelegram({
+        category: "dm_ticket",
+        html: [
+          `🎫 <b>Member Reply on ${escapeTelegramHtml(tNum)}</b>`,
+          `👤 <b>From:</b> ${escapeTelegramHtml(authorDisplayName)} (<code>${escapeTelegramHtml(email)}</code>)`,
+          `📌 <b>${escapeTelegramHtml(tSub)}</b>`,
+          `────────────────────`,
+          escapeTelegramHtml(replyBody.slice(0, 500)),
+        ].join("\n"),
+        buttonText: "Open Founder Ticket Desk ↗",
+        buttonUrl: `${appBase}/founder`,
+      });
+    }
+
     return NextResponse.json({
       ok: true,
       ticket: mapDbTicketToUi(updated as Record<string, unknown>),
@@ -951,7 +1054,7 @@ export async function POST(req: NextRequest) {
 
     const { data: existing } = await admin
       .from("support_tickets")
-      .select("id, owner_id, client_email")
+      .select("id, owner_id, client_email, client_name, ticket_number, subject")
       .eq("id", ticketId)
       .maybeSingle();
 
@@ -989,6 +1092,34 @@ export async function POST(req: NextRequest) {
         { ok: false, error: sErr?.message || "Failed to update ticket." },
         { status: 500 }
       );
+    }
+
+    const tNum = String(existing.ticket_number || "Ticket");
+    const tSub = String(existing.subject || "Support Request");
+
+    if (founder) {
+      await notifyUserTelegram({
+        userId: existing.owner_id ? String(existing.owner_id) : null,
+        email: String(existing.client_email || ""),
+        category: "dm_ticket",
+        html: [
+          `✅ <b>Ticket ${escapeTelegramHtml(tNum)} Marked ${escapeTelegramHtml(status)}</b>`,
+          `📌 ${escapeTelegramHtml(tSub)}`,
+        ].join("\n"),
+        buttonText: "View Ticket ↗",
+        buttonUrl: `${appBase}/inbox?tab=tickets`,
+      });
+    } else if (status === "Open") {
+      await notifyFounderTelegram({
+        category: "dm_ticket",
+        html: [
+          `🔄 <b>Ticket ${escapeTelegramHtml(tNum)} Reopened by Member</b>`,
+          `👤 ${escapeTelegramHtml(existing.client_name || email)}`,
+          `📌 ${escapeTelegramHtml(tSub)}`,
+        ].join("\n"),
+        buttonText: "Open Founder Ticket Desk ↗",
+        buttonUrl: `${appBase}/founder`,
+      });
     }
 
     return NextResponse.json({

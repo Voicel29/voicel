@@ -47,6 +47,7 @@ import {
   type SupportTicketStatus,
 } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
+import TelegramAlertsCard from "@/components/TelegramAlertsCard";
 
 type InboxTab = "messages" | "tickets" | "notifications";
 type TicketFilter = "All" | SupportTicketStatus;
@@ -262,8 +263,6 @@ function InboxWorkspaceInner() {
     updateSupportTicketStatus,
   } = useVoicel();
 
-  // Track manual tab selection together with the URL param it was chosen under
-  // (100% pure render derivation — zero setState inside useEffect!)
   const [tabSelection, setTabSelection] = useState<{
     tab: InboxTab;
     forUrlTab: InboxTab | null;
@@ -400,7 +399,6 @@ function InboxWorkspaceInner() {
     [getAccessToken, activeCell.name]
   );
 
-  // Manual button sync handler (shows spinner on button click)
   const handleManualSyncClick = useCallback(async () => {
     setIsSyncing(true);
     try {
@@ -410,7 +408,6 @@ function InboxWorkspaceInner() {
     }
   }, [fetchAndApplyCloudInbox]);
 
-  // Initial async load + 6-second live cloud polling (zero synchronous setState inside effect!)
   useEffect(() => {
     let active = true;
     const initTimer = window.setTimeout(() => {
@@ -460,7 +457,6 @@ function InboxWorkspaceInner() {
     return unreadMessagesCount;
   }, [cloudLoaded, cloudMessages, isFounderUser, unreadMessagesCount]);
 
-  // Resolve active Support Tickets (Live Cloud Supabase when signed in, Context fallback in demo)
   const effectiveTickets = useMemo<SupportTicket[]>(() => {
     if (cloudTickets !== null) return cloudTickets;
     return contextSupportTickets;
@@ -489,7 +485,6 @@ function InboxWorkspaceInner() {
     }).catch(() => {});
   }, [getAccessToken, markAllDirectMessagesRead]);
 
-  // Auto-scroll chat stream to bottom when new messages arrive
   useEffect(() => {
     if (activeTab !== "messages") return;
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -923,7 +918,8 @@ function InboxWorkspaceInner() {
           </h1>
           <p className="text-xs text-slate-400">
             Message Arnold &amp; the Voicel engineering team 1-on-1 inside the
-            OS, open &amp; track priority tickets, or review system alerts.
+            OS, open &amp; track priority tickets, or connect instant Telegram
+            phone alerts &amp; executive digests.
           </p>
         </div>
 
@@ -973,6 +969,9 @@ function InboxWorkspaceInner() {
           </Link>
         </div>
       )}
+
+      {/* TELEGRAM MOBILE ALERTS & DAILY / WEEKLY / MONTHLY REPORTS CARD */}
+      <TelegramAlertsCard />
 
       {/* 3-TAB NAVIGATION BAR */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

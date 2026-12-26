@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { escapeTelegramHtml, notifyUserTelegram } from "@/lib/telegram";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,15 @@ type ZoeDbStatus =
   | "Voicemail + SMS Sent"
   | "Unanswered"
   | "Failed";
+
+function getAppBaseUrl(): string {
+  const raw = (
+    process.env.NEXT_PUBLIC_APP_URL ||
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    "https://voicel.xyz"
+  ).trim();
+  return raw.replace(/\/+$/, "");
+}
 
 function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -84,7 +94,6 @@ function classifyZoeCallOutcome(params: {
     };
   }
 
-  // Detect calendar booking confirmation in summary/transcript
   const bookingSignals = [
     "booked",
     "scheduled",
@@ -130,7 +139,6 @@ async function sendTwilioFallbackSms(params: {
   const twilio = getTwilioAuth();
   if (!twilio) return false;
 
-  // Pick a healthy rented line from this Cell's pool or TWILIO_FROM_NUMBER
   let fromE164 = normalizeE164(process.env.TWILIO_FROM_NUMBER || "");
 
   if (isUuid(params.workspaceId)) {
@@ -198,7 +206,6 @@ export async function GET() {
 // Receives Vapi Server URL events (`status-update`, `end-of-call-report`)
 // ----------------------------------------------------------------------------
 export async function POST(req: NextRequest) {
-  // Optional shared webhook secret check if VAPI_WEBHOOK_SECRET is configured
   const expectedSecret = (process.env.VAPI_WEBHOOK_SECRET || "").trim();
   if (expectedSecret) {
     const headerSecret =
@@ -237,11 +244,7 @@ export async function POST(req: NextRequest) {
 
   const zoeLeadId = String(metadata.zoeLeadId || "").trim();
 
-  // Ignore non-terminal conversational ping events fast with 200 OK
-  if (
-    eventType !== "end-of-call-report" &&
-    eventType !== "status-update"
-  ) {
+  if (eventType !== "end-of-call-report" && eventType !== "status-update") {
     return NextResponse.json({ ok: true, ignoredEvent: eventType });
   }
 
@@ -253,7 +256,6 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // Locate target cell_zoe_leads row by zoeLeadId or vapi_call_id
   let zoeRow: Record<string, unknown> | null = null;
   if (isUuid(zoeLeadId)) {
     const { data } = await db
@@ -280,7 +282,6 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // Handle intermediate "in-progress" / "ringing" status updates
   if (eventType === "status-update") {
     const statusStr = String(message.status || "").toLowerCase();
     if (statusStr === "ringing" || statusStr === "in-progress") {
@@ -311,9 +312,7 @@ export async function POST(req: NextRequest) {
   const transcript = String(
     message.transcript || artifact.transcript || ""
   ).trim();
-  const summary = String(
-    message.summary || analysis.summary || ""
-  ).trim();
+  const summary = String(message.summary || analysis.summary || "").trim();
   const recordingUrl = String(
     message.recordingUrl ||
       artifact.recordingUrl ||
@@ -324,7 +323,6 @@ export async function POST(req: NextRequest) {
     message.endedReason || callObj.endedReason || "completed"
   );
 
-  // Compute call duration in seconds
   let durationSeconds = Number(
     message.durationSeconds ??
       (typeof message.durationMinutes === "number"
@@ -339,7 +337,6 @@ export async function POST(req: NextRequest) {
   }
   durationSeconds = Math.max(0, durationSeconds);
 
-  // Load Living Cell config + Usage Wallet rate
   const [{ data: cell }, { data: wallet }] = await Promise.all([
     db
       .from("living_cells")
@@ -367,7 +364,6 @@ export async function POST(req: NextRequest) {
       "https://cal.com/voicel/15min"
   );
 
-  // Check if call was missed/voicemail and fire Twilio SMS booking fallback
   const preliminaryMissed =
     durationSeconds < 12 ||
     ["no-answer", "voicemail", "busy", "did-not-answer"].some((k) =>
@@ -396,7 +392,6 @@ export async function POST(req: NextRequest) {
     smsSent,
   });
 
-  // Calculate exact wallet cost (billed in fractional minutes at $0.24/min default)
   const ratePerMin = Number(wallet?.per_minute_rate_usd ?? 0.24);
   const durationMinutes = Number((durationSeconds / 60).toFixed(2));
   const callCostUsd =
@@ -426,11 +421,13 @@ export async function POST(req: NextRequest) {
     .eq("id", zoeRow.id);
 
   // 2. Deduct talk minutes from Usage Wallet
+  let updatedWalletBalance: number | null = null;
   if (wallet) {
     const nextBalance = Math.max(
       0,
       Number((Number(wallet.balance_usd || 0) - callCostUsd).toFixed(4))
     );
+    updatedWalletBalance = nextBalance;
     const nextMins = Number(
       (Number(wallet.minutes_used_month || 0) + durationMinutes).toFixed(2)
     );
@@ -494,6 +491,55 @@ export async function POST(req: NextRequest) {
         pinned: classified.zoeStatus === "Booked",
       }),
     ]);
+  }
+
+  // 4. Fire Instant Telegram Alert for AI Zoe Call Completion / Calendar Booking!
+  if (isUuid(ownerId)) {
+    const leadDisplay = String(zoeRow.lead_name || "Inbound Lead");
+    const phoneDisplay = String(zoeRow.phone || "");
+    const headerLine =
+      classified.zoeStatus === "Booked"
+        ? `📅 <b>AI ZOE BOOKED AN APPOINTMENT!</b>`
+        : `⚡ <b>AI Zoe (&lt;15s) Call Complete · ${escapeTelegramHtml(classified.zoeStatus)}</b>`;
+
+    const zoeTelegramLines: string[] = [
+      headerLine,
+      `🏢 <b>Cell:</b> ${escapeTelegramHtml(businessName)}`,
+      `👤 <b>Lead:</b> ${escapeTelegramHtml(leadDisplay)}${
+        phoneDisplay ? ` (<code>${escapeTelegramHtml(phoneDisplay)}</code>)` : ""
+      }`,
+      `────────────────────`,
+      `⏱️ <b>Talk Time:</b> ${durationSeconds}s (${durationMinutes}m) · <b>Cost:</b> $${callCostUsd.toFixed(2)}${
+        updatedWalletBalance !== null
+          ? ` <i>(Wallet: $${updatedWalletBalance.toFixed(2)})</i>`
+          : ""
+      }`,
+    ];
+
+    if (classified.bookedSlot) {
+      zoeTelegramLines.push(
+        `🗓️ <b>Booked Slot:</b> <b>${escapeTelegramHtml(classified.bookedSlot)}</b>`
+      );
+    }
+    if (smsSent) {
+      zoeTelegramLines.push(
+        `📲 <b>Fallback SMS:</b> Calendar booking link texted automatically`
+      );
+    }
+    if (summary) {
+      zoeTelegramLines.push(
+        `────────────────────`,
+        `📝 ${escapeTelegramHtml(summary.slice(0, 420))}`
+      );
+    }
+
+    await notifyUserTelegram({
+      userId: ownerId,
+      category: "zoe",
+      html: zoeTelegramLines.join("\n"),
+      buttonText: "Listen & View in AI Zoe ↗",
+      buttonUrl: `${getAppBaseUrl()}/zoe`,
+    });
   }
 
   return NextResponse.json({
