@@ -6,21 +6,23 @@ import {
   Bot,
   CalendarClock,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   ExternalLink,
   Loader2,
   MessageSquare,
-  RefreshCw,
+  QrCode,
   Send,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Unlink,
   Wallet,
+  X,
   Zap,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
+
+const FALLBACK_BOT_USERNAME = "VoicelOSbot";
 
 interface ClientTelegramSettings {
   connected: boolean;
@@ -71,9 +73,9 @@ const DEFAULT_SETTINGS: ClientTelegramSettings = {
   chatId: "",
   telegramUsername: "",
   linkCode: "",
-  linkUrl: "",
-  botUsername: "",
-  botConfigured: false,
+  linkUrl: `https://t.me/${FALLBACK_BOT_USERNAME}`,
+  botUsername: FALLBACK_BOT_USERNAME,
+  botConfigured: true,
   enabled: true,
   notifyScrapes: true,
   notifyVerifications: true,
@@ -91,11 +93,9 @@ export default function TelegramAlertsCard() {
 
   const [settings, setSettings] =
     useState<ClientTelegramSettings>(DEFAULT_SETTINGS);
-  const [loaded, setLoaded] = useState<boolean>(false);
   const [isWaitingForBotStart, setIsWaitingForBotStart] =
     useState<boolean>(false);
-  const [showManualInput, setShowManualInput] = useState<boolean>(false);
-  const [manualChatId, setManualChatId] = useState<string>("");
+  const [showQrModal, setShowQrModal] = useState<boolean>(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const getAccessToken = useCallback(async (): Promise<string> => {
@@ -107,10 +107,7 @@ export default function TelegramAlertsCard() {
 
   const loadSettings = useCallback(async () => {
     const token = await getAccessToken();
-    if (!token) {
-      setLoaded(true);
-      return;
-    }
+    if (!token) return;
 
     try {
       const res = await fetch("/api/telegram", {
@@ -124,15 +121,13 @@ export default function TelegramAlertsCard() {
       if (res.ok && data.ok && data.settings) {
         const s = data.settings as ClientTelegramSettings;
         setSettings(s);
-        setManualChatId(s.chatId || "");
         if (s.connected) {
           setIsWaitingForBotStart(false);
+          setShowQrModal(false);
         }
       }
     } catch {
       // Non-fatal
-    } finally {
-      setLoaded(true);
     }
   }, [getAccessToken]);
 
@@ -147,75 +142,54 @@ export default function TelegramAlertsCard() {
     };
   }, [loadSettings]);
 
-  const pollBotLink = useCallback(
-    async (opts?: { silent?: boolean; registerWebhook?: boolean }) => {
-      const token = await getAccessToken();
-      if (!token) {
-        if (!opts?.silent) {
-          showToast("Sign in to link Telegram alerts to your account.");
-        }
-        return;
+  const pollBotLink = useCallback(async () => {
+    const token = await getAccessToken();
+    if (!token) return;
+
+    try {
+      const res = await fetch("/api/telegram", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ action: "poll_bot_link" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      if (!res.ok || !data.ok) return;
+
+      if (data.settings) {
+        setSettings(data.settings as ClientTelegramSettings);
       }
 
-      if (!opts?.silent) setBusyKey("poll");
-      try {
-        const res = await fetch("/api/telegram", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            action: "poll_bot_link",
-            registerWebhook: Boolean(opts?.registerWebhook),
-          }),
-        });
-        const data = (await res.json().catch(() => ({}))) as Record<
-          string,
-          unknown
-        >;
-        if (!res.ok || !data.ok) {
-          if (!opts?.silent) {
-            showToast(String(data.error || "Could not check Telegram link"));
-          }
-          return;
-        }
-
-        if (data.settings) {
-          const next = data.settings as ClientTelegramSettings;
-          setSettings(next);
-          setManualChatId(next.chatId || "");
-        }
-
-        if (data.linked) {
-          setIsWaitingForBotStart(false);
-          showToast("Telegram connected! Check your phone for confirmation.");
-        } else if (!opts?.silent) {
-          showToast(
-            "Tap 'Start' inside the Telegram bot first, then click Check & Link again."
-          );
-        }
-      } finally {
-        if (!opts?.silent) setBusyKey(null);
+      if (data.linked) {
+        setIsWaitingForBotStart(false);
+        setShowQrModal(false);
+        showToast("Telegram connected! Check your phone for confirmation.");
       }
-    },
-    [getAccessToken, showToast]
-  );
+    } catch {
+      // Non-fatal background check
+    }
+  }, [getAccessToken, showToast]);
 
+  // Automatically detect the moment the user taps "Start" in @VoicelOSbot (every 2.5s!)
   useEffect(() => {
-    if (!isWaitingForBotStart || settings.connected) return;
+    if ((!isWaitingForBotStart && !showQrModal) || settings.connected) return;
     const intervalId = window.setInterval(() => {
-      void pollBotLink({ silent: true });
-    }, 3500);
+      void pollBotLink();
+    }, 2500);
     const stopTimer = window.setTimeout(() => {
       setIsWaitingForBotStart(false);
-    }, 45_000);
+    }, 90_000);
 
     return () => {
       window.clearInterval(intervalId);
       window.clearTimeout(stopTimer);
     };
-  }, [isWaitingForBotStart, settings.connected, pollBotLink]);
+  }, [isWaitingForBotStart, showQrModal, settings.connected, pollBotLink]);
 
   const handleToggleBoolean = async (key: BooleanSettingKey) => {
     const nextVal = !settings[key];
@@ -248,49 +222,6 @@ export default function TelegramAlertsCard() {
     }
   };
 
-  const handleSaveManualChatId = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = manualChatId.trim();
-    if (!clean) return;
-
-    const token = await getAccessToken();
-    if (!token) {
-      showToast("Sign in first to save your Telegram Chat ID.");
-      return;
-    }
-
-    setBusyKey("manual");
-    try {
-      const res = await fetch("/api/telegram", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          action: "save_settings",
-          chatId: clean,
-          enabled: true,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as Record<
-        string,
-        unknown
-      >;
-      if (!res.ok || !data.ok) {
-        showToast(String(data.error || "Could not save Chat ID"));
-        return;
-      }
-      if (data.settings) {
-        setSettings(data.settings as ClientTelegramSettings);
-      }
-      setShowManualInput(false);
-      showToast("Saved Telegram Chat ID! Click Send Test Ping to verify.");
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
   const handleDisconnect = async () => {
     const token = await getAccessToken();
     if (!token) return;
@@ -310,9 +241,7 @@ export default function TelegramAlertsCard() {
         unknown
       >;
       if (res.ok && data.ok && data.settings) {
-        const next = data.settings as ClientTelegramSettings;
-        setSettings(next);
-        setManualChatId("");
+        setSettings(data.settings as ClientTelegramSettings);
         showToast("Disconnected Telegram from this account.");
       }
     } finally {
@@ -335,10 +264,7 @@ export default function TelegramAlertsCard() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({
-          action: "send_test",
-          chatId: manualChatId.trim() || settings.chatId,
-        }),
+        body: JSON.stringify({ action: "send_test" }),
       });
       const data = (await res.json().catch(() => ({}))) as Record<
         string,
@@ -391,6 +317,12 @@ export default function TelegramAlertsCard() {
       setBusyKey(null);
     }
   };
+
+  const activeDeepLink =
+    settings.linkUrl || `https://t.me/${FALLBACK_BOT_USERNAME}`;
+  const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=10&data=${encodeURIComponent(
+    activeDeepLink
+  )}`;
 
   const eventToggles: EventToggleMeta[] = [
     {
@@ -460,72 +392,61 @@ export default function TelegramAlertsCard() {
                   <span>
                     Connected
                     {settings.telegramUsername
-                      ? ` (@${settings.telegramUsername.replace(/^@/, "")})`
-                      : ` (${settings.chatId})`}
+                      ? ` · @${settings.telegramUsername.replace(/^@/, "")}`
+                      : ""}
                   </span>
                 </span>
               ) : (
                 <span className="rounded-full bg-white/8 border border-white/12 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-slate-300">
-                  $0.00/mo · Instant Lock-Screen Pings
+                  $0.00/mo · 1-Tap Phone Connection
                 </span>
               )}
             </div>
             <p className="text-[11px] text-slate-400">
-              Real-time phone alerts for AI Chloe, scraped &amp; verified leads,
-              AI Zoe bookings, 1-on-1 DMs, plus Daily, Weekly &amp; Monthly
-              reports.
+              {settings.connected
+                ? "Your phone is linked! Toggle which alerts and scheduled reports you want delivered below."
+                : "Click Connect Telegram (or scan on your phone) and tap 'Start' in @VoicelOSbot — links automatically in 2 seconds!"}
             </p>
           </div>
         </div>
 
-        {/* Connect / Test / Disconnect Controls */}
+        {/* Simple 1-Click Connect + Phone QR (Zero Chat ID Confusion!) */}
         <div className="flex flex-wrap items-center gap-2">
           {!settings.connected ? (
             <>
-              {settings.linkUrl ? (
-                <a
-                  href={settings.linkUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => {
-                    setIsWaitingForBotStart(true);
-                    void pollBotLink({ silent: true, registerWebhook: true });
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold px-3.5 py-2 cursor-pointer"
-                >
+              <a
+                href={activeDeepLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  setIsWaitingForBotStart(true);
+                  void pollBotLink();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold px-4 py-2 cursor-pointer shadow-sm"
+              >
+                {isWaitingForBotStart ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
                   <Send className="w-3.5 h-3.5" />
-                  <span>1. Connect in Telegram</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowManualInput(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold px-3.5 py-2 cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Link Telegram Chat ID</span>
-                </button>
-              )}
+                )}
+                <span>
+                  {isWaitingForBotStart
+                    ? "Tap 'Start' in Telegram..."
+                    : "Connect Telegram in 1 Click"}
+                </span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
 
               <button
                 type="button"
-                disabled={busyKey === "poll"}
-                onClick={() => void pollBotLink({ registerWebhook: true })}
+                onClick={() => {
+                  setShowQrModal(true);
+                  setIsWaitingForBotStart(true);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#0B0D10] hover:border-[#2DD4BF]/40 px-3 py-2 font-bold text-slate-200 cursor-pointer"
               >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 text-[#2DD4BF] ${
-                    busyKey === "poll" || isWaitingForBotStart
-                      ? "animate-spin"
-                      : ""
-                  }`}
-                />
-                <span>
-                  {isWaitingForBotStart
-                    ? "Waiting for /start..."
-                    : "2. Check & Link"}
-                </span>
+                <QrCode className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                <span>Scan on Phone</span>
               </button>
             </>
           ) : (
@@ -569,51 +490,6 @@ export default function TelegramAlertsCard() {
           )}
         </div>
       </div>
-
-      {/* Optional Manual Chat ID Drawer */}
-      <div className="flex items-center justify-between text-[11px] text-slate-400">
-        <span>
-          {!loaded
-            ? "Checking Telegram link..."
-            : settings.connected
-              ? `Delivering instant alerts to Chat ID ${settings.chatId}`
-              : "Click '1. Connect in Telegram', tap Start in the bot, and it links automatically."}
-        </span>
-        <button
-          type="button"
-          onClick={() => setShowManualInput((v) => !v)}
-          className="inline-flex items-center gap-1 text-[#2DD4BF] hover:underline font-semibold cursor-pointer shrink-0 ml-2"
-        >
-          <span>{showManualInput ? "Hide Chat ID" : "Manual Chat ID"}</span>
-          {showManualInput ? (
-            <ChevronUp className="w-3 h-3" />
-          ) : (
-            <ChevronDown className="w-3 h-3" />
-          )}
-        </button>
-      </div>
-
-      {showManualInput && (
-        <form
-          onSubmit={(e) => void handleSaveManualChatId(e)}
-          className="rounded-xl border border-white/10 bg-[#0B0D10] p-3 flex flex-wrap items-center gap-2"
-        >
-          <input
-            type="text"
-            value={manualChatId}
-            onChange={(e) => setManualChatId(e.target.value)}
-            placeholder="Paste numeric Telegram Chat ID (e.g. 649281742 or -100...)"
-            className="flex-1 min-w-52 rounded-xl border border-white/12 bg-[#11151A] px-3 py-2 font-mono text-xs text-white outline-none focus:border-[#2DD4BF]"
-          />
-          <button
-            type="submit"
-            disabled={busyKey === "manual" || !manualChatId.trim()}
-            className="rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-50 px-3.5 py-2 font-extrabold text-[#0B0D10] cursor-pointer"
-          >
-            Save Chat ID
-          </button>
-        </form>
-      )}
 
       {/* 6 Real-Time Event Toggles Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -707,6 +583,62 @@ export default function TelegramAlertsCard() {
           })}
         </div>
       </div>
+
+      {/* Scan-on-Phone QR Modal (Connect from iPhone/Android Camera in 2 Seconds!) */}
+      {showQrModal && !settings.connected && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-3xl border border-white/12 bg-[#11151A] p-6 space-y-4 text-center shadow-2xl">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>Scan with Phone Camera</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowQrModal(false)}
+                className="p-1.5 rounded-xl bg-[#0B0D10] text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <h4 className="text-base font-extrabold text-white">
+                Connect @VoicelOSbot in 1 Tap
+              </h4>
+              <p className="text-xs text-slate-400">
+                Point your iPhone or Android camera at this QR code and tap{" "}
+                <strong className="text-white">Start</strong> inside Telegram.
+              </p>
+            </div>
+
+            <div className="mx-auto w-56 h-56 rounded-2xl bg-white p-2.5 flex items-center justify-center shadow-inner">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={qrImageUrl}
+                alt="Scan to Connect @VoicelOSbot"
+                className="w-full h-full object-contain"
+              />
+            </div>
+
+            <div className="inline-flex items-center gap-2 rounded-full bg-[#0B0D10] border border-white/10 px-3.5 py-1.5 font-mono text-[11px] text-[#2DD4BF]">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>Listening for your /start tap...</span>
+            </div>
+
+            <div className="pt-1">
+              <a
+                href={activeDeepLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-bold text-slate-300 hover:text-white underline"
+              >
+                Or open Telegram Desktop directly ↗
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

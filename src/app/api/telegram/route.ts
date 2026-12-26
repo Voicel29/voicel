@@ -10,11 +10,15 @@ import {
 
 export const dynamic = "force-dynamic";
 
+const DEFAULT_BOT_USERNAME = "VoicelOSbot";
+
 const FOUNDER_EMAILS = new Set([
   "getvoicel@gmail.com",
   "arnold@sivectra.com",
   "arnold@voicel.xyz",
 ]);
+
+let webhookRegisteredThisInstance = false;
 
 function isFounderEmail(email?: string | null): boolean {
   if (!email) return false;
@@ -87,8 +91,39 @@ async function authenticateRequest(req: NextRequest) {
   return { user, admin, error: null };
 }
 
+function generateDeterministicFallbackCode(userId: string): string {
+  const clean = userId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12);
+  return `vcl_${clean || crypto.randomBytes(6).toString("hex")}`;
+}
+
 function generateLinkCode(): string {
   return `vcl_${crypto.randomBytes(6).toString("hex")}`;
+}
+
+async function ensureTelegramWebhookRegistered() {
+  if (webhookRegisteredThisInstance) return;
+  const botToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+  const appBase = getAppBaseUrl();
+  if (
+    !botToken ||
+    !appBase.startsWith("https://") ||
+    appBase.includes("localhost")
+  ) {
+    return;
+  }
+
+  webhookRegisteredThisInstance = true;
+  const secret = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
+  await fetch(`https://api.telegram.org/bot${botToken}/setWebhook`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      url: `${appBase}/api/telegram`,
+      ...(secret ? { secret_token: secret } : {}),
+    }),
+  }).catch(() => {
+    webhookRegisteredThisInstance = false;
+  });
 }
 
 async function resolveBotUsername(): Promise<string> {
@@ -98,23 +133,26 @@ async function resolveBotUsername(): Promise<string> {
   if (envUsername) return envUsername;
 
   const token = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
-  if (!token) return "";
-
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${token}/getMe`, {
-      cache: "no-store",
-    });
-    const data = (await res.json().catch(() => ({}))) as Record<
-      string,
-      unknown
-    >;
-    const result = (
-      data.result && typeof data.result === "object" ? data.result : {}
-    ) as Record<string, unknown>;
-    return String(result.username || "").trim();
-  } catch {
-    return "";
+  if (token) {
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${token}/getMe`, {
+        cache: "no-store",
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      const result = (
+        data.result && typeof data.result === "object" ? data.result : {}
+      ) as Record<string, unknown>;
+      const fetchedName = String(result.username || "").trim();
+      if (fetchedName) return fetchedName;
+    } catch {
+      // Fall back to default bot username
+    }
   }
+
+  return DEFAULT_BOT_USERNAME;
 }
 
 async function ensureUserSettingsRow(
@@ -143,12 +181,13 @@ async function ensureUserSettingsRow(
         .select("*")
         .single();
       if (updated) return updated as TelegramSettingsRow;
+      return { ...row, link_code: nextCode };
     }
     return row;
   }
 
-  const freshCode = generateLinkCode();
-  const defaultRow = {
+  const freshCode = generateDeterministicFallbackCode(userId);
+  const defaultRow: TelegramSettingsRow = {
     user_id: userId,
     email,
     chat_id: "",
@@ -204,7 +243,7 @@ export async function buildAccountExecutiveDigestHtml(opts: {
   ] = await Promise.all([
     admin
       .from("cell_prospects")
-      .select("id, phone_line_type, phone_validated_at, created_at, status")
+      .select("id, phone_line_type, line_type, created_at, status")
       .eq("owner_id", userId)
       .gte("created_at", sinceIso),
     admin
@@ -249,18 +288,19 @@ export async function buildAccountExecutiveDigestHtml(opts: {
           .neq("status", "Closed"),
   ]);
 
-  const prospects = (prospectsRes.data || []) as Array<Record<string, unknown>>;
-  const calls = (callsRes.data || []) as Array<Record<string, unknown>>;
-  const zoeCalls = (zoeRes.data || []) as Array<Record<string, unknown>>;
-  const wallets = (walletsRes.data || []) as Array<Record<string, unknown>>;
-  const cells = (cellsRes.data || []) as Array<Record<string, unknown>>;
+  const prospects = (prospectsRes.data || []) as Record<string, unknown>[];
+  const calls = (callsRes.data || []) as Record<string, unknown>[];
+  const zoeCalls = (zoeRes.data || []) as Record<string, unknown>[];
+  const wallets = (walletsRes.data || []) as Record<string, unknown>[];
+  const cells = (cellsRes.data || []) as Record<string, unknown>[];
 
   const leadsAdded = prospects.length;
-  const verifiedMobile = prospects.filter(
-    (p) => String(p.phone_line_type || "").toLowerCase() === "mobile"
-  ).length;
+  const verifiedMobile = prospects.filter((p) => {
+    const t = String(p.phone_line_type || p.line_type || "").toLowerCase();
+    return t === "mobile";
+  }).length;
   const verifiedLandline = prospects.filter((p) => {
-    const t = String(p.phone_line_type || "").toLowerCase();
+    const t = String(p.phone_line_type || p.line_type || "").toLowerCase();
     return t === "landline" || t === "voip";
   }).length;
 
@@ -306,22 +346,22 @@ export async function buildAccountExecutiveDigestHtml(opts: {
     `💳 <b>Usage Wallet Balance:</b> $${walletBalanceUsd.toFixed(2)}`,
   ];
 
-  // Extra Founder HQ Platform Telemetry Block when sent to getvoicel@gmail.com
   if (founder) {
     try {
-      const [usersList, billingsRes] = await Promise.all([
-        admin.auth.admin
-          .listUsers({ page: 1, perPage: 500 })
-          .catch(() => ({ data: { users: [] } })),
-        admin
+      const usersList = await admin.auth.admin
+        .listUsers({ page: 1, perPage: 500 })
+        .catch(() => ({ data: { users: [] } }));
+
+      let billingRows: Record<string, unknown>[] = [];
+      try {
+        const bRes = await admin
           .from("user_billing")
-          .select("plan_tier, billing_status")
-          .limit(1000)
-          .then(
-            (r) => r,
-            () => ({ data: [] })
-          ),
-      ]);
+          .select("plan_tier, tier, billing_status")
+          .limit(1000);
+        billingRows = (bRes.data || []) as Record<string, unknown>[];
+      } catch {
+        billingRows = [];
+      }
 
       const allUsers = usersList?.data?.users || [];
       const newSignupsInWindow = allUsers.filter(
@@ -333,14 +373,11 @@ export async function buildAccountExecutiveDigestHtml(opts: {
         scale: 997,
         growth: 697,
       };
-      const billingRows = (billingsRes.data || []) as Array<
-        Record<string, unknown>
-      >;
       let liveMrr = 0;
       let payingCount = 0;
 
       for (const b of billingRows) {
-        const tier = String(b.plan_tier || "free").toLowerCase();
+        const tier = String(b.plan_tier || b.tier || "free").toLowerCase();
         const status = String(b.billing_status || "active").toLowerCase();
         if (status !== "paused" && tier !== "free") {
           payingCount += 1;
@@ -355,26 +392,32 @@ export async function buildAccountExecutiveDigestHtml(opts: {
         `💰 <b>Active Paying Members:</b> ${payingCount} · <b>Live MRR:</b> $${liveMrr.toLocaleString("en-US")}/mo`
       );
     } catch {
-      // Non-fatal if auth.admin unavailable
+      // Non-fatal
     }
   }
 
   return lines.join("\n");
 }
 
-function mapSettingsForClient(row: TelegramSettingsRow, botUsername: string) {
-  const linkUrl =
-    botUsername && row.link_code
-      ? `https://t.me/${botUsername}?start=${encodeURIComponent(row.link_code)}`
-      : "";
+function mapSettingsForClient(
+  row: TelegramSettingsRow,
+  botUsername: string,
+  userId: string
+) {
+  const effectiveBot = botUsername || DEFAULT_BOT_USERNAME;
+  const effectiveCode =
+    row.link_code || generateDeterministicFallbackCode(userId);
+  const linkUrl = `https://t.me/${effectiveBot}?start=${encodeURIComponent(
+    effectiveCode
+  )}`;
 
   return {
     connected: Boolean(row.chat_id && row.chat_id.trim()),
     chatId: row.chat_id || "",
     telegramUsername: row.telegram_username || "",
-    linkCode: row.link_code || "",
+    linkCode: effectiveCode,
     linkUrl,
-    botUsername,
+    botUsername: effectiveBot,
     botConfigured: Boolean((process.env.TELEGRAM_BOT_TOKEN || "").trim()),
     enabled: row.enabled,
     notifyScrapes: row.notify_scrapes,
@@ -390,7 +433,7 @@ function mapSettingsForClient(row: TelegramSettingsRow, botUsername: string) {
 }
 
 // ============================================================================
-// GET /api/telegram — Load current user's Telegram link state & alert toggles
+// GET /api/telegram — Load current user's Telegram link state + auto-setWebhook
 // ============================================================================
 export async function GET(req: NextRequest) {
   const { user, admin, error } = await authenticateRequest(req);
@@ -401,6 +444,8 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  void ensureTelegramWebhookRegistered();
+
   const email = (user.email || "").trim().toLowerCase();
   const [row, botUsername] = await Promise.all([
     ensureUserSettingsRow(admin, user.id, email),
@@ -409,21 +454,18 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
-    settings: mapSettingsForClient(row, botUsername),
+    settings: mapSettingsForClient(row, botUsername, user.id),
   });
 }
 
 // ============================================================================
-// POST /api/telegram — Handles BOTH Inbound Telegram Bot Webhook (/start vcl_*)
-//                      AND Authenticated App Actions (save, poll, test, report)
+// POST /api/telegram — Inbound Telegram Bot Webhook (/start vcl_*) + App Actions
 // ============================================================================
 export async function POST(req: NextRequest) {
   const authHeader = req.headers.get("authorization") || "";
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
 
-  // --------------------------------------------------------------------------
-  // BRANCH A: Unauthenticated Telegram Bot Webhook Update (from Telegram servers)
-  // --------------------------------------------------------------------------
+  // BRANCH A: Unauthenticated Telegram Bot Webhook Update (when user taps "Start" in Telegram!)
   if (!authHeader && (body.update_id !== undefined || body.message)) {
     const expectedWebhookSecret = (
       process.env.TELEGRAM_WEBHOOK_SECRET || ""
@@ -479,34 +521,32 @@ export async function POST(req: NextRequest) {
               `✅ <b>Voicel Revenue OS Connected!</b>`,
               ``,
               `Account: <code>${escapeTelegramHtml(matched.email)}</code>`,
-              `You will now receive real-time alerts for AI Chloe scrapes, carrier verifications, AI Zoe &lt;15s calls, DMs/Tickets, and your Daily/Weekly/Monthly reports.`,
+              `You will now receive instant lock-screen alerts for AI Chloe scrapes, carrier verifications, AI Zoe &lt;15s calls, 1-on-1 DMs, and your Daily/Weekly/Monthly reports.`,
             ].join("\n"),
-            buttonText: "Open Voicel Dashboard ↗",
-            buttonUrl: `${getAppBaseUrl()}/dashboard`,
+            buttonText: "Back to Voicel ↗",
+            buttonUrl: `${getAppBaseUrl()}/inbox`,
           });
 
           return NextResponse.json({ ok: true, linked: true });
         }
       }
 
-      // Generic /start reply showing their numeric Chat ID so they can paste it anytime
       await sendRawTelegramMessage({
         chatId,
         html: [
-          `👋 <b>Welcome to Voicel Revenue OS Alerts!</b>`,
+          `👋 <b>Voicel Revenue OS Bot</b>`,
           ``,
-          `Your Telegram Chat ID is: <code>${escapeTelegramHtml(chatId)}</code>`,
-          `Click <b>Connect Telegram</b> inside Voicel Settings or Inbox to link your workspace automatically.`,
+          `To connect your Voicel account in 1 tap, open <b>voicel.xyz/inbox</b> and click the green <b>Connect Telegram in 1 Click</b> button!`,
         ].join("\n"),
+        buttonText: "Open Voicel Inbox ↗",
+        buttonUrl: `${getAppBaseUrl()}/inbox`,
       });
     }
 
     return NextResponse.json({ ok: true });
   }
 
-  // --------------------------------------------------------------------------
   // BRANCH B: Authenticated App User Actions
-  // --------------------------------------------------------------------------
   const { user, admin, error } = await authenticateRequest(req);
   if (!user || !admin) {
     return NextResponse.json(
@@ -520,39 +560,9 @@ export async function POST(req: NextRequest) {
   const botUsername = await resolveBotUsername();
   const currentRow = await ensureUserSettingsRow(admin, user.id, email);
 
-  // 1. Poll Telegram getUpdates for `/start vcl_<code>` (works on localhost AND prod!)
   if (action === "poll_bot_link") {
-    const botToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
-    if (!botToken) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error:
-            "Add TELEGRAM_BOT_TOKEN to .env.local / Vercel first to link your bot.",
-        },
-        { status: 400 }
-      );
-    }
+    void ensureTelegramWebhookRegistered();
 
-    // Also auto-register webhook when running on a public HTTPS domain
-    const appBase = getAppBaseUrl();
-    if (
-      body.registerWebhook &&
-      appBase.startsWith("https://") &&
-      !appBase.includes("localhost")
-    ) {
-      const secret = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
-      await fetch(`https://api.telegram.org/bot${botToken}/setWebhook`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          url: `${appBase}/api/telegram`,
-          ...(secret ? { secret_token: secret } : {}),
-        }),
-      }).catch(() => {});
-    }
-
-    // Re-read DB first in case webhook already linked it!
     const { data: freshDbRow } = await admin
       .from("user_telegram_settings")
       .select("*")
@@ -565,103 +575,102 @@ export async function POST(req: NextRequest) {
         linked: true,
         settings: mapSettingsForClient(
           freshDbRow as TelegramSettingsRow,
-          botUsername
+          botUsername,
+          user.id
         ),
       });
     }
 
-    // Otherwise check recent Telegram getUpdates for `/start <link_code>`
-    try {
-      const upRes = await fetch(
-        `https://api.telegram.org/bot${botToken}/getUpdates?limit=50`,
-        { cache: "no-store" }
-      );
-      const upJson = (await upRes.json().catch(() => ({}))) as Record<
-        string,
-        unknown
-      >;
-      const updates = Array.isArray(upJson.result)
-        ? (upJson.result as Array<Record<string, unknown>>)
-        : [];
+    // Localhost fallback if webhook isn't active yet
+    const botToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+    if (botToken) {
+      try {
+        const upRes = await fetch(
+          `https://api.telegram.org/bot${botToken}/getUpdates?limit=50`,
+          { cache: "no-store" }
+        );
+        const upJson = (await upRes.json().catch(() => ({}))) as Record<
+          string,
+          unknown
+        >;
+        const updates = Array.isArray(upJson.result)
+          ? (upJson.result as Record<string, unknown>[])
+          : [];
 
-      for (let i = updates.length - 1; i >= 0; i--) {
-        const u = updates[i];
-        const m = (
-          u.message && typeof u.message === "object" ? u.message : {}
-        ) as Record<string, unknown>;
-        const txt = String(m.text || "").trim();
-        if (
-          currentRow.link_code &&
-          txt.includes(currentRow.link_code)
-        ) {
-          const chatObj = (
-            m.chat && typeof m.chat === "object" ? m.chat : {}
+        for (let i = updates.length - 1; i >= 0; i--) {
+          const u = updates[i];
+          const m = (
+            u.message && typeof u.message === "object" ? u.message : {}
           ) as Record<string, unknown>;
-          const fromObj = (
-            m.from && typeof m.from === "object" ? m.from : {}
-          ) as Record<string, unknown>;
-          const foundChatId =
-            chatObj.id !== undefined ? String(chatObj.id) : "";
-          const foundUsername = String(
-            fromObj.username || fromObj.first_name || ""
-          ).trim();
+          const txt = String(m.text || "").trim();
+          if (currentRow.link_code && txt.includes(currentRow.link_code)) {
+            const chatObj = (
+              m.chat && typeof m.chat === "object" ? m.chat : {}
+            ) as Record<string, unknown>;
+            const fromObj = (
+              m.from && typeof m.from === "object" ? m.from : {}
+            ) as Record<string, unknown>;
+            const foundChatId =
+              chatObj.id !== undefined ? String(chatObj.id) : "";
+            const foundUsername = String(
+              fromObj.username || fromObj.first_name || ""
+            ).trim();
 
-          if (foundChatId) {
-            const { data: savedRow } = await admin
-              .from("user_telegram_settings")
-              .update({
-                chat_id: foundChatId,
-                telegram_username: foundUsername,
-                enabled: true,
-                updated_at: new Date().toISOString(),
-              })
-              .eq("user_id", user.id)
-              .select("*")
-              .single();
+            if (foundChatId) {
+              const { data: savedRow } = await admin
+                .from("user_telegram_settings")
+                .update({
+                  chat_id: foundChatId,
+                  telegram_username: foundUsername,
+                  enabled: true,
+                  updated_at: new Date().toISOString(),
+                })
+                .eq("user_id", user.id)
+                .select("*")
+                .single();
 
-            await sendRawTelegramMessage({
-              chatId: foundChatId,
-              html: [
-                `✅ <b>Voicel Revenue OS Linked!</b>`,
-                `Account: <code>${escapeTelegramHtml(email)}</code>`,
-                `Live notifications &amp; scheduled digests are now active on this phone.`,
-              ].join("\n"),
-              buttonText: "Open Voicel OS ↗",
-              buttonUrl: `${appBase}/dashboard`,
-            });
+              await sendRawTelegramMessage({
+                chatId: foundChatId,
+                html: [
+                  `✅ <b>Voicel Revenue OS Connected!</b>`,
+                  `Account: <code>${escapeTelegramHtml(email)}</code>`,
+                  `Live notifications &amp; scheduled digests are now active on this phone.`,
+                ].join("\n"),
+                buttonText: "Back to Voicel ↗",
+                buttonUrl: `${getAppBaseUrl()}/inbox`,
+              });
 
-            return NextResponse.json({
-              ok: true,
-              linked: true,
-              settings: mapSettingsForClient(
-                (savedRow || currentRow) as TelegramSettingsRow,
-                botUsername
-              ),
-            });
+              return NextResponse.json({
+                ok: true,
+                linked: true,
+                settings: mapSettingsForClient(
+                  (savedRow || currentRow) as TelegramSettingsRow,
+                  botUsername,
+                  user.id
+                ),
+              });
+            }
           }
         }
+      } catch {
+        // Ignore when webhook is active
       }
-    } catch {
-      // Non-fatal if webhook is active on Telegram
     }
 
     return NextResponse.json({
       ok: true,
       linked: false,
-      settings: mapSettingsForClient(currentRow, botUsername),
+      settings: mapSettingsForClient(currentRow, botUsername, user.id),
     });
   }
 
-  // 2. Save Toggles or Manual Chat ID
   if (action === "save_settings") {
     const patch: Record<string, unknown> = {
       email,
       updated_at: new Date().toISOString(),
     };
 
-    if (typeof body.chatId === "string") {
-      patch.chat_id = body.chatId.trim();
-    }
+    if (typeof body.chatId === "string") patch.chat_id = body.chatId.trim();
     if (typeof body.enabled === "boolean") patch.enabled = body.enabled;
     if (typeof body.notifyScrapes === "boolean") {
       patch.notify_scrapes = body.notifyScrapes;
@@ -709,12 +718,12 @@ export async function POST(req: NextRequest) {
       ok: true,
       settings: mapSettingsForClient(
         updated as TelegramSettingsRow,
-        botUsername
+        botUsername,
+        user.id
       ),
     });
   }
 
-  // 3. Disconnect Telegram Chat ID
   if (action === "disconnect") {
     const { data: cleared } = await admin
       .from("user_telegram_settings")
@@ -732,12 +741,12 @@ export async function POST(req: NextRequest) {
       ok: true,
       settings: mapSettingsForClient(
         (cleared || currentRow) as TelegramSettingsRow,
-        botUsername
+        botUsername,
+        user.id
       ),
     });
   }
 
-  // 4. Send Instant Test Ping
   if (action === "send_test") {
     const targetChatId = String(body.chatId || currentRow.chat_id || "").trim();
     if (!targetChatId) {
@@ -745,7 +754,7 @@ export async function POST(req: NextRequest) {
         {
           ok: false,
           error:
-            "Connect your Telegram first (click Open Bot in Telegram → tap Start, or paste your Chat ID).",
+            "Click 'Connect Telegram in 1 Click' and tap Start in @VoicelOSbot first!",
         },
         { status: 400 }
       );
@@ -773,7 +782,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true });
   }
 
-  // 5. Send Daily / Weekly / Monthly Executive Report On-Demand
   if (action === "send_report") {
     const rawPeriod = String(body.period || "daily").toLowerCase();
     const period: "daily" | "weekly" | "monthly" =
@@ -817,7 +825,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, period });
   }
 
-  // 6. Client/Extension Event Trigger (e.g., AI Chloe Hands-Free Mission Completed!)
   if (action === "notify_event") {
     const eventKind = String(body.kind || "chloe");
     const title = escapeTelegramHtml(body.title || "AI Chloe Update");
