@@ -64,6 +64,46 @@ function toE164(raw: string): string | null {
   return null;
 }
 
+function extractReadableApiError(
+  payload: Record<string, unknown>,
+  status: number
+): string {
+  const errField = payload.error;
+  if (typeof errField === "string" && errField.trim()) {
+    return errField.trim().slice(0, 180);
+  }
+  if (errField && typeof errField === "object") {
+    const errObj = errField as Record<string, unknown>;
+    const code = typeof errObj.code === "string" ? errObj.code : "";
+    const msg =
+      (typeof errObj.message === "string" && errObj.message) ||
+      (typeof errObj.detail === "string" && errObj.detail) ||
+      "";
+    if (code && msg) return `${code}: ${msg}`.slice(0, 180);
+    if (msg) return msg.slice(0, 180);
+    if (code) return code.slice(0, 180);
+  }
+  if (typeof payload.message === "string" && payload.message.trim()) {
+    return payload.message.trim().slice(0, 180);
+  }
+  if (typeof payload.detail === "string" && payload.detail.trim()) {
+    return payload.detail.trim().slice(0, 180);
+  }
+  if (
+    typeof payload.ErrorDescription === "string" &&
+    payload.ErrorDescription.trim()
+  ) {
+    return payload.ErrorDescription.trim().slice(0, 180);
+  }
+  try {
+    const raw = JSON.stringify(payload);
+    if (raw && raw !== "{}") return raw.slice(0, 180);
+  } catch {
+    // Ignore stringify error
+  }
+  return `HTTP ${status}`;
+}
+
 function mapLineType(
   rawType: unknown,
   isValid: boolean
@@ -150,28 +190,26 @@ async function queryPhoneValidatorV5(
   errorDetail?: string;
 }> {
   const nowIso = new Date().toISOString();
-  const apiKey = rawApiKey.trim().replace(/^["']+|["']+$/g, "");
-  const endpointUrl = rawEndpointUrl.trim().replace(/^["']+|["']+$/g, "");
+  const apiKey = rawApiKey.trim().replace(/^["']+|["']+$/g, "").trim();
+  let endpointUrl = rawEndpointUrl.trim().replace(/^["']+|["']+$/g, "").trim();
+
+  // Auto-normalize bare base URL if someone set https://api.phonevalidator.com without /v5/lookups
+  if (
+    endpointUrl === "https://api.phonevalidator.com" ||
+    endpointUrl === "https://api.phonevalidator.com/"
+  ) {
+    endpointUrl = "https://api.phonevalidator.com/v5/lookups";
+  }
+
   const digits10 = e164.replace(/^\+1/, "");
+  const looksLikeLegacyGetEndpoint =
+    endpointUrl.toLowerCase().includes("/api/v") ||
+    endpointUrl.toLowerCase().includes("apikey=");
 
   try {
-    let response = await fetch(endpointUrl, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "X-API-Key": apiKey,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        phone_number: e164,
-        phone: digits10,
-      }),
-      cache: "no-store",
-    });
+    let response: Response;
 
-    // Fallback to GET query params if user configured v4 / legacy endpoint URL
-    if (response.status === 404 || response.status === 405) {
+    if (looksLikeLegacyGetEndpoint) {
       const getUrl = `${endpointUrl}${
         endpointUrl.includes("?") ? "&" : "?"
       }apikey=${encodeURIComponent(apiKey)}&phone=${encodeURIComponent(
@@ -182,6 +220,53 @@ async function queryPhoneValidatorV5(
         headers: { Accept: "application/json" },
         cache: "no-store",
       });
+    } else {
+      // Strict PhoneValidator v5 payload: ONLY phone_number (no extra keys!)
+      response = await fetch(endpointUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          phone_number: e164,
+        }),
+        cache: "no-store",
+      });
+
+      // Fallback 1: If endpoint rejected E.164 with 400/422, retry with 10-digit US string
+      if ((response.status === 400 || response.status === 422) && digits10.length === 10) {
+        const retryRes = await fetch(endpointUrl, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            phone_number: digits10,
+          }),
+          cache: "no-store",
+        });
+        if (retryRes.ok) {
+          response = retryRes;
+        }
+      }
+
+      // Fallback 2: Legacy GET endpoint if 404 or 405
+      if (response.status === 404 || response.status === 405) {
+        const getUrl = `${endpointUrl}${
+          endpointUrl.includes("?") ? "&" : "?"
+        }apikey=${encodeURIComponent(apiKey)}&phone=${encodeURIComponent(
+          digits10
+        )}&type=detail`;
+        response = await fetch(getUrl, {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+        });
+      }
     }
 
     const payload = (await response.json().catch(() => ({}))) as Record<
@@ -190,13 +275,7 @@ async function queryPhoneValidatorV5(
     >;
 
     if (!response.ok) {
-      const errMsg =
-        String(
-          payload.error ||
-            payload.message ||
-            payload.detail ||
-            `HTTP ${response.status}`
-        ).slice(0, 160);
+      const errMsg = extractReadableApiError(payload, response.status);
       console.error(`[PhoneValidator HTTP ${response.status}]`, errMsg);
       return {
         phoneE164: e164,
@@ -260,6 +339,8 @@ async function queryPhoneValidatorV5(
         typeof carrierObj.name === "string" &&
         carrierObj.name.trim()) ||
       (typeof inner.voip_service === "string" && inner.voip_service.trim()) ||
+      (typeof inner.voip_provider === "string" &&
+        inner.voip_provider.trim()) ||
       (typeof inner.invalid_reason === "string" &&
         inner.invalid_reason.trim()) ||
       (typeof inner.ErrorDescription === "string" &&
@@ -514,7 +595,7 @@ export async function POST(req: NextRequest) {
           {
             ok: false,
             error:
-              "Missing PHONEVALIDATOR_API_KEY in .env.local (restart npm run dev after saving).",
+              "Missing PHONEVALIDATOR_API_KEY in environment variables.",
           },
           { status: 500 }
         );
@@ -545,7 +626,6 @@ export async function POST(req: NextRequest) {
 
             if (looked.billed && looked.phoneLineType !== "unknown") {
               billedLookups += 1;
-              // Try user_id-scoped upsert first, fallback to phone_e164 PK if table lacks user_id column
               const scopedUpsert = await admin
                 .from("phone_lookup_cache")
                 .upsert(
@@ -580,7 +660,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 3. Assemble response payload (includes BOTH phoneLineType + lineType and phoneCarrier + carrier)
+    // 3. Assemble response payload
     const results: PhoneLookupResult[] = normalizedItems.map((item) => {
       if (!item.e164) {
         return {
@@ -644,7 +724,7 @@ export async function POST(req: NextRequest) {
       };
     });
 
-    // 4. Persist verified results onto public.cell_prospects (UUID, client_ref_id, AND phone match!)
+    // 4. Persist verified results onto public.cell_prospects
     await Promise.all(
       results
         .filter((r) => r.phoneLineType !== "unknown")
@@ -657,7 +737,6 @@ export async function POST(req: NextRequest) {
             phone_validated_at: r.phoneValidatedAt,
           };
 
-          // Safe fallback payload in case cell_prospects doesn't have phone_e164 / phone_validated_at columns
           const coreProspectUpdate = {
             line_type: r.phoneLineType,
             sms_eligible: r.smsEligible,

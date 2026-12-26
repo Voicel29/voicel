@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+
+export const dynamic = "force-dynamic";
 
 const FOUNDER_EMAILS = new Set([
   "getvoicel@gmail.com",
@@ -7,271 +9,840 @@ const FOUNDER_EMAILS = new Set([
   "arnold@voicel.xyz",
 ]);
 
-function getSupabaseAdmin() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+function isFounderEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return FOUNDER_EMAILS.has(email.trim().toLowerCase());
+}
+
+function getSupabaseAdmin(): SupabaseClient | null {
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
   if (!url || !serviceKey) return null;
   return createClient(url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }
 
-function formatShortStamp(iso?: string | null): string {
+async function authenticateRequest(req: NextRequest) {
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
+  const anonKey = (
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    ""
+  ).trim();
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+
+  const authHeader = req.headers.get("authorization") || "";
+  const token = authHeader.startsWith("Bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
+
+  if (!token) {
+    return {
+      user: null,
+      admin: null,
+      hasServiceRole: false,
+      error: "Missing Bearer token",
+    };
+  }
+  if (!url || (!anonKey && !serviceKey)) {
+    return {
+      user: null,
+      admin: null,
+      hasServiceRole: false,
+      error: "Supabase env vars missing",
+    };
+  }
+
+  const verifyClient = createClient(url, serviceKey || anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const {
+    data: { user },
+    error,
+  } = await verifyClient.auth.getUser(token);
+
+  if (error || !user) {
+    return {
+      user: null,
+      admin: null,
+      hasServiceRole: false,
+      error: error?.message || "Invalid session",
+    };
+  }
+
+  const serviceAdmin = getSupabaseAdmin();
+  const admin =
+    serviceAdmin ||
+    createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Authorization: `Bearer ${token}` } },
+    });
+
+  return {
+    user,
+    admin,
+    hasServiceRole: Boolean(serviceAdmin),
+    error: null,
+  };
+}
+
+function formatFriendlyStamp(iso?: string | null): string {
   if (!iso) return "Just now";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso);
+
   const now = new Date();
   const sameDay =
     d.getFullYear() === now.getFullYear() &&
     d.getMonth() === now.getMonth() &&
     d.getDate() === now.getDate();
-  const timeStr = d.toLocaleTimeString([], {
+
+  const timeStr = d.toLocaleTimeString("en-US", {
     hour: "numeric",
     minute: "2-digit",
   });
+
   if (sameDay) return `Today · ${timeStr}`;
-  return `${d.toLocaleDateString([], { month: "short", day: "numeric" })} · ${timeStr}`;
+
+  const dateStr = d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
+  return `${dateStr} · ${timeStr}`;
 }
 
-async function authenticateRequest(req: NextRequest) {
-  const admin = getSupabaseAdmin();
-  if (!admin) {
-    return { admin: null, user: null, isFounder: false, error: "Missing Supabase server keys" };
+function extractDomainFavicon(rawUrl?: string | null): string {
+  if (!rawUrl) return "";
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  try {
+    const withProto = /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : `https://${trimmed}`;
+    const u = new URL(withProto);
+    const host = u.hostname.replace(/^www\./i, "").toLowerCase();
+    if (
+      !host ||
+      host.includes("cal.com") ||
+      host.includes("calendly.com") ||
+      host.includes("voicel.xyz") ||
+      host.includes("localhost")
+    ) {
+      return "";
+    }
+    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
+      host
+    )}&sz=128`;
+  } catch {
+    return "";
   }
-  const authHeader = req.headers.get("authorization") || "";
-  const token = authHeader.replace(/^Bearer\s+/i, "").trim();
-  if (!token) {
-    return { admin, user: null, isFounder: false, error: "Missing Bearer token" };
+}
+
+function cleanDisplayCompany(
+  candidates: Array<string | null | undefined>,
+  fallbackName: string
+): string {
+  for (const c of candidates) {
+    const v = String(c || "").trim();
+    if (
+      v &&
+      v.toLowerCase() !== "voicel house view" &&
+      v.toLowerCase() !== "voicel support" &&
+      v.toLowerCase() !== "voicel cell" &&
+      v.toLowerCase() !== "living cell" &&
+      v.toLowerCase() !== "house"
+    ) {
+      return v;
+    }
   }
-  const { data, error } = await admin.auth.getUser(token);
-  if (error || !data?.user) {
-    return { admin, user: null, isFounder: false, error: "Invalid session" };
+  return fallbackName ? `${fallbackName}'s Business` : "Member Workspace";
+}
+
+export interface InboxMemberDirectoryEntry {
+  userId: string;
+  email: string;
+  fullName: string;
+  companyName: string;
+  avatarUrl: string;
+  tier: string;
+  workspaceId: string;
+  joinedAt: string;
+  lastSignInAt: string;
+}
+
+type MemberDirectoryMap = Map<string, InboxMemberDirectoryEntry>;
+
+async function buildMemberDirectory(
+  admin: SupabaseClient
+): Promise<MemberDirectoryMap> {
+  const byEmail: MemberDirectoryMap = new Map();
+
+  const usersPromise = admin.auth.admin
+    .listUsers({ page: 1, perPage: 500 })
+    .catch(() => ({ data: { users: [] } }));
+
+  const cellsPromise = admin
+    .from("living_cells")
+    .select(
+      "id, owner_id, name, industry, is_house, plan_tier, nucleus, created_at"
+    )
+    .order("is_house", { ascending: false });
+
+  const billingsPromise = (async () => {
+    try {
+      const res = await admin
+        .from("user_billing")
+        .select("user_id, plan_tier, company_name")
+        .limit(1000);
+      return (res.data || []) as Array<Record<string, unknown>>;
+    } catch {
+      return [] as Array<Record<string, unknown>>;
+    }
+  })();
+
+  const [usersResult, cellsResult, billingsList] = await Promise.all([
+    usersPromise,
+    cellsPromise,
+    billingsPromise,
+  ]);
+
+  const cellsList = (cellsResult.data || []) as Array<Record<string, unknown>>;
+
+  const cellsByOwner = new Map<string, Array<Record<string, unknown>>>();
+  for (const cellRow of cellsList) {
+    const oid = String(cellRow.owner_id || "");
+    if (!oid) continue;
+    const arr = cellsByOwner.get(oid) || [];
+    arr.push(cellRow);
+    cellsByOwner.set(oid, arr);
   }
-  const email = (data.user.email || "").trim().toLowerCase();
-  const isFounder = FOUNDER_EMAILS.has(email);
-  return { admin, user: data.user, email, isFounder, error: null };
+
+  const billingByOwner = new Map<string, Record<string, unknown>>();
+  for (const billRow of billingsList) {
+    const uid = String(billRow.user_id || "");
+    if (uid) billingByOwner.set(uid, billRow);
+  }
+
+  const authUsers = usersResult?.data?.users || [];
+  for (const u of authUsers) {
+    const email = (u.email || "").trim().toLowerCase();
+    if (!email || isFounderEmail(email)) continue;
+
+    const meta = (u.user_metadata || {}) as Record<string, unknown>;
+    const ownerCells = cellsByOwner.get(u.id) || [];
+    const primaryCell = ownerCells[0] || {};
+    const nucleus = (
+      primaryCell.nucleus && typeof primaryCell.nucleus === "object"
+        ? primaryCell.nucleus
+        : {}
+    ) as Record<string, unknown>;
+    const billing = billingByOwner.get(u.id) || {};
+
+    const emailPrefix = email.split("@")[0] || "Member";
+    const prettyPrefix = emailPrefix
+      .replace(/[._-]+/g, " ")
+      .replace(/\b\w/g, (ch: string) => ch.toUpperCase());
+
+    const fullName =
+      String(
+        meta.full_name ||
+          meta.name ||
+          meta.account_holder ||
+          nucleus.repName ||
+          prettyPrefix
+      ).trim() || prettyPrefix;
+
+    const companyName = cleanDisplayCompany(
+      [
+        String(meta.company_name || ""),
+        String(meta.business_name || ""),
+        String(billing.company_name || ""),
+        String(nucleus.businessName || ""),
+        String(primaryCell.name || ""),
+      ],
+      fullName
+    );
+
+    const avatarUrl =
+      String(
+        meta.business_logo_url ||
+          meta.avatar_url ||
+          meta.picture ||
+          nucleus.logoUrl ||
+          ""
+      ).trim() ||
+      extractDomainFavicon(
+        String(
+          meta.website ||
+            nucleus.websiteUrl ||
+            nucleus.website ||
+            nucleus.bookingUrl ||
+            ""
+        )
+      );
+
+    const tier = String(
+      billing.plan_tier || primaryCell.plan_tier || meta.plan_tier || "free"
+    ).toLowerCase();
+
+    byEmail.set(email, {
+      userId: u.id,
+      email,
+      fullName,
+      companyName,
+      avatarUrl,
+      tier,
+      workspaceId: String(primaryCell.id || "house"),
+      joinedAt: u.created_at
+        ? new Date(u.created_at).toISOString().slice(0, 10)
+        : "",
+      lastSignInAt: u.last_sign_in_at || u.created_at || "",
+    });
+  }
+
+  return byEmail;
+}
+
+function mapDbTicketToUi(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    ticketNumber: String(row.ticket_number || "VCL-1001"),
+    workspaceId: String(row.workspace_id || "house"),
+    workspaceName: String(row.workspace_name || "Living Cell"),
+    clientName: String(row.client_name || "Voicel Member"),
+    clientEmail: String(row.client_email || ""),
+    subject: String(row.subject || "Support Request"),
+    category: String(row.category || "Setup & Onboarding"),
+    priority: String(row.priority || "Normal"),
+    status: String(row.status || "Open"),
+    description: String(row.description || ""),
+    createdAt: formatFriendlyStamp(String(row.created_at || "")),
+    updatedAt: formatFriendlyStamp(
+      String(row.updated_at || row.created_at || "")
+    ),
+    closedAt: row.closed_at
+      ? formatFriendlyStamp(String(row.closed_at))
+      : undefined,
+    replies: Array.isArray(row.replies) ? row.replies : [],
+  };
+}
+
+function resolveThreadClientEmail(row: Record<string, unknown>): string {
+  const senderRole = String(row.sender_role || "client");
+  const senderEmail = String(row.sender_email || "").trim().toLowerCase();
+  const recipientEmail = String(row.recipient_email || "").trim().toLowerCase();
+
+  if (senderRole === "client" && senderEmail && !isFounderEmail(senderEmail)) {
+    return senderEmail;
+  }
+  if (
+    recipientEmail &&
+    recipientEmail !== "all-members" &&
+    !isFounderEmail(recipientEmail)
+  ) {
+    return recipientEmail;
+  }
+  return senderEmail || recipientEmail;
+}
+
+function mapDbMessageToUi(
+  row: Record<string, unknown>,
+  viewerIsFounder: boolean,
+  directoryByEmail?: MemberDirectoryMap
+) {
+  const threadEmail = resolveThreadClientEmail(row);
+  const memberProfile = threadEmail ? directoryByEmail?.get(threadEmail) : null;
+  const senderRole =
+    String(row.sender_role || "client") === "founder" ? "founder" : "client";
+
+  return {
+    id: String(row.id),
+    ownerId: row.owner_id ? String(row.owner_id) : undefined,
+    threadEmail,
+    workspaceId: String(
+      row.workspace_id || memberProfile?.workspaceId || "house"
+    ),
+    workspaceName:
+      senderRole === "founder"
+        ? "Voicel Founder Desk"
+        : memberProfile?.companyName ||
+          String(row.workspace_name || "Member Workspace"),
+    senderName:
+      senderRole === "founder"
+        ? "Arnold · Founder (Voicel)"
+        : memberProfile?.fullName || String(row.sender_name || "Voicel Member"),
+    senderEmail: String(row.sender_email || ""),
+    senderRole,
+    recipientEmail: String(row.recipient_email || "getvoicel@gmail.com"),
+    memberCompany:
+      memberProfile?.companyName || String(row.workspace_name || ""),
+    memberAvatarUrl: memberProfile?.avatarUrl || "",
+    body: String(row.body || ""),
+    isBroadcast: Boolean(row.is_broadcast),
+    title: row.broadcast_title
+      ? String(row.broadcast_title)
+      : "Founder Broadcast",
+    badge: row.broadcast_badge
+      ? String(row.broadcast_badge)
+      : "Founder Announcement",
+    broadcastTitle: row.broadcast_title
+      ? String(row.broadcast_title)
+      : undefined,
+    broadcastBadge: row.broadcast_badge
+      ? String(row.broadcast_badge)
+      : undefined,
+    createdAt: formatFriendlyStamp(String(row.created_at || "")),
+    createdAtIso: String(row.created_at || new Date().toISOString()),
+    read: viewerIsFounder
+      ? Boolean(row.read_by_founder)
+      : Boolean(row.read_by_client),
+  };
 }
 
 export async function GET(req: NextRequest) {
-  const auth = await authenticateRequest(req);
-  if (!auth.admin || !auth.user) {
+  const { user, admin, error } = await authenticateRequest(req);
+  if (!user || !admin) {
     return NextResponse.json(
-      { ok: false, error: auth.error || "Unauthorized" },
+      { ok: false, error: error || "Unauthorized" },
       { status: 401 }
     );
   }
 
-  const { admin, user, email, isFounder } = auth;
+  const email = (user.email || "").trim().toLowerCase();
+  const founder = isFounderEmail(email);
 
-  // 1. Fetch Support Tickets (Founder sees ALL accounts' tickets; Client sees their own)
+  const directoryMap: MemberDirectoryMap = founder
+    ? await buildMemberDirectory(admin)
+    : new Map();
+
   let ticketsQuery = admin
     .from("support_tickets")
     .select("*")
-    .order("created_at", { ascending: false })
+    .order("updated_at", { ascending: false })
     .limit(200);
 
-  if (!isFounder) {
-    ticketsQuery = ticketsQuery.eq("owner_id", user.id);
-  }
-
-  // 2. Fetch Direct Messages & Broadcasts
-  let messagesQuery = admin
-    .from("direct_messages")
-    .select("*")
-    .order("created_at", { ascending: true })
-    .limit(300);
-
-  if (!isFounder) {
-    messagesQuery = messagesQuery.or(
-      `owner_id.eq.${user.id},recipient_email.ilike.${email},is_broadcast.eq.true`
+  if (!founder) {
+    ticketsQuery = ticketsQuery.or(
+      `owner_id.eq.${user.id},client_email.ilike.${email}`
     );
   }
 
-  const [ticketsRes, messagesRes] = await Promise.all([
-    ticketsQuery,
-    messagesQuery,
-  ]);
+  let messagesQuery = admin
+    .from("direct_messages")
+    .select("*")
+    .eq("is_broadcast", false)
+    .order("created_at", { ascending: true })
+    .limit(500);
 
-  const tickets = (ticketsRes.data || []).map((t) => ({
-    id: String(t.id),
-    ticketNumber: String(t.ticket_number),
-    workspaceId: String(t.workspace_id || "house"),
-    workspaceName: String(t.workspace_name || "Living Cell"),
-    clientName: String(t.client_name || t.client_email || "Member"),
-    clientEmail: String(t.client_email || ""),
-    subject: String(t.subject || "Support Ticket"),
-    category: t.category || "Setup & Onboarding",
-    priority: t.priority || "Normal",
-    status: t.status || "Open",
-    description: String(t.description || ""),
-    createdAt: formatShortStamp(t.created_at),
-    updatedAt: formatShortStamp(t.updated_at),
-    closedAt: t.closed_at ? formatShortStamp(t.closed_at) : undefined,
-    replies: Array.isArray(t.replies) ? t.replies : [],
-  }));
+  if (!founder) {
+    messagesQuery = messagesQuery.or(
+      `owner_id.eq.${user.id},recipient_email.ilike.${email},sender_email.ilike.${email}`
+    );
+  }
 
-  const rawMsgs = messagesRes.data || [];
-  const messages = rawMsgs
-    .filter((m) => !m.is_broadcast)
-    .map((m) => ({
-      id: String(m.id),
-      workspaceId: String(m.workspace_id || "house"),
-      workspaceName: String(m.workspace_name || "Voicel Support"),
-      senderName: String(m.sender_name || "Voicel"),
-      senderEmail: String(m.sender_email || ""),
-      senderRole: m.sender_role === "founder" ? "founder" : "client",
-      recipientEmail: String(m.recipient_email || ""),
-      body: String(m.body || ""),
-      createdAt: formatShortStamp(m.created_at),
-      read: isFounder ? Boolean(m.read_by_founder) : Boolean(m.read_by_client),
-    }));
+  const broadcastsQuery = admin
+    .from("direct_messages")
+    .select("*")
+    .eq("is_broadcast", true)
+    .order("created_at", { ascending: false })
+    .limit(30);
 
-  const broadcasts = rawMsgs
-    .filter((m) => m.is_broadcast)
-    .map((m) => ({
-      id: `bcast-${m.id}`,
-      title: String(m.broadcast_title || "Founder Broadcast"),
-      body: String(m.body || ""),
-      badge: String(m.broadcast_badge || "Founder Announcement"),
-      createdAt: formatShortStamp(m.created_at),
-    }));
+  const selfCellQuery = !founder
+    ? admin
+        .from("living_cells")
+        .select("id, name, nucleus")
+        .eq("owner_id", user.id)
+        .order("is_house", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+    : Promise.resolve({ data: null });
+
+  const [ticketsRes, messagesRes, broadcastsRes, selfCellRes] =
+    await Promise.all([
+      ticketsQuery,
+      messagesQuery,
+      broadcastsQuery,
+      selfCellQuery,
+    ]);
+
+  const rawMessages = (messagesRes.data || []) as Array<
+    Record<string, unknown>
+  >;
+  const rawTickets = (ticketsRes.data || []) as Array<Record<string, unknown>>;
+
+  if (founder) {
+    for (const row of rawMessages) {
+      const tEmail = resolveThreadClientEmail(row);
+      if (tEmail && !isFounderEmail(tEmail) && !directoryMap.has(tEmail)) {
+        const fallbackName = String(row.sender_name || tEmail.split("@")[0]);
+        directoryMap.set(tEmail, {
+          userId: row.owner_id ? String(row.owner_id) : "",
+          email: tEmail,
+          fullName: fallbackName,
+          companyName: cleanDisplayCompany(
+            [String(row.workspace_name || "")],
+            fallbackName
+          ),
+          avatarUrl: "",
+          tier: "free",
+          workspaceId: String(row.workspace_id || "house"),
+          joinedAt: "",
+          lastSignInAt: String(row.created_at || ""),
+        });
+      }
+    }
+
+    for (const tRow of rawTickets) {
+      const tEmail = String(tRow.client_email || "").trim().toLowerCase();
+      if (tEmail && !isFounderEmail(tEmail) && !directoryMap.has(tEmail)) {
+        const fallbackName = String(tRow.client_name || tEmail.split("@")[0]);
+        directoryMap.set(tEmail, {
+          userId: tRow.owner_id ? String(tRow.owner_id) : "",
+          email: tEmail,
+          fullName: fallbackName,
+          companyName: cleanDisplayCompany(
+            [String(tRow.workspace_name || "")],
+            fallbackName
+          ),
+          avatarUrl: "",
+          tier: "free",
+          workspaceId: String(tRow.workspace_id || "house"),
+          joinedAt: "",
+          lastSignInAt: String(tRow.created_at || ""),
+        });
+      }
+    }
+  }
+
+  const mappedTickets = rawTickets.map(mapDbTicketToUi);
+
+  const mappedMessages = rawMessages
+    .filter((row) => {
+      if (!founder) {
+        const rec = String(row.recipient_email || "").toLowerCase();
+        const snd = String(row.sender_email || "").toLowerCase();
+        const oid = String(row.owner_id || "");
+        return oid === user.id || rec === email || snd === email;
+      }
+      return true;
+    })
+    .map((row) => mapDbMessageToUi(row, founder, directoryMap));
+
+  const mappedBroadcasts = (
+    (broadcastsRes.data || []) as Array<Record<string, unknown>>
+  ).map((row) => mapDbMessageToUi(row, founder, directoryMap));
+
+  const meta = (user.user_metadata || {}) as Record<string, unknown>;
+  const selfCell = (selfCellRes?.data || {}) as Record<string, unknown>;
+  const selfNucleus = (
+    selfCell.nucleus && typeof selfCell.nucleus === "object"
+      ? selfCell.nucleus
+      : {}
+  ) as Record<string, unknown>;
+
+  const emailPrefix = (email.split("@")[0] || "Voicel Member")
+    .replace(/[._-]+/g, " ")
+    .replace(/\b\w/g, (ch: string) => ch.toUpperCase());
+
+  const resolvedSelfFullName = String(
+    meta.full_name || meta.name || selfNucleus.repName || emailPrefix
+  ).trim();
+
+  const resolvedSelfCompany = String(
+    meta.company_name ||
+      meta.business_name ||
+      selfNucleus.businessName ||
+      (selfCell.name &&
+      String(selfCell.name).toLowerCase() !== "voicel house view"
+        ? selfCell.name
+        : "") ||
+      ""
+  ).trim();
+
+  const resolvedSelfAvatar =
+    String(
+      meta.business_logo_url || meta.avatar_url || selfNucleus.logoUrl || ""
+    ).trim() ||
+    extractDomainFavicon(
+      String(
+        meta.website ||
+          selfNucleus.websiteUrl ||
+          selfNucleus.website ||
+          selfNucleus.bookingUrl ||
+          ""
+      )
+    );
+
+  const selfProfile = {
+    userId: user.id,
+    email,
+    fullName: resolvedSelfFullName,
+    companyName: resolvedSelfCompany,
+    avatarUrl: resolvedSelfAvatar,
+  };
 
   return NextResponse.json({
     ok: true,
-    isFounder,
-    tickets,
-    messages,
-    broadcasts,
+    isFounder: founder,
+    selfProfile,
+    directory: founder ? Array.from(directoryMap.values()) : [],
+    tickets: mappedTickets,
+    messages: mappedMessages,
+    broadcasts: mappedBroadcasts,
   });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await authenticateRequest(req);
-  if (!auth.admin || !auth.user) {
+  const { user, admin, error } = await authenticateRequest(req);
+  if (!user || !admin) {
     return NextResponse.json(
-      { ok: false, error: auth.error || "Unauthorized" },
+      { ok: false, error: error || "Unauthorized" },
       { status: 401 }
     );
   }
 
-  const { admin, user, email, isFounder } = auth;
-  const body = await req.json().catch(() => ({}));
-  const action = String(body?.action || "");
+  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const action = String(body.action || "");
+  const email = (user.email || "").trim().toLowerCase();
+  const founder = isFounderEmail(email);
 
-  // ACTION 1: Send Direct Message (Client -> Founder OR Founder -> Client)
   if (action === "send_message") {
-    const cleanBody = String(body.body || "").trim();
-    if (!cleanBody) {
-      return NextResponse.json({ ok: false, error: "Empty message" }, { status: 400 });
+    const text = String(body.body || "").trim();
+    if (!text) {
+      return NextResponse.json(
+        { ok: false, error: "Message body cannot be empty." },
+        { status: 400 }
+      );
     }
 
-    const senderRole = isFounder ? "founder" : "client";
-    const recipientEmail = String(
-      body.recipientEmail ||
-        (isFounder ? "all-members" : "getvoicel@gmail.com")
-    )
-      .trim()
-      .toLowerCase();
+    let targetClientOwnerId: string | null = user.id;
+    let recipientEmail = "getvoicel@gmail.com";
+    let workspaceId = String(body.workspaceId || "house");
+    let workspaceName = String(body.workspaceName || "Member Workspace");
+    const meta = (user.user_metadata || {}) as Record<string, unknown>;
 
-    // Resolve target client owner_id when Founder messages a specific client email
-    let threadOwnerId: string | null = isFounder ? null : user.id;
-    if (isFounder && recipientEmail && recipientEmail !== "all-members") {
-      const { data: prevThread } = await admin
-        .from("direct_messages")
-        .select("owner_id")
-        .ilike("sender_email", recipientEmail)
-        .not("owner_id", "is", null)
-        .limit(1)
-        .maybeSingle();
-      if (prevThread?.owner_id) {
-        threadOwnerId = prevThread.owner_id;
-      } else {
-        const { data: tktOwner } = await admin
-          .from("support_tickets")
-          .select("owner_id")
-          .ilike("client_email", recipientEmail)
-          .limit(1)
-          .maybeSingle();
-        if (tktOwner?.owner_id) threadOwnerId = tktOwner.owner_id;
+    if (founder) {
+      const rawTargetEmail = String(body.recipientEmail || "")
+        .trim()
+        .toLowerCase();
+      const rawTargetUserId = String(body.recipientUserId || "").trim();
+
+      if (
+        !rawTargetEmail ||
+        rawTargetEmail === "all-members" ||
+        isFounderEmail(rawTargetEmail)
+      ) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              "Select a member conversation first before sending a 1-on-1 message.",
+          },
+          { status: 400 }
+        );
       }
+
+      recipientEmail = rawTargetEmail;
+      targetClientOwnerId = null;
+
+      if (rawTargetUserId && /^[0-9a-f-]{36}$/i.test(rawTargetUserId)) {
+        targetClientOwnerId = rawTargetUserId;
+      } else {
+        const dir = await buildMemberDirectory(admin);
+        const matched = dir.get(rawTargetEmail);
+        if (matched?.userId) {
+          targetClientOwnerId = matched.userId;
+          workspaceId = matched.workspaceId || workspaceId;
+          workspaceName = matched.companyName || workspaceName;
+        } else {
+          const { data: prevMsg } = await admin
+            .from("direct_messages")
+            .select("owner_id")
+            .ilike("sender_email", rawTargetEmail)
+            .not("owner_id", "is", null)
+            .limit(1)
+            .maybeSingle();
+          if (prevMsg?.owner_id) {
+            targetClientOwnerId = String(prevMsg.owner_id);
+          } else {
+            const { data: prevTkt } = await admin
+              .from("support_tickets")
+              .select("owner_id")
+              .ilike("client_email", rawTargetEmail)
+              .limit(1)
+              .maybeSingle();
+            if (prevTkt?.owner_id) {
+              targetClientOwnerId = String(prevTkt.owner_id);
+            }
+          }
+        }
+      }
+    } else if (meta.company_name) {
+      workspaceName = String(meta.company_name);
     }
 
-    const { data: inserted, error } = await admin
+    const senderName = founder
+      ? "Arnold · Founder (Voicel)"
+      : String(
+          meta.full_name ||
+            body.senderName ||
+            email.split("@")[0] ||
+            "Voicel Member"
+        );
+
+    const { data: inserted, error: insErr } = await admin
       .from("direct_messages")
       .insert({
-        owner_id: threadOwnerId,
-        workspace_id: String(body.workspaceId || "house"),
-        workspace_name: String(body.workspaceName || "Voicel Support"),
-        sender_name:
-          senderRole === "founder"
-            ? "Arnold · Founder (Voicel / Sivectra)"
-            : String(body.senderName || email || "Voicel Member"),
+        owner_id: targetClientOwnerId,
+        workspace_id: workspaceId,
+        workspace_name: workspaceName,
+        sender_name: senderName,
         sender_email: email,
-        sender_role: senderRole,
+        sender_role: founder ? "founder" : "client",
         recipient_email: recipientEmail,
-        body: cleanBody,
+        body: text,
         is_broadcast: false,
-        read_by_client: senderRole === "client",
-        read_by_founder: senderRole === "founder",
+        read_by_client: !founder,
+        read_by_founder: founder,
       })
       .select("*")
       .single();
 
-    if (error || !inserted) {
+    if (insErr || !inserted) {
       return NextResponse.json(
-        { ok: false, error: error?.message || "Failed to save message" },
+        { ok: false, error: insErr?.message || "Failed to send message." },
         { status: 500 }
       );
     }
 
     return NextResponse.json({
       ok: true,
-      message: {
-        id: String(inserted.id),
-        workspaceId: String(inserted.workspace_id),
-        workspaceName: String(inserted.workspace_name),
-        senderName: String(inserted.sender_name),
-        senderEmail: String(inserted.sender_email),
-        senderRole: inserted.sender_role,
-        recipientEmail: String(inserted.recipient_email),
-        body: String(inserted.body),
-        createdAt: formatShortStamp(inserted.created_at),
-        read: true,
-      },
+      message: mapDbMessageToUi(inserted as Record<string, unknown>, founder),
     });
   }
 
-  // ACTION 2: Mark Direct Messages Read
   if (action === "mark_messages_read") {
-    if (isFounder) {
-      await admin
-        .from("direct_messages")
-        .update({ read_by_founder: true })
-        .eq("read_by_founder", false);
+    const threadEmail = String(body.threadEmail || "")
+      .trim()
+      .toLowerCase();
+
+    if (founder) {
+      if (threadEmail) {
+        await admin
+          .from("direct_messages")
+          .update({ read_by_founder: true })
+          .eq("read_by_founder", false)
+          .or(
+            `sender_email.ilike.${threadEmail},recipient_email.ilike.${threadEmail}`
+          );
+      } else {
+        await admin
+          .from("direct_messages")
+          .update({ read_by_founder: true })
+          .eq("read_by_founder", false);
+      }
     } else {
       await admin
         .from("direct_messages")
         .update({ read_by_client: true })
+        .eq("read_by_client", false)
         .or(`owner_id.eq.${user.id},recipient_email.ilike.${email}`);
     }
+
     return NextResponse.json({ ok: true });
   }
 
-  // ACTION 3: Create Support Ticket
+  if (action === "update_member_profile") {
+    const fullName = String(body.fullName || "").trim();
+    const companyName = String(body.companyName || "").trim();
+    const avatarUrl =
+      typeof body.avatarUrl === "string" ? body.avatarUrl.trim() : undefined;
+
+    const currentMeta = (user.user_metadata || {}) as Record<string, unknown>;
+    const nextMeta: Record<string, unknown> = { ...currentMeta };
+    if (fullName) nextMeta.full_name = fullName;
+    if (companyName) nextMeta.company_name = companyName;
+    if (avatarUrl !== undefined) nextMeta.business_logo_url = avatarUrl;
+
+    const serviceAdmin = getSupabaseAdmin();
+    if (serviceAdmin) {
+      await serviceAdmin.auth.admin.updateUserById(user.id, {
+        user_metadata: nextMeta,
+      });
+      if (companyName) {
+        await serviceAdmin
+          .from("user_billing")
+          .update({ company_name: companyName })
+          .eq("user_id", user.id);
+      }
+    }
+
+    const { data: primaryCell } = await admin
+      .from("living_cells")
+      .select("id, name, nucleus")
+      .eq("owner_id", user.id)
+      .order("is_house", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (primaryCell?.id) {
+      const prevNucleus = (
+        primaryCell.nucleus && typeof primaryCell.nucleus === "object"
+          ? primaryCell.nucleus
+          : {}
+      ) as Record<string, unknown>;
+
+      const updatedNucleus: Record<string, unknown> = { ...prevNucleus };
+      if (fullName) updatedNucleus.repName = fullName;
+      if (companyName) updatedNucleus.businessName = companyName;
+      if (avatarUrl !== undefined) updatedNucleus.logoUrl = avatarUrl;
+
+      await admin
+        .from("living_cells")
+        .update({
+          ...(companyName &&
+          String(primaryCell.name || "").toLowerCase() === "voicel house view"
+            ? { name: companyName }
+            : {}),
+          nucleus: updatedNucleus,
+        })
+        .eq("id", primaryCell.id);
+    }
+
+    return NextResponse.json({
+      ok: true,
+      selfProfile: {
+        userId: user.id,
+        email,
+        fullName: String(nextMeta.full_name || fullName || ""),
+        companyName: String(nextMeta.company_name || companyName || ""),
+        avatarUrl: String(nextMeta.business_logo_url || avatarUrl || ""),
+      },
+    });
+  }
+
   if (action === "create_ticket") {
     const { count } = await admin
       .from("support_tickets")
-      .select("*", { count: "exact", head: true });
-    const ticketNumber = `VCL-${1001 + (count || 0)}`;
+      .select("id", { count: "exact", head: true });
+    const seq = 1001 + (count || 0);
+    const ticketNumber = `VCL-${seq}`;
+    const meta = (user.user_metadata || {}) as Record<string, unknown>;
 
-    const { data: inserted, error } = await admin
+    const { data: created, error: tErr } = await admin
       .from("support_tickets")
       .insert({
         ticket_number: ticketNumber,
         owner_id: user.id,
         workspace_id: String(body.workspaceId || "house"),
-        workspace_name: String(body.workspaceName || "Living Cell"),
-        client_name: String(body.clientName || email || "Voicel Operator"),
+        workspace_name: String(
+          meta.company_name || body.workspaceName || "Living Cell"
+        ),
+        client_name: String(
+          meta.full_name || body.clientName || email || "Voicel Member"
+        ),
         client_email: email,
         subject: String(body.subject || "Workspace Support Request").trim(),
         category: String(body.category || "Setup & Onboarding"),
@@ -283,147 +854,205 @@ export async function POST(req: NextRequest) {
       .select("*")
       .single();
 
-    if (error || !inserted) {
+    if (tErr || !created) {
       return NextResponse.json(
-        { ok: false, error: error?.message || "Failed to create ticket" },
+        { ok: false, error: tErr?.message || "Failed to create ticket." },
         { status: 500 }
       );
     }
 
     return NextResponse.json({
       ok: true,
-      ticket: {
-        id: String(inserted.id),
-        ticketNumber: String(inserted.ticket_number),
-        workspaceId: String(inserted.workspace_id),
-        workspaceName: String(inserted.workspace_name),
-        clientName: String(inserted.client_name),
-        clientEmail: String(inserted.client_email),
-        subject: String(inserted.subject),
-        category: inserted.category,
-        priority: inserted.priority,
-        status: inserted.status,
-        description: String(inserted.description),
-        createdAt: formatShortStamp(inserted.created_at),
-        updatedAt: formatShortStamp(inserted.updated_at),
-        replies: [],
-      },
+      ticket: mapDbTicketToUi(created as Record<string, unknown>),
     });
   }
 
-  // ACTION 4: Reply to Support Ticket (Client or Founder)
   if (action === "reply_ticket") {
-    const ticketId = String(body.ticketId || "");
-    const cleanReply = String(body.body || "").trim();
-    if (!ticketId || !cleanReply) {
-      return NextResponse.json({ ok: false, error: "Missing ticketId or body" }, { status: 400 });
+    const ticketId = String(body.ticketId || "").trim();
+    const replyBody = String(body.body || "").trim();
+    if (!ticketId || !replyBody) {
+      return NextResponse.json(
+        { ok: false, error: "ticketId and body are required." },
+        { status: 400 }
+      );
     }
 
-    const { data: existing, error: fetchErr } = await admin
+    const { data: existing } = await admin
       .from("support_tickets")
       .select("*")
       .eq("id", ticketId)
-      .single();
+      .maybeSingle();
 
-    if (fetchErr || !existing) {
-      return NextResponse.json({ ok: false, error: "Ticket not found" }, { status: 404 });
-    }
-    if (!isFounder && existing.owner_id !== user.id) {
-      return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
+    if (!existing) {
+      return NextResponse.json(
+        { ok: false, error: "Ticket not found." },
+        { status: 404 }
+      );
     }
 
-    const role = isFounder ? "founder" : "client";
-    const nowIso = new Date().toISOString();
-    const replyObj = {
+    const isTicketOwner =
+      existing.owner_id === user.id ||
+      String(existing.client_email || "").trim().toLowerCase() === email;
+
+    if (!founder && !isTicketOwner) {
+      return NextResponse.json(
+        { ok: false, error: "Forbidden" },
+        { status: 403 }
+      );
+    }
+
+    const meta = (user.user_metadata || {}) as Record<string, unknown>;
+    const currentReplies = Array.isArray(existing.replies)
+      ? existing.replies
+      : [];
+    const newReply = {
       id: `trep-${Date.now()}`,
-      authorName:
-        role === "founder"
-          ? "Arnold · Founder"
-          : String(body.authorName || existing.client_name || "Member"),
+      authorName: founder
+        ? "Arnold · Founder (Voicel)"
+        : String(
+            body.authorName || meta.full_name || existing.client_name || email
+          ),
       authorEmail: email,
-      authorRole: role,
-      body: cleanReply,
-      createdAt: formatShortStamp(nowIso),
+      authorRole: founder ? "founder" : "client",
+      body: replyBody,
+      createdAt: formatFriendlyStamp(new Date().toISOString()),
     };
 
-    const nextReplies = [
-      ...(Array.isArray(existing.replies) ? existing.replies : []),
-      replyObj,
-    ];
     const nextStatus =
-      role === "founder" && existing.status === "Open"
-        ? "In Progress"
-        : existing.status;
+      founder && existing.status === "Open" ? "In Progress" : existing.status;
 
-    const { error: updErr } = await admin
+    const { data: updated, error: uErr } = await admin
       .from("support_tickets")
       .update({
-        replies: nextReplies,
+        replies: [...currentReplies, newReply],
         status: nextStatus,
-        updated_at: nowIso,
+        updated_at: new Date().toISOString(),
       })
-      .eq("id", ticketId);
+      .eq("id", ticketId)
+      .select("*")
+      .single();
 
-    if (updErr) {
-      return NextResponse.json({ ok: false, error: updErr.message }, { status: 500 });
+    if (uErr || !updated) {
+      return NextResponse.json(
+        { ok: false, error: uErr?.message || "Failed to reply." },
+        { status: 500 }
+      );
     }
 
-    return NextResponse.json({ ok: true, reply: replyObj, status: nextStatus });
+    return NextResponse.json({
+      ok: true,
+      ticket: mapDbTicketToUi(updated as Record<string, unknown>),
+    });
   }
 
-  // ACTION 5: Update Ticket Status (Open / In Progress / Closed)
   if (action === "update_ticket_status") {
-    const ticketId = String(body.ticketId || "");
+    const ticketId = String(body.ticketId || "").trim();
     const status = String(body.status || "Open");
-    const nowIso = new Date().toISOString();
 
-    let q = admin
+    const { data: existing } = await admin
+      .from("support_tickets")
+      .select("id, owner_id, client_email")
+      .eq("id", ticketId)
+      .maybeSingle();
+
+    if (!existing) {
+      return NextResponse.json(
+        { ok: false, error: "Ticket not found." },
+        { status: 404 }
+      );
+    }
+
+    const isTicketOwner =
+      existing.owner_id === user.id ||
+      String(existing.client_email || "").trim().toLowerCase() === email;
+
+    if (!founder && !isTicketOwner) {
+      return NextResponse.json(
+        { ok: false, error: "Forbidden" },
+        { status: 403 }
+      );
+    }
+
+    const { data: updated, error: sErr } = await admin
       .from("support_tickets")
       .update({
         status,
-        updated_at: nowIso,
-        closed_at: status === "Closed" ? nowIso : null,
+        closed_at: status === "Closed" ? new Date().toISOString() : null,
+        updated_at: new Date().toISOString(),
       })
-      .eq("id", ticketId);
+      .eq("id", ticketId)
+      .select("*")
+      .single();
 
-    if (!isFounder) {
-      q = q.eq("owner_id", user.id);
+    if (sErr || !updated) {
+      return NextResponse.json(
+        { ok: false, error: sErr?.message || "Failed to update ticket." },
+        { status: 500 }
+      );
     }
 
-    const { error } = await q;
-    if (error) {
-      return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
-    }
-    return NextResponse.json({ ok: true, status });
-  }
-
-  // ACTION 6: Founder Broadcast to All Accounts
-  if (action === "founder_broadcast") {
-    if (!isFounder) {
-      return NextResponse.json({ ok: false, error: "Founder only" }, { status: 403 });
-    }
-
-    const { error } = await admin.from("direct_messages").insert({
-      owner_id: null,
-      workspace_id: "house",
-      workspace_name: "Founder HQ",
-      sender_name: "Arnold · Founder (Voicel / Sivectra)",
-      sender_email: email,
-      sender_role: "founder",
-      recipient_email: "all-members",
-      body: String(body.body || "").trim(),
-      is_broadcast: true,
-      broadcast_title: String(body.title || "Founder Broadcast").trim(),
-      broadcast_badge: String(body.badge || "Founder Announcement").trim(),
-      read_by_founder: true,
-      read_by_client: false,
+    return NextResponse.json({
+      ok: true,
+      ticket: mapDbTicketToUi(updated as Record<string, unknown>),
     });
-
-    if (error) {
-      return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
-    }
-    return NextResponse.json({ ok: true });
   }
 
-  return NextResponse.json({ ok: false, error: "Unknown action" }, { status: 400 });
+  if (action === "founder_broadcast") {
+    if (!founder) {
+      return NextResponse.json(
+        { ok: false, error: "Founder access required." },
+        { status: 403 }
+      );
+    }
+
+    const title = String(body.title || "Founder Update").trim();
+    const text = String(body.body || "").trim();
+    const badge = String(body.badge || "Founder Update").trim();
+
+    if (!text) {
+      return NextResponse.json(
+        { ok: false, error: "Broadcast message required." },
+        { status: 400 }
+      );
+    }
+
+    const { data: bcast, error: bErr } = await admin
+      .from("direct_messages")
+      .insert({
+        owner_id: null,
+        workspace_id: "house",
+        workspace_name: "Voicel Official Announcement",
+        sender_name: "Arnold · Founder (Voicel / Sivectra)",
+        sender_email: email,
+        sender_role: "founder",
+        recipient_email: "all-members",
+        body: text,
+        is_broadcast: true,
+        broadcast_title: title,
+        broadcast_badge: badge,
+        read_by_client: false,
+        read_by_founder: true,
+      })
+      .select("*")
+      .single();
+
+    if (bErr) {
+      return NextResponse.json(
+        { ok: false, error: bErr.message },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({
+      ok: true,
+      broadcast: bcast
+        ? mapDbMessageToUi(bcast as Record<string, unknown>, true)
+        : null,
+    });
+  }
+
+  return NextResponse.json(
+    { ok: false, error: `Unknown action: ${action}` },
+    { status: 400 }
+  );
 }

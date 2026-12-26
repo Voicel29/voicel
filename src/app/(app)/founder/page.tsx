@@ -1,12 +1,14 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowUpRight,
   Bot,
   Building2,
+  CheckCheck,
   CheckCircle2,
   ChevronRight,
   Clock,
@@ -42,12 +44,19 @@ import {
 } from "lucide-react";
 import {
   useVoicel,
+  type SupportTicket,
   type SupportTicketPriority,
   type SupportTicketStatus,
 } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
 
 const FOUNDER_EMAIL = "getvoicel@gmail.com";
+const FOUNDER_EMAIL_SET = new Set([
+  "getvoicel@gmail.com",
+  "arnold@sivectra.com",
+  "arnold@voicel.xyz",
+]);
+
 const THIRTY_DAYS_AGO_ISO = new Date(Date.now() - 30 * 86_400_000)
   .toISOString()
   .slice(0, 10);
@@ -70,6 +79,38 @@ type SignupChannelKey =
   | "chrome_organic"
   | "referral"
   | "founder_sms";
+
+type RosterFilterMode = "all" | "active" | "unread";
+
+interface CloudChatMessage {
+  id: string;
+  ownerId?: string;
+  threadEmail: string;
+  workspaceId: string;
+  workspaceName: string;
+  senderName: string;
+  senderEmail: string;
+  senderRole: "client" | "founder";
+  recipientEmail: string;
+  memberCompany?: string;
+  memberAvatarUrl?: string;
+  body: string;
+  createdAt: string;
+  createdAtIso?: string;
+  read: boolean;
+}
+
+interface CloudDirectoryMember {
+  userId: string;
+  email: string;
+  fullName: string;
+  companyName: string;
+  avatarUrl: string;
+  tier: string;
+  workspaceId: string;
+  joinedAt: string;
+  lastSignInAt: string;
+}
 
 interface WindowUsageMetrics {
   subscriptionPaidUsd: number;
@@ -253,6 +294,69 @@ const FOUNDER_QUICK_REPLIES = [
   "Added bonus Usage Wallet credit to your account so you can test carrier verification & Zoe calls right away.",
 ];
 
+const AVATAR_GRADIENTS = [
+  "from-[#2DD4BF]/30 to-emerald-500/20 text-[#2DD4BF] border-[#2DD4BF]/40",
+  "from-sky-400/30 to-indigo-500/20 text-sky-300 border-sky-400/40",
+  "from-amber-400/30 to-orange-500/20 text-amber-300 border-amber-400/40",
+  "from-violet-400/30 to-fuchsia-500/20 text-violet-300 border-violet-400/40",
+  "from-emerald-400/30 to-teal-500/20 text-emerald-300 border-emerald-400/40",
+];
+
+function avatarStyleForEmail(email: string): string {
+  let hash = 0;
+  for (let i = 0; i < email.length; i++) {
+    hash = (hash * 31 + email.charCodeAt(i)) | 0;
+  }
+  return AVATAR_GRADIENTS[Math.abs(hash) % AVATAR_GRADIENTS.length];
+}
+
+function getInitials(company: string, fullName: string): string {
+  const source = (company || fullName || "VM").trim();
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+}
+
+function MemberBusinessAvatar({
+  avatarUrl,
+  company,
+  fullName,
+  email,
+  sizeClass = "w-11 h-11 text-xs",
+}: {
+  avatarUrl?: string;
+  company: string;
+  fullName: string;
+  email: string;
+  sizeClass?: string;
+}) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+
+  if (avatarUrl && failedUrl !== avatarUrl) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={avatarUrl}
+        alt={company || fullName}
+        onError={() => setFailedUrl(avatarUrl)}
+        className={`${sizeClass} rounded-full object-cover border border-white/15 bg-[#0B0D10] shrink-0`}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`${sizeClass} rounded-full bg-gradient-to-br border flex items-center justify-center font-mono font-extrabold shrink-0 select-none ${avatarStyleForEmail(
+        email
+      )}`}
+    >
+      {getInitials(company, fullName)}
+    </div>
+  );
+}
+
 function ticketStatusClass(status: SupportTicketStatus): string {
   if (status === "Open") {
     return "bg-amber-400/15 text-amber-300 border-amber-400/40";
@@ -404,11 +508,11 @@ function sanitizeMemberRecord(raw: unknown): FounderMemberRecord {
 }
 
 function sanitizeLedgerEvent(raw: unknown, idx: number): MoneyTrailEvent {
-  const tx = (raw && typeof raw === "object" ? raw : {}) as Record<
+  const obj = (raw && typeof raw === "object" ? raw : {}) as Record<
     string,
     unknown
   >;
-  const rawCat = String(tx.category || "wallet_load");
+  const rawCat = String(obj.category || "wallet_load");
   const category: MoneyTrailEvent["category"] =
     rawCat === "subscription" ||
     rawCat === "wallet_load" ||
@@ -419,16 +523,16 @@ function sanitizeLedgerEvent(raw: unknown, idx: number): MoneyTrailEvent {
       : "wallet_load";
 
   return {
-    id: String(tx.id || `tx-${idx}`),
-    memberId: String(tx.memberId || ""),
-    memberName: String(tx.memberName || "Member"),
-    company: String(tx.company || "Voicel Cell"),
+    id: String(obj.id || `tx-${idx}`),
+    memberId: String(obj.memberId || ""),
+    memberName: String(obj.memberName || "Member"),
+    company: String(obj.company || "Voicel Cell"),
     category,
-    label: String(tx.label || "Transaction"),
-    grossUsd: toNum(tx.grossUsd),
-    stripeFeeUsd: toNum(tx.stripeFeeUsd),
-    netUsd: toNum(tx.netUsd),
-    timestamp: String(tx.timestamp || "Recent"),
+    label: String(obj.label || "Transaction"),
+    grossUsd: toNum(obj.grossUsd),
+    stripeFeeUsd: toNum(obj.stripeFeeUsd),
+    netUsd: toNum(obj.netUsd),
+    timestamp: String(obj.timestamp || "Recent"),
   };
 }
 
@@ -872,14 +976,10 @@ export default function FounderHqPage() {
   const {
     userEmail,
     showToast,
-    supportTickets,
-    openTicketsCount,
+    supportTickets: contextSupportTickets,
     replyToSupportTicket,
     updateSupportTicketStatus,
     directMessages,
-    unreadMessagesCount,
-    sendDirectMessage,
-    markAllDirectMessagesRead,
     sendFounderBroadcast,
   } = useVoicel();
 
@@ -930,7 +1030,12 @@ export default function FounderHqPage() {
     "revenue" | "blitz" | "dials" | "cells" | "newest"
   >("revenue");
 
-  // Founder Ticket Desk State
+  // =========================================================
+  // LIVE CLOUD SUPPORT TICKETS + iOS 1-ON-1 MEMBER MESSENGER STATE
+  // =========================================================
+  const [cloudTickets, setCloudTickets] = useState<SupportTicket[] | null>(
+    null
+  );
   const [founderTicketFilter, setFounderTicketFilter] = useState<
     "All" | SupportTicketStatus
   >("All");
@@ -938,9 +1043,27 @@ export default function FounderHqPage() {
     string | null
   >(null);
   const [founderTicketReply, setFounderTicketReply] = useState("");
+  const [isUpdatingTicket, setIsUpdatingTicket] = useState<boolean>(false);
 
-  // Founder Direct Messages & Broadcast State
+  const [cloudDirectory, setCloudDirectory] = useState<CloudDirectoryMember[]>(
+    []
+  );
+  const [cloudMessages, setCloudMessages] = useState<CloudChatMessage[]>([]);
+  const [selectedChatEmail, setSelectedChatEmail] = useState<string | null>(
+    null
+  );
+  const [mobileChatThreadOpen, setMobileChatThreadOpen] =
+    useState<boolean>(false);
+  const [memberRosterSearch, setMemberRosterSearch] = useState<string>("");
+  const [rosterFilterMode, setRosterFilterMode] =
+    useState<RosterFilterMode>("all");
   const [founderChatDraft, setFounderChatDraft] = useState("");
+  const [isSendingChat, setIsSendingChat] = useState<boolean>(false);
+  const [isSyncingChat, setIsSyncingChat] = useState<boolean>(false);
+  const chatScrollEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Slide-over Broadcast Megaphone Modal
+  const [showBroadcastModal, setShowBroadcastModal] = useState<boolean>(false);
   const [broadcastTitle, setBroadcastTitle] = useState("");
   const [broadcastBody, setBroadcastBody] = useState("");
   const [broadcastBadge, setBroadcastBadge] = useState("Founder Update");
@@ -986,7 +1109,54 @@ export default function FounderHqPage() {
     []
   );
 
-  // Check Supabase Session & Auto-Load Live Founder Telemetry
+  const getFreshToken = useCallback(async (): Promise<string> => {
+    const sb = getBrowserSupabase();
+    if (sb) {
+      const { data } = await sb.auth.getSession();
+      if (data?.session?.access_token) {
+        setAccessToken(data.session.access_token);
+        return data.session.access_token;
+      }
+    }
+    return accessToken;
+  }, [accessToken]);
+
+  // Fetch isolated 1-on-1 cloud messages + registered member directory + live cloud tickets
+  const fetchFounderMessengerCloud = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      const token = await getFreshToken();
+      if (!token) return;
+      if (!opts?.silent) setIsSyncingChat(true);
+      try {
+        const res = await fetch("/api/inbox", {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        });
+        const data = (await res.json().catch(() => ({}))) as Record<
+          string,
+          unknown
+        >;
+        if (!res.ok || !data.ok) return;
+
+        if (Array.isArray(data.directory)) {
+          setCloudDirectory(data.directory as CloudDirectoryMember[]);
+        }
+        if (Array.isArray(data.messages)) {
+          setCloudMessages(data.messages as CloudChatMessage[]);
+        }
+        if (Array.isArray(data.tickets)) {
+          setCloudTickets(data.tickets as SupportTicket[]);
+        }
+      } catch {
+        // Non-fatal background poll
+      } finally {
+        if (!opts?.silent) setIsSyncingChat(false);
+      }
+    },
+    [getFreshToken]
+  );
+
+  // Check Supabase Session & Auto-Load Live Founder Telemetry + Messenger + Tickets
   useEffect(() => {
     let mounted = true;
     const host =
@@ -1008,22 +1178,46 @@ export default function FounderHqPage() {
 
     const loadInitialFounderData = async (token: string) => {
       try {
-        const res = await fetch("/api/founder/overview?window=month", {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: "no-store",
-        });
-        const payload = (await res.json().catch(() => ({}))) as Record<
+        const [overviewRes, inboxRes] = await Promise.all([
+          fetch("/api/founder/overview?window=month", {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+          }),
+          fetch("/api/inbox", {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+          }),
+        ]);
+
+        const payload = (await overviewRes.json().catch(() => ({}))) as Record<
           string,
           unknown
         >;
+        const inboxPayload = (await inboxRes.json().catch(() => ({}))) as Record<
+          string,
+          unknown
+        >;
+
         if (!mounted) return;
 
-        if (!res.ok || !payload.ok) {
+        if (inboxRes.ok && inboxPayload.ok) {
+          if (Array.isArray(inboxPayload.directory)) {
+            setCloudDirectory(inboxPayload.directory as CloudDirectoryMember[]);
+          }
+          if (Array.isArray(inboxPayload.messages)) {
+            setCloudMessages(inboxPayload.messages as CloudChatMessage[]);
+          }
+          if (Array.isArray(inboxPayload.tickets)) {
+            setCloudTickets(inboxPayload.tickets as SupportTicket[]);
+          }
+        }
+
+        if (!overviewRes.ok || !payload.ok) {
           setLiveStatus((prev) => ({
             ...prev,
             loaded: true,
             error: String(
-              payload.error || `HTTP ${res.status} loading Founder HQ`
+              payload.error || `HTTP ${overviewRes.status} loading Founder HQ`
             ),
           }));
           return;
@@ -1051,12 +1245,12 @@ export default function FounderHqPage() {
       setIsLocalhostHost(local);
       setSessionEmail(email);
       setAccessToken(token);
-      if (email !== FOUNDER_EMAIL) {
+      if (!FOUNDER_EMAIL_SET.has(email)) {
         setDataMode("demo");
       }
       setAuthChecked(true);
 
-      if (email === FOUNDER_EMAIL && token) {
+      if (FOUNDER_EMAIL_SET.has(email) && token) {
         void loadInitialFounderData(token);
       }
     });
@@ -1077,23 +1271,23 @@ export default function FounderHqPage() {
 
   const resolvedEmail = (userEmail || sessionEmail || "").trim().toLowerCase();
   const hasRealFounderSession =
-    resolvedEmail === FOUNDER_EMAIL && Boolean(accessToken);
+    FOUNDER_EMAIL_SET.has(resolvedEmail) && Boolean(accessToken);
   const isAuthorizedFounder =
-    resolvedEmail === FOUNDER_EMAIL ||
+    FOUNDER_EMAIL_SET.has(resolvedEmail) ||
     (isLocalhostHost && localPreviewUnlocked);
+
+  // Live 6-second polling while on Founder HQ so incoming member DMs & tickets pop in live!
+  useEffect(() => {
+    if (!hasRealFounderSession || dataMode !== "live") return;
+    const id = window.setInterval(() => {
+      void fetchFounderMessengerCloud({ silent: true });
+    }, 6000);
+    return () => window.clearInterval(id);
+  }, [hasRealFounderSession, dataMode, fetchFounderMessengerCloud]);
 
   const fetchLiveFounderOverview = useCallback(
     async (opts?: { forceStripeSync?: boolean; silent?: boolean }) => {
-      const sb = getBrowserSupabase();
-      let token = accessToken;
-      if (sb) {
-        const { data } = await sb.auth.getSession();
-        if (data?.session?.access_token) {
-          token = data.session.access_token;
-          setAccessToken(token);
-        }
-      }
-
+      const token = await getFreshToken();
       if (!token) return;
 
       setIsRefreshing(true);
@@ -1103,10 +1297,13 @@ export default function FounderHqPage() {
           ...(opts?.forceStripeSync ? { syncStripe: "1" } : {}),
         });
 
-        const res = await fetch(`/api/founder/overview?${qs.toString()}`, {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: "no-store",
-        });
+        const [res] = await Promise.all([
+          fetch(`/api/founder/overview?${qs.toString()}`, {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+          }),
+          fetchFounderMessengerCloud({ silent: true }),
+        ]);
 
         const payload = (await res.json().catch(() => ({}))) as Record<
           string,
@@ -1133,7 +1330,7 @@ export default function FounderHqPage() {
         if (!opts?.silent) {
           showToast(
             opts?.forceStripeSync
-              ? "Live Supabase + Stripe revenue synced"
+              ? "Live Supabase + Stripe revenue & inbox synced"
               : "Live Founder HQ telemetry updated"
           );
         }
@@ -1145,11 +1342,303 @@ export default function FounderHqPage() {
         setIsRefreshing(false);
       }
     },
-    [accessToken, timeWindow, showToast, applyOverviewPayload]
+    [
+      getFreshToken,
+      timeWindow,
+      showToast,
+      applyOverviewPayload,
+      fetchFounderMessengerCloud,
+    ]
   );
 
   const members = dataMode === "live" ? liveMembers : demoMembers;
   const ledger = dataMode === "live" ? liveLedger : demoLedger;
+
+  // Resolve active Support Tickets source (Cloud Supabase in Live Mode, Context in Demo Mode)
+  const effectiveSupportTickets = useMemo<SupportTicket[]>(() => {
+    if (dataMode === "live" && cloudTickets !== null) {
+      return cloudTickets;
+    }
+    return contextSupportTickets;
+  }, [dataMode, cloudTickets, contextSupportTickets]);
+
+  const effectiveOpenTicketsCount = useMemo(
+    () =>
+      effectiveSupportTickets.filter(
+        (t) => t.status === "Open" || t.status === "In Progress"
+      ).length,
+    [effectiveSupportTickets]
+  );
+
+  // =========================================================
+  // UNIFIED 1-ON-1 MEMBER CONVERSATION ROSTER + THREAD MAP
+  // =========================================================
+  const normalizedMessages = useMemo<CloudChatMessage[]>(() => {
+    if (dataMode === "live" && (cloudMessages.length > 0 || cloudDirectory.length > 0)) {
+      return cloudMessages;
+    }
+    // Fallback / Demo Mode threads mapped cleanly by sender/recipient
+    return directMessages
+      .filter((m) => {
+        const rec = (m.recipientEmail || "").toLowerCase();
+        return rec !== "all-members";
+      })
+      .map((m) => {
+        const sEmail = (m.senderEmail || "").trim().toLowerCase();
+        const rEmail = (m.recipientEmail || "").trim().toLowerCase();
+        const threadEmail =
+          m.senderRole === "client" && !FOUNDER_EMAIL_SET.has(sEmail)
+            ? sEmail
+            : rEmail;
+        return {
+          id: m.id,
+          threadEmail,
+          workspaceId: m.workspaceId,
+          workspaceName: m.workspaceName,
+          senderName: m.senderName,
+          senderEmail: m.senderEmail,
+          senderRole: m.senderRole,
+          recipientEmail: m.recipientEmail,
+          body: m.body,
+          createdAt: m.createdAt,
+          read: m.read,
+        };
+      })
+      .filter(
+        (m) => Boolean(m.threadEmail) && !FOUNDER_EMAIL_SET.has(m.threadEmail)
+      );
+  }, [dataMode, cloudMessages, cloudDirectory.length, directMessages]);
+
+  const memberThreads = useMemo(() => {
+    const rosterByEmail = new Map<
+      string,
+      {
+        userId: string;
+        email: string;
+        fullName: string;
+        companyName: string;
+        avatarUrl: string;
+        tier: PlanTier;
+        workspaceId: string;
+        messages: CloudChatMessage[];
+        unreadCount: number;
+        lastMessage: CloudChatMessage | null;
+      }
+    >();
+
+    const normalizeTier = (raw?: string): PlanTier => {
+      const t = String(raw || "free").toLowerCase();
+      return t === "agency" ||
+        t === "scale" ||
+        t === "growth" ||
+        t === "lifetime"
+        ? t
+        : "free";
+    };
+
+    // 1. Seed from Telemetry Members (liveMembers or demoMembers)
+    for (const m of members) {
+      const email = m.email.trim().toLowerCase();
+      if (!email || FOUNDER_EMAIL_SET.has(email)) continue;
+      rosterByEmail.set(email, {
+        userId: m.id,
+        email,
+        fullName: m.name.trim() || email.split("@")[0],
+        companyName:
+          m.company &&
+          m.company.toLowerCase() !== "voicel house view" &&
+          m.company.toLowerCase() !== "voicel cell"
+            ? m.company
+            : `${m.name.trim() || email.split("@")[0]}'s Workspace`,
+        avatarUrl: "",
+        tier: m.tier,
+        workspaceId: "house",
+        messages: [],
+        unreadCount: 0,
+        lastMessage: null,
+      });
+    }
+
+    // 2. Overlay rich Auth + Offer Nucleus Directory from /api/inbox (includes brand-new signups!)
+    if (dataMode === "live") {
+      for (const dir of cloudDirectory) {
+        const email = dir.email.trim().toLowerCase();
+        if (!email || FOUNDER_EMAIL_SET.has(email)) continue;
+        const existing = rosterByEmail.get(email);
+        rosterByEmail.set(email, {
+          userId: dir.userId || existing?.userId || "",
+          email,
+          fullName: dir.fullName || existing?.fullName || email.split("@")[0],
+          companyName:
+            dir.companyName ||
+            existing?.companyName ||
+            `${dir.fullName || email.split("@")[0]}'s Business`,
+          avatarUrl: dir.avatarUrl || existing?.avatarUrl || "",
+          tier: existing?.tier || normalizeTier(dir.tier),
+          workspaceId: dir.workspaceId || existing?.workspaceId || "house",
+          messages: existing?.messages || [],
+          unreadCount: existing?.unreadCount || 0,
+          lastMessage: existing?.lastMessage || null,
+        });
+      }
+    }
+
+    // 3. Bucket every 1-on-1 message strictly into its own member's thread
+    for (const msg of normalizedMessages) {
+      const email = (msg.threadEmail || "").trim().toLowerCase();
+      if (!email || FOUNDER_EMAIL_SET.has(email) || email === "all-members") {
+        continue;
+      }
+
+      let entry = rosterByEmail.get(email);
+      if (!entry) {
+        const fallbackName =
+          msg.senderRole === "client"
+            ? msg.senderName
+            : email.split("@")[0] || "Member";
+        entry = {
+          userId: msg.ownerId || "",
+          email,
+          fullName: fallbackName,
+          companyName:
+            msg.memberCompany ||
+            (msg.workspaceName &&
+            msg.workspaceName.toLowerCase() !== "voicel house view"
+              ? msg.workspaceName
+              : `${fallbackName}'s Business`),
+          avatarUrl: msg.memberAvatarUrl || "",
+          tier: "free",
+          workspaceId: msg.workspaceId || "house",
+          messages: [],
+          unreadCount: 0,
+          lastMessage: null,
+        };
+        rosterByEmail.set(email, entry);
+      }
+
+      if (!entry.avatarUrl && msg.memberAvatarUrl) {
+        entry.avatarUrl = msg.memberAvatarUrl;
+      }
+      entry.messages.push(msg);
+      entry.lastMessage = msg;
+      if (msg.senderRole === "client" && !msg.read) {
+        entry.unreadCount += 1;
+      }
+    }
+
+    return Array.from(rosterByEmail.values()).sort((a, b) => {
+      if (b.unreadCount !== a.unreadCount) return b.unreadCount - a.unreadCount;
+      const aTime = a.lastMessage?.createdAtIso || "";
+      const bTime = b.lastMessage?.createdAtIso || "";
+      if (aTime !== bTime) return bTime.localeCompare(aTime);
+      if (Boolean(b.lastMessage) !== Boolean(a.lastMessage)) {
+        return b.lastMessage ? 1 : -1;
+      }
+      return a.companyName.localeCompare(b.companyName);
+    });
+  }, [members, dataMode, cloudDirectory, normalizedMessages]);
+
+  const totalUnreadThreadsMessages = useMemo(
+    () => memberThreads.reduce((sum, t) => sum + t.unreadCount, 0),
+    [memberThreads]
+  );
+
+  const filteredMemberThreads = useMemo(() => {
+    const q = memberRosterSearch.trim().toLowerCase();
+    return memberThreads.filter((t) => {
+      if (rosterFilterMode === "active" && t.messages.length === 0)
+        return false;
+      if (rosterFilterMode === "unread" && t.unreadCount === 0) return false;
+      if (q) {
+        const hay = `${t.companyName} ${t.fullName} ${t.email}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [memberThreads, memberRosterSearch, rosterFilterMode]);
+
+  const activeChatThread = useMemo(() => {
+    if (memberThreads.length === 0) return null;
+    if (selectedChatEmail) {
+      const exact = memberThreads.find((t) => t.email === selectedChatEmail);
+      if (exact) return exact;
+    }
+    return filteredMemberThreads[0] || memberThreads[0] || null;
+  }, [memberThreads, filteredMemberThreads, selectedChatEmail]);
+
+  const markThreadRead = useCallback(
+    async (threadEmail: string) => {
+      const cleanEmail = threadEmail.trim().toLowerCase();
+      if (!cleanEmail) return;
+
+      setCloudMessages((prev) =>
+        prev.map((m) =>
+          m.threadEmail === cleanEmail ? { ...m, read: true } : m
+        )
+      );
+
+      if (dataMode !== "live") return;
+      const token = await getFreshToken();
+      if (!token) return;
+
+      await fetch("/api/inbox", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          action: "mark_messages_read",
+          threadEmail: cleanEmail,
+        }),
+      }).catch(() => {});
+    },
+    [dataMode, getFreshToken]
+  );
+
+  const handleSelectMemberChat = useCallback(
+    (email: string) => {
+      const clean = email.trim().toLowerCase();
+      setSelectedChatEmail(clean);
+      setMobileChatThreadOpen(true);
+      const thread = memberThreads.find((t) => t.email === clean);
+      if (thread && thread.unreadCount > 0) {
+        void markThreadRead(clean);
+      }
+    },
+    [memberThreads, markThreadRead]
+  );
+
+  // Jump directly into a 1-on-1 chat from any Ticket or Member Card
+  const jumpToMemberChat = useCallback(
+    (email: string) => {
+      const clean = email.trim().toLowerCase();
+      if (!clean) return;
+      setMemberRosterSearch("");
+      setRosterFilterMode("all");
+      setSelectedChatEmail(clean);
+      setMobileChatThreadOpen(true);
+      setActiveSectionTab("messages");
+      void markThreadRead(clean);
+    },
+    [markThreadRead]
+  );
+
+  // Auto-mark active thread read if a new message arrives while viewing that exact chat + auto-scroll
+  useEffect(() => {
+    if (activeSectionTab !== "messages" || !activeChatThread) return;
+    if (activeChatThread.unreadCount > 0) {
+      void markThreadRead(activeChatThread.email);
+    }
+    chatScrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [
+    activeSectionTab,
+    activeChatThread,
+    activeChatThread?.email,
+    activeChatThread?.messages.length,
+    activeChatThread?.unreadCount,
+    markThreadRead,
+  ]);
 
   const selectedMember = useMemo(
     () => members.find((m) => m.id === selectedMemberId) || null,
@@ -1164,9 +1653,11 @@ export default function FounderHqPage() {
   };
 
   const filteredFounderTickets = useMemo(() => {
-    if (founderTicketFilter === "All") return supportTickets;
-    return supportTickets.filter((t) => t.status === founderTicketFilter);
-  }, [founderTicketFilter, supportTickets]);
+    if (founderTicketFilter === "All") return effectiveSupportTickets;
+    return effectiveSupportTickets.filter(
+      (t) => t.status === founderTicketFilter
+    );
+  }, [founderTicketFilter, effectiveSupportTickets]);
 
   const activeFounderTicket = useMemo(() => {
     if (filteredFounderTickets.length === 0) return null;
@@ -1492,14 +1983,7 @@ export default function FounderHqPage() {
   const callLiveMemberAction = async (
     payload: Record<string, unknown>
   ): Promise<Record<string, unknown> | null> => {
-    const sb = getBrowserSupabase();
-    let token = accessToken;
-    if (sb) {
-      const { data } = await sb.auth.getSession();
-      if (data?.session?.access_token) {
-        token = data.session.access_token;
-      }
-    }
+    const token = await getFreshToken();
     if (!token) {
       showToast("Sign in as getvoicel@gmail.com to run live God-Mode actions.");
       return null;
@@ -1835,22 +2319,231 @@ export default function FounderHqPage() {
     showToast(`Exported voicel-founder-hq-${dataMode}-${timeWindow}.csv`);
   };
 
-  const handleFounderTicketReplySubmit = (e: React.FormEvent) => {
+  // =========================================================
+  // CLOUD + CONTEXT SUPPORT TICKET ACTIONS (REPLY & STATUS)
+  // =========================================================
+  const handleFounderTicketStatusChange = async (
+    ticketId: string,
+    status: SupportTicketStatus
+  ) => {
+    updateSupportTicketStatus(ticketId, status);
+
+    if (dataMode !== "live") return;
+
+    setCloudTickets((prev) =>
+      prev
+        ? prev.map((t) =>
+            t.id === ticketId ? { ...t, status, updatedAt: "Just now" } : t
+          )
+        : prev
+    );
+
+    const token = await getFreshToken();
+    if (!token) return;
+
+    setIsUpdatingTicket(true);
+    try {
+      const res = await fetch("/api/inbox", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          action: "update_ticket_status",
+          ticketId,
+          status,
+        }),
+      });
+      const saved = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      if (!res.ok || !saved.ok) {
+        showToast(String(saved.error || "Failed to update ticket status"));
+        void fetchFounderMessengerCloud({ silent: true });
+        return;
+      }
+      showToast(`Ticket marked ${status}`);
+    } finally {
+      setIsUpdatingTicket(false);
+    }
+  };
+
+  const handleFounderTicketReplySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeFounderTicket || !founderTicketReply.trim()) return;
-    replyToSupportTicket(activeFounderTicket.id, founderTicketReply, "founder");
+    const cleanReply = founderTicketReply.trim();
+    if (!activeFounderTicket || !cleanReply || isUpdatingTicket) return;
+
+    const ticketId = activeFounderTicket.id;
     setFounderTicketReply("");
+    replyToSupportTicket(ticketId, cleanReply, "founder");
+
+    if (dataMode !== "live") return;
+
+    const nowLabel = `Today · ${new Date().toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    })}`;
+
+    setCloudTickets((prev) =>
+      prev
+        ? prev.map((t) =>
+            t.id === ticketId
+              ? {
+                  ...t,
+                  status: t.status === "Open" ? "In Progress" : t.status,
+                  updatedAt: nowLabel,
+                  replies: [
+                    ...t.replies,
+                    {
+                      id: `rep-opt-${Date.now()}`,
+                      authorName: "Arnold · Founder (Voicel)",
+                      authorEmail: resolvedEmail || FOUNDER_EMAIL,
+                      authorRole: "founder" as const,
+                      body: cleanReply,
+                      createdAt: nowLabel,
+                    },
+                  ],
+                }
+              : t
+          )
+        : prev
+    );
+
+    const token = await getFreshToken();
+    if (!token) return;
+
+    setIsUpdatingTicket(true);
+    try {
+      const res = await fetch("/api/inbox", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          action: "reply_ticket",
+          ticketId,
+          body: cleanReply,
+        }),
+      });
+      const saved = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      if (!res.ok || !saved.ok) {
+        showToast(String(saved.error || "Failed to send ticket reply"));
+        void fetchFounderMessengerCloud({ silent: true });
+        return;
+      }
+      void fetchFounderMessengerCloud({ silent: true });
+    } finally {
+      setIsUpdatingTicket(false);
+    }
+  };
+
+  // =========================================================
+  // LOCKED 1-ON-1 FOUNDER -> MEMBER MESSAGE SENDER
+  // =========================================================
+  const submitFounder1on1Message = async () => {
+    const clean = founderChatDraft.trim();
+    if (!clean || !activeChatThread || isSendingChat) return;
+
+    const targetEmail = activeChatThread.email;
+    const targetUserId = activeChatThread.userId;
+    const tempId = `dm-opt-${Date.now()}`;
+    const nowTime = new Date().toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+
+    const optimistic: CloudChatMessage = {
+      id: tempId,
+      ownerId: targetUserId || undefined,
+      threadEmail: targetEmail,
+      workspaceId: activeChatThread.workspaceId || "house",
+      workspaceName: "Voicel Founder Desk",
+      senderName: "Arnold · Founder (Voicel)",
+      senderEmail: resolvedEmail || FOUNDER_EMAIL,
+      senderRole: "founder",
+      recipientEmail: targetEmail,
+      memberCompany: activeChatThread.companyName,
+      memberAvatarUrl: activeChatThread.avatarUrl,
+      body: clean,
+      createdAt: `Today · ${nowTime}`,
+      createdAtIso: new Date().toISOString(),
+      read: true,
+    };
+
+    setFounderChatDraft("");
+    setCloudMessages((prev) => [...prev, optimistic]);
+
+    if (dataMode !== "live") {
+      showToast(`Demo message sent to ${activeChatThread.fullName}`);
+      return;
+    }
+
+    setIsSendingChat(true);
+    try {
+      const token = await getFreshToken();
+      if (!token) {
+        showToast("Missing Founder session token — refresh and try again.");
+        return;
+      }
+
+      const res = await fetch("/api/inbox", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          action: "send_message",
+          body: clean,
+          recipientEmail: targetEmail,
+          recipientUserId: targetUserId,
+          workspaceId: activeChatThread.workspaceId || "house",
+          workspaceName: activeChatThread.companyName,
+        }),
+      });
+
+      const saved = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+
+      if (!res.ok || !saved.ok) {
+        showToast(
+          String(
+            saved.error || `Failed to deliver message (HTTP ${res.status})`
+          )
+        );
+        setCloudMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setFounderChatDraft(clean);
+        return;
+      }
+
+      if (saved.message && typeof saved.message === "object") {
+        const realMsg = saved.message as CloudChatMessage;
+        setCloudMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempId ? { ...realMsg, threadEmail: targetEmail } : m
+          )
+        );
+      }
+    } catch {
+      showToast("Network error delivering 1-on-1 message.");
+      setCloudMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setFounderChatDraft(clean);
+    } finally {
+      setIsSendingChat(false);
+    }
   };
 
   const handleFounderSendDirectMessage = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!founderChatDraft.trim()) return;
-    sendDirectMessage({
-      body: founderChatDraft,
-      senderRole: "founder",
-    });
-    setFounderChatDraft("");
-    markAllDirectMessagesRead();
+    void submitFounder1on1Message();
   };
 
   const handleFounderBroadcastSubmit = (e: React.FormEvent) => {
@@ -1863,6 +2556,7 @@ export default function FounderHqPage() {
     });
     setBroadcastTitle("");
     setBroadcastBody("");
+    setShowBroadcastModal(false);
   };
 
   // =========================================================
@@ -1966,8 +2660,8 @@ export default function FounderHqPage() {
           </h1>
           <p className="text-xs text-slate-400">
             Master subscription MRR/ARR, wholesale Vapi · Twilio ·
-            PhoneValidator spread, dedicated Support Ticket Desk, and Direct
-            Member Comms.
+            PhoneValidator spread, dedicated Support Ticket Desk, and 1-on-1
+            iOS Member Messenger.
           </p>
         </div>
 
@@ -2060,7 +2754,7 @@ export default function FounderHqPage() {
       </div>
 
       {/* =========================================================
-          3-TAB FOUNDER COMMAND SWITCHER (SEPARATE TICKETS vs. MESSAGES)
+          3-TAB FOUNDER COMMAND SWITCHER
           ========================================================= */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
         <button
@@ -2092,7 +2786,10 @@ export default function FounderHqPage() {
 
         <button
           type="button"
-          onClick={() => setActiveSectionTab("tickets")}
+          onClick={() => {
+            setActiveSectionTab("tickets");
+            void fetchFounderMessengerCloud();
+          }}
           className={`rounded-2xl p-3.5 border text-left transition-all cursor-pointer flex items-center justify-between ${
             activeSectionTab === "tickets"
               ? "bg-amber-400/12 border-amber-400"
@@ -2114,12 +2811,12 @@ export default function FounderHqPage() {
           </div>
           <span
             className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-extrabold ${
-              openTicketsCount > 0
+              effectiveOpenTicketsCount > 0
                 ? "bg-amber-300 text-[#0B0D10]"
                 : "bg-white/8 text-slate-300"
             }`}
           >
-            {openTicketsCount} open
+            {effectiveOpenTicketsCount} open
           </span>
         </button>
 
@@ -2127,7 +2824,7 @@ export default function FounderHqPage() {
           type="button"
           onClick={() => {
             setActiveSectionTab("messages");
-            if (unreadMessagesCount > 0) markAllDirectMessagesRead();
+            void fetchFounderMessengerCloud();
           }}
           className={`rounded-2xl p-3.5 border text-left transition-all cursor-pointer flex items-center justify-between ${
             activeSectionTab === "messages"
@@ -2144,13 +2841,17 @@ export default function FounderHqPage() {
                 3. Direct Messages &amp; Broadcasts
               </div>
               <div className="text-[11px] text-slate-400">
-                1-on-1 member chat &amp; Bell announcements
+                iOS 1-on-1 member chats &amp; Bell alerts
               </div>
             </div>
           </div>
-          {unreadMessagesCount > 0 && (
+          {totalUnreadThreadsMessages > 0 ? (
             <span className="px-2 py-0.5 rounded-full bg-[#2DD4BF] text-[#0B0D10] font-mono text-[10px] font-extrabold">
-              {unreadMessagesCount} new
+              {totalUnreadThreadsMessages} new
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 rounded-full bg-white/8 font-mono text-[10px] font-bold text-slate-300">
+              {memberThreads.length} members
             </span>
           )}
         </button>
@@ -2172,8 +2873,9 @@ export default function FounderHqPage() {
                 const active = founderTicketFilter === st;
                 const cnt =
                   st === "All"
-                    ? supportTickets.length
-                    : supportTickets.filter((t) => t.status === st).length;
+                    ? effectiveSupportTickets.length
+                    : effectiveSupportTickets.filter((t) => t.status === st)
+                        .length;
                 return (
                   <button
                     key={st}
@@ -2191,9 +2893,24 @@ export default function FounderHqPage() {
               })}
             </div>
 
-            <span className="font-mono text-[11px] text-slate-400">
-              Founder Ticket Controls · 1-Click Status &amp; Official Replies
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-[11px] text-slate-400 hidden sm:inline">
+                Founder Ticket Controls · Live Cloud Sync
+              </span>
+              <button
+                type="button"
+                disabled={isSyncingChat}
+                onClick={() => void fetchFounderMessengerCloud()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#0B0D10] hover:border-amber-400/40 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 text-amber-300 ${
+                    isSyncingChat ? "animate-spin" : ""
+                  }`}
+                />
+                <span>Refresh Tickets</span>
+              </button>
+            </div>
           </div>
 
           {filteredFounderTickets.length === 0 ? (
@@ -2205,7 +2922,10 @@ export default function FounderHqPage() {
               </div>
               <p className="text-xs text-slate-400">
                 Any ticket opened by a member inside{" "}
-                <Link href="/inbox?tab=tickets" className="text-[#2DD4BF] underline">
+                <Link
+                  href="/inbox?tab=tickets"
+                  className="text-[#2DD4BF] underline"
+                >
                   /inbox
                 </Link>{" "}
                 appears right here for you to reply and close.
@@ -2224,7 +2944,8 @@ export default function FounderHqPage() {
                       role="button"
                       tabIndex={0}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") setSelectedFounderTicketId(tkt.id);
+                        if (e.key === "Enter")
+                          setSelectedFounderTicketId(tkt.id);
                       }}
                       className={`rounded-xl p-3.5 border transition-colors cursor-pointer space-y-1.5 ${
                         selected
@@ -2317,6 +3038,16 @@ export default function FounderHqPage() {
 
                       {/* Founder 1-Click Status Actions */}
                       <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            jumpToMemberChat(activeFounderTicket.clientEmail)
+                          }
+                          className="rounded-xl bg-[#0B0D10] hover:bg-white/8 border border-white/12 px-2.5 py-1.5 text-[11px] font-bold text-slate-200 cursor-pointer"
+                        >
+                          Message 1-on-1 →
+                        </button>
+
                         {(() => {
                           const matchedMember = members.find(
                             (m) =>
@@ -2338,13 +3069,14 @@ export default function FounderHqPage() {
                           activeFounderTicket.status !== "Closed" && (
                             <button
                               type="button"
+                              disabled={isUpdatingTicket}
                               onClick={() =>
-                                updateSupportTicketStatus(
+                                void handleFounderTicketStatusChange(
                                   activeFounderTicket.id,
                                   "In Progress"
                                 )
                               }
-                              className="rounded-xl bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 px-3 py-1.5 text-xs font-bold text-[#2DD4BF] cursor-pointer"
+                              className="rounded-xl bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 disabled:opacity-50 px-3 py-1.5 text-xs font-bold text-[#2DD4BF] cursor-pointer"
                             >
                               Mark In Progress
                             </button>
@@ -2353,13 +3085,14 @@ export default function FounderHqPage() {
                         {activeFounderTicket.status !== "Closed" ? (
                           <button
                             type="button"
+                            disabled={isUpdatingTicket}
                             onClick={() =>
-                              updateSupportTicketStatus(
+                              void handleFounderTicketStatusChange(
                                 activeFounderTicket.id,
                                 "Closed"
                               )
                             }
-                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-[#0B0D10] px-3.5 py-1.5 text-xs font-extrabold cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-[#0B0D10] px-3.5 py-1.5 text-xs font-extrabold cursor-pointer"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>Close Ticket</span>
@@ -2367,13 +3100,14 @@ export default function FounderHqPage() {
                         ) : (
                           <button
                             type="button"
+                            disabled={isUpdatingTicket}
                             onClick={() =>
-                              updateSupportTicketStatus(
+                              void handleFounderTicketStatusChange(
                                 activeFounderTicket.id,
                                 "Open"
                               )
                             }
-                            className="inline-flex items-center gap-1 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/40 px-3 py-1.5 text-xs font-bold text-amber-300 cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/40 disabled:opacity-50 px-3 py-1.5 text-xs font-bold text-amber-300 cursor-pointer"
                           >
                             <Clock className="w-3.5 h-3.5" />
                             <span>Reopen Ticket</span>
@@ -2444,7 +3178,7 @@ export default function FounderHqPage() {
                     </div>
 
                     <form
-                      onSubmit={handleFounderTicketReplySubmit}
+                      onSubmit={(e) => void handleFounderTicketReplySubmit(e)}
                       className="flex items-end gap-2"
                     >
                       <textarea
@@ -2456,10 +3190,14 @@ export default function FounderHqPage() {
                       />
                       <button
                         type="submit"
-                        disabled={!founderTicketReply.trim()}
+                        disabled={!founderTicketReply.trim() || isUpdatingTicket}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-40 text-[#0B0D10] font-extrabold text-xs px-4 py-3 cursor-pointer"
                       >
-                        <Send className="w-3.5 h-3.5" />
+                        {isUpdatingTicket ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" />
+                        )}
                         <span>Send Reply</span>
                       </button>
                     </form>
@@ -2472,115 +3210,483 @@ export default function FounderHqPage() {
       )}
 
       {/* =========================================================
-          SECTION TAB 3: SEPARATE DIRECT MESSAGES + FOUNDER BROADCASTS
+          SECTION TAB 3: FULL-WIDTH 2-PANE iOS 1-ON-1 MEMBER MESSENGER
           ========================================================= */}
       {activeSectionTab === "messages" && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Left 7 Cols: Direct Member Messaging Console */}
-          <div className="lg:col-span-7 bg-[#11151A] border border-white/10 rounded-2xl flex flex-col overflow-hidden">
-            <div className="px-5 py-3.5 bg-[#0E1217] border-b border-white/8 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <MessageSquare className="w-4 h-4 text-[#2DD4BF]" />
-                <span className="text-xs font-bold text-white">
-                  Founder Direct Member Chat Stream ({directMessages.length})
-                </span>
+        <div className="space-y-3">
+          {/* Top Messenger Action Bar */}
+          <div className="rounded-2xl border border-white/10 bg-[#11151A] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-[#2DD4BF]/15 border border-[#2DD4BF]/40 flex items-center justify-center text-[#2DD4BF]">
+                <MessageSquare className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-xs font-extrabold text-white flex items-center gap-2">
+                  <span>1-on-1 Member Messenger</span>
+                  <span className="rounded-full bg-emerald-400/15 border border-emerald-400/35 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+                    Isolated Per-Account Threads
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Search any member by business name, account holder, or email
+                  and message them 1-on-1 privately.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isSyncingChat}
+                onClick={() => void fetchFounderMessengerCloud()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#0B0D10] hover:border-[#2DD4BF]/40 px-3 py-2 text-xs font-semibold text-slate-200 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 text-[#2DD4BF] ${
+                    isSyncingChat ? "animate-spin" : ""
+                  }`}
+                />
+                <span>Refresh Chats</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowBroadcastModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-300 hover:bg-amber-200 text-[#0B0D10] px-3.5 py-2 text-xs font-extrabold cursor-pointer shadow-lg shadow-amber-400/10"
+              >
+                <Megaphone className="w-3.5 h-3.5" />
+                <span>Send Broadcast Alert</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Full-Width 2-Pane Split iMessage Shell */}
+          <div className="rounded-3xl border border-white/12 bg-[#11151A] overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[600px] shadow-2xl">
+            {/* LEFT PANE (4 Cols): Searchable Member Directory & Conversations */}
+            <div
+              className={`lg:col-span-4 border-b lg:border-b-0 lg:border-r border-white/10 bg-[#0E1217] flex-col h-[620px] ${
+                mobileChatThreadOpen ? "hidden lg:flex" : "flex"
+              }`}
+            >
+              {/* Search & Filter Header */}
+              <div className="p-3.5 border-b border-white/8 space-y-2.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={memberRosterSearch}
+                    onChange={(e) => setMemberRosterSearch(e.target.value)}
+                    placeholder="Search company, member name, email..."
+                    className="w-full rounded-2xl border border-white/10 bg-[#0B0D10] pl-8 pr-8 py-2 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF]"
+                  />
+                  {memberRosterSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setMemberRosterSearch("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      {
+                        key: "all",
+                        label: `All Members (${memberThreads.length})`,
+                      },
+                      {
+                        key: "active",
+                        label: `Active (${
+                          memberThreads.filter((t) => t.messages.length > 0)
+                            .length
+                        })`,
+                      },
+                      {
+                        key: "unread",
+                        label: `Unread (${
+                          memberThreads.filter((t) => t.unreadCount > 0).length
+                        })`,
+                      },
+                    ] as { key: RosterFilterMode; label: string }[]
+                  ).map((tab) => {
+                    const active = rosterFilterMode === tab.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => setRosterFilterMode(tab.key)}
+                        className={`flex-1 rounded-xl px-2.5 py-1.5 font-mono text-[11px] font-bold transition-colors cursor-pointer ${
+                          active
+                            ? "bg-[#2DD4BF] text-[#0B0D10]"
+                            : "bg-[#0B0D10] border border-white/8 text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Scrollable iOS Contact List */}
+              <div className="flex-1 overflow-y-auto divide-y divide-white/6">
+                {filteredMemberThreads.length === 0 ? (
+                  <div className="p-8 text-center space-y-2">
+                    <Users className="w-6 h-6 text-slate-500 mx-auto" />
+                    <div className="text-xs font-bold text-white">
+                      No matching members found
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Try clearing your search or switching back to All Members.
+                    </p>
+                  </div>
+                ) : (
+                  filteredMemberThreads.map((thread) => {
+                    const isSelected = activeChatThread?.email === thread.email;
+                    const plan = PLAN_CONFIG[thread.tier];
+                    const lastMsg = thread.lastMessage;
+
+                    return (
+                      <button
+                        key={thread.email}
+                        type="button"
+                        onClick={() => handleSelectMemberChat(thread.email)}
+                        className={`w-full px-3.5 py-3 text-left flex items-start gap-3 transition-colors cursor-pointer ${
+                          isSelected
+                            ? "bg-[#2DD4BF]/14 border-l-2 border-l-[#2DD4BF]"
+                            : "hover:bg-white/4"
+                        }`}
+                      >
+                        <div className="relative">
+                          <MemberBusinessAvatar
+                            avatarUrl={thread.avatarUrl}
+                            company={thread.companyName}
+                            fullName={thread.fullName}
+                            email={thread.email}
+                            sizeClass="w-11 h-11 text-xs"
+                          />
+                          {thread.unreadCount > 0 && (
+                            <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-[#2DD4BF] text-[#0B0D10] font-mono text-[10px] font-extrabold flex items-center justify-center shadow">
+                              {thread.unreadCount}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold text-white truncate">
+                              {thread.companyName}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-500 shrink-0">
+                              {lastMsg
+                                ? lastMsg.createdAt.replace("Today · ", "")
+                                : "New"}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 text-[11px] text-slate-300 truncate">
+                            <span className="font-semibold truncate">
+                              {thread.fullName}
+                            </span>
+                            <span className="text-slate-600">·</span>
+                            <span
+                              className={`rounded px-1.5 py-0.2 font-mono text-[9px] font-bold ${plan.badgeClass}`}
+                            >
+                              {thread.tier === "free"
+                                ? "Free"
+                                : thread.tier.toUpperCase()}
+                            </span>
+                          </div>
+
+                          <p
+                            className={`text-[11px] truncate ${
+                              thread.unreadCount > 0
+                                ? "text-white font-semibold"
+                                : "text-slate-400"
+                            }`}
+                          >
+                            {lastMsg
+                              ? `${
+                                  lastMsg.senderRole === "founder" ? "You: " : ""
+                                }${lastMsg.body}`
+                              : `Start 1-on-1 chat with ${thread.fullName}`}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* RIGHT PANE (8 Cols): Isolated 1-on-1 iOS Bubble Thread */}
+            <div
+              className={`lg:col-span-8 flex-col h-[620px] bg-[#0B0D10] ${
+                mobileChatThreadOpen ? "flex" : "hidden lg:flex"
+              }`}
+            >
+              {activeChatThread ? (
+                <>
+                  {/* Sticky iOS Contact Header */}
+                  <div className="px-4 sm:px-5 py-3.5 bg-[#11151A]/95 backdrop-blur-md border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setMobileChatThreadOpen(false)}
+                        className="lg:hidden p-1.5 rounded-xl bg-[#0B0D10] border border-white/10 text-slate-300 cursor-pointer"
+                      >
+                        <ArrowLeft className="w-4 h-4" />
+                      </button>
+
+                      <MemberBusinessAvatar
+                        avatarUrl={activeChatThread.avatarUrl}
+                        company={activeChatThread.companyName}
+                        fullName={activeChatThread.fullName}
+                        email={activeChatThread.email}
+                        sizeClass="w-10 h-10 text-xs"
+                      />
+
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-extrabold text-white truncate">
+                            {activeChatThread.companyName}
+                          </h3>
+                          <span
+                            className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-bold ${
+                              PLAN_CONFIG[activeChatThread.tier].badgeClass
+                            }`}
+                          >
+                            {PLAN_CONFIG[activeChatThread.tier].shortLabel}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          Account Holder:{" "}
+                          <strong className="text-slate-200">
+                            {activeChatThread.fullName}
+                          </strong>{" "}
+                          ·{" "}
+                          <span className="font-mono text-slate-400">
+                            {activeChatThread.email}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {(() => {
+                        const memberTicketCount =
+                          effectiveSupportTickets.filter(
+                            (t) =>
+                              t.clientEmail.trim().toLowerCase() ===
+                              activeChatThread.email
+                          ).length;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const firstTkt = effectiveSupportTickets.find(
+                                (t) =>
+                                  t.clientEmail.trim().toLowerCase() ===
+                                  activeChatThread.email
+                              );
+                              if (firstTkt) {
+                                setFounderTicketFilter("All");
+                                setSelectedFounderTicketId(firstTkt.id);
+                              }
+                              setActiveSectionTab("tickets");
+                            }}
+                            className="rounded-xl border border-white/12 bg-[#0B0D10] hover:border-amber-400/40 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 cursor-pointer"
+                          >
+                            Tickets ({memberTicketCount})
+                          </button>
+                        );
+                      })()}
+
+                      {(() => {
+                        const matchedTelemetry = members.find(
+                          (m) =>
+                            m.email.trim().toLowerCase() ===
+                            activeChatThread.email
+                        );
+                        return matchedTelemetry ? (
+                          <button
+                            type="button"
+                            onClick={() => openMemberDrawer(matchedTelemetry)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-[#2DD4BF]/35 bg-[#2DD4BF]/12 hover:bg-[#2DD4BF]/20 px-2.5 py-1.5 text-[11px] font-bold text-[#2DD4BF] cursor-pointer"
+                          >
+                            <span>God-Mode</span>
+                            <ArrowUpRight className="w-3 h-3" />
+                          </button>
+                        ) : null;
+                      })()}
+                    </div>
+                  </div>
+
+                  {/* Scrollable iMessage Bubble Stream */}
+                  <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-3">
+                    {activeChatThread.messages.length === 0 ? (
+                      <div className="h-full flex flex-col items-center justify-center text-center max-w-sm mx-auto space-y-3 py-10">
+                        <MemberBusinessAvatar
+                          avatarUrl={activeChatThread.avatarUrl}
+                          company={activeChatThread.companyName}
+                          fullName={activeChatThread.fullName}
+                          email={activeChatThread.email}
+                          sizeClass="w-16 h-16 text-base"
+                        />
+                        <div className="space-y-1">
+                          <div className="text-sm font-extrabold text-white">
+                            {activeChatThread.companyName}
+                          </div>
+                          <div className="text-xs text-slate-300">
+                            {activeChatThread.fullName} ·{" "}
+                            <span className="font-mono text-slate-400">
+                              {activeChatThread.email}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 pt-1">
+                            No messages in this 1-on-1 conversation yet. Send a
+                            direct message below and it will land straight in{" "}
+                            {activeChatThread.fullName}&apos;s /inbox.
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      activeChatThread.messages.map((msg) => {
+                        const isFromFounder = msg.senderRole === "founder";
+                        return (
+                          <div
+                            key={msg.id}
+                            className={`flex items-end gap-2.5 ${
+                              isFromFounder ? "justify-end" : "justify-start"
+                            }`}
+                          >
+                            {!isFromFounder && (
+                              <MemberBusinessAvatar
+                                avatarUrl={activeChatThread.avatarUrl}
+                                company={activeChatThread.companyName}
+                                fullName={activeChatThread.fullName}
+                                email={activeChatThread.email}
+                                sizeClass="w-7 h-7 text-[10px]"
+                              />
+                            )}
+
+                            <div
+                              className={`max-w-[78%] sm:max-w-md flex flex-col ${
+                                isFromFounder ? "items-end" : "items-start"
+                              }`}
+                            >
+                              <div
+                                className={`px-4 py-2.5 text-xs leading-relaxed whitespace-pre-line shadow-sm ${
+                                  isFromFounder
+                                    ? "rounded-2xl rounded-br-sm bg-gradient-to-br from-[#2DD4BF] to-emerald-400 text-[#071312] font-semibold"
+                                    : "rounded-2xl rounded-bl-sm bg-[#1A2029] border border-white/10 text-slate-100"
+                                }`}
+                              >
+                                {msg.body}
+                              </div>
+
+                              <div className="flex items-center gap-1 mt-1 px-1 font-mono text-[10px] text-slate-500">
+                                <span>{msg.createdAt}</span>
+                                {isFromFounder && (
+                                  <CheckCheck className="w-3 h-3 text-[#2DD4BF]" />
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                    <div ref={chatScrollEndRef} />
+                  </div>
+
+                  {/* Quick Replies Bar + iOS Pill Composer */}
+                  <div className="bg-[#11151A] border-t border-white/10 p-3 space-y-2">
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                      {FOUNDER_QUICK_REPLIES.map((tpl) => (
+                        <button
+                          key={tpl}
+                          type="button"
+                          onClick={() => setFounderChatDraft(tpl)}
+                          className="px-2.5 py-1 rounded-full bg-[#0B0D10] hover:bg-white/8 border border-white/10 text-[10px] text-slate-300 whitespace-nowrap cursor-pointer"
+                        >
+                          {tpl.slice(0, 46)}...
+                        </button>
+                      ))}
+                    </div>
+
+                    <form
+                      onSubmit={handleFounderSendDirectMessage}
+                      className="flex items-end gap-2"
+                    >
+                      <textarea
+                        rows={2}
+                        value={founderChatDraft}
+                        onChange={(e) => setFounderChatDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey) {
+                            e.preventDefault();
+                            void submitFounder1on1Message();
+                          }
+                        }}
+                        placeholder={`Message ${activeChatThread.fullName} (${activeChatThread.companyName})...`}
+                        className="flex-1 bg-[#0B0D10] border border-white/12 rounded-2xl px-4 py-2.5 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#2DD4BF] resize-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!founderChatDraft.trim() || isSendingChat}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-40 text-[#0B0D10] font-extrabold text-xs px-4 py-3 cursor-pointer shrink-0"
+                      >
+                        {isSendingChat ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Send className="w-4 h-4" />
+                        )}
+                        <span>Send</span>
+                      </button>
+                    </form>
+                  </div>
+                </>
+              ) : (
+                <div className="flex-1 flex items-center justify-center p-8 text-center text-xs text-slate-400">
+                  Select a member from the left directory to start a 1-on-1
+                  conversation.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================
+          SLIDE-OVER FOUNDER BROADCAST MEGAPHONE MODAL
+          ========================================================= */}
+      {showBroadcastModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-3xl border border-amber-400/40 bg-[#11151A] p-6 space-y-4 shadow-2xl text-xs">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                  <Megaphone className="w-3.5 h-3.5" />
+                  <span>Platform Notification Bell Megaphone</span>
+                </div>
+                <h3 className="text-lg font-extrabold text-white">
+                  Send Founder Broadcast Alert
+                </h3>
+                <p className="text-slate-400 leading-relaxed">
+                  Pushes an official announcement to every member&apos;s top-bar
+                  Notification Bell without mixing into your 1-on-1 chats.
+                </p>
               </div>
               <button
                 type="button"
-                onClick={markAllDirectMessagesRead}
-                className="text-[11px] font-semibold text-[#2DD4BF] hover:underline cursor-pointer"
+                onClick={() => setShowBroadcastModal(false)}
+                className="p-2 rounded-xl bg-[#0B0D10] border border-white/10 text-slate-400 hover:text-white cursor-pointer"
               >
-                Mark all read ✓
+                <X className="w-4 h-4" />
               </button>
-            </div>
-
-            <div className="p-5 space-y-3 max-h-96 overflow-y-auto bg-[#0B0D10]/55">
-              {directMessages.map((msg) => {
-                const isFromFounder = msg.senderRole === "founder";
-                return (
-                  <div
-                    key={msg.id}
-                    className={`flex flex-col ${
-                      isFromFounder ? "items-end" : "items-start"
-                    }`}
-                  >
-                    <div
-                      className={`max-w-lg rounded-2xl px-4 py-3 text-xs space-y-1 border ${
-                        isFromFounder
-                          ? "bg-[#101C1F] border-[#2DD4BF]/40 text-white"
-                          : "bg-[#171C23] border-white/12 text-slate-100"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-4 font-mono text-[10px]">
-                        <span
-                          className={
-                            isFromFounder
-                              ? "text-[#2DD4BF] font-bold"
-                              : "text-amber-300 font-bold"
-                          }
-                        >
-                          {msg.senderName} ({msg.workspaceName})
-                        </span>
-                        <span className="text-slate-500">{msg.createdAt}</span>
-                      </div>
-                      <p className="leading-relaxed whitespace-pre-line">
-                        {msg.body}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="px-4 py-2 bg-[#0E1217] border-t border-white/8 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-              {FOUNDER_QUICK_REPLIES.map((tpl) => (
-                <button
-                  key={tpl}
-                  type="button"
-                  onClick={() => setFounderChatDraft(tpl)}
-                  className="px-2.5 py-1 rounded-lg bg-[#11151A] hover:bg-white/8 border border-white/10 text-[10px] text-slate-300 whitespace-nowrap cursor-pointer"
-                >
-                  {tpl.slice(0, 44)}...
-                </button>
-              ))}
-            </div>
-
-            <form
-              onSubmit={handleFounderSendDirectMessage}
-              className="p-4 border-t border-white/8 flex items-end gap-2"
-            >
-              <textarea
-                rows={2}
-                value={founderChatDraft}
-                onChange={(e) => setFounderChatDraft(e.target.value)}
-                placeholder="Reply directly as Arnold · Founder (Voicel / Sivectra)..."
-                className="flex-1 bg-[#0B0D10] border border-white/12 rounded-xl p-3 text-xs text-white outline-none focus:border-[#2DD4BF] resize-none"
-              />
-              <button
-                type="submit"
-                disabled={!founderChatDraft.trim()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-40 text-[#0B0D10] font-extrabold text-xs px-4 py-3 cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Send</span>
-              </button>
-            </form>
-          </div>
-
-          {/* Right 5 Cols: 1-Click Founder Notification Bell Broadcast Megaphone */}
-          <div className="lg:col-span-5 bg-[#11151A] border border-amber-400/35 rounded-2xl p-5 space-y-4 text-xs">
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                <Megaphone className="w-3.5 h-3.5" />
-                <span>Platform Notification Bell Megaphone</span>
-              </div>
-              <h3 className="text-base font-bold text-white">
-                Send Founder Broadcast Alert
-              </h3>
-              <p className="text-slate-400 leading-relaxed">
-                Push an official announcement, Founding 25 spot update, or new
-                feature drop directly into the top-bar Notification Bell.
-              </p>
             </div>
 
             <form onSubmit={handleFounderBroadcastSubmit} className="space-y-3">
@@ -2623,13 +3729,22 @@ export default function FounderHqPage() {
                 />
               </div>
 
-              <button
-                type="submit"
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-300 hover:bg-amber-200 text-[#0B0D10] font-extrabold py-2.5 cursor-pointer"
-              >
-                <Megaphone className="w-4 h-4" />
-                <span>Push Founder Broadcast to Notification Bell</span>
-              </button>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBroadcastModal(false)}
+                  className="rounded-xl border border-white/12 bg-[#0B0D10] px-4 py-2.5 font-semibold text-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-2 rounded-xl bg-amber-300 hover:bg-amber-200 text-[#0B0D10] font-extrabold px-5 py-2.5 cursor-pointer"
+                >
+                  <Megaphone className="w-4 h-4" />
+                  <span>Push Broadcast to All Members</span>
+                </button>
+              </div>
             </form>
           </div>
         </div>
@@ -3406,6 +4521,9 @@ export default function FounderHqPage() {
                       ? ((w.liveConnects / w.outboundDials) * 100).toFixed(1)
                       : "0.0";
                   const isGrantBusy = busyAction === `grant-${member.id}`;
+                  const dirMatch = cloudDirectory.find(
+                    (d) => d.email === member.email.toLowerCase()
+                  );
 
                   return (
                     <div
@@ -3423,18 +4541,17 @@ export default function FounderHqPage() {
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-start gap-3 min-w-0">
-                          <div className="w-10 h-10 rounded-xl bg-[#0B0D10] border border-white/12 flex items-center justify-center font-mono text-xs font-extrabold text-[#2DD4BF] shrink-0 uppercase">
-                            {member.name
-                              .trim()
-                              .split(" ")
-                              .map((n) => n[0])
-                              .join("")
-                              .slice(0, 2) || "VC"}
-                          </div>
+                          <MemberBusinessAvatar
+                            avatarUrl={dirMatch?.avatarUrl}
+                            company={dirMatch?.companyName || member.company}
+                            fullName={member.name}
+                            email={member.email}
+                            sizeClass="w-10 h-10 text-xs"
+                          />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <h3 className="text-sm font-extrabold text-white truncate">
-                                {member.company}
+                                {dirMatch?.companyName || member.company}
                               </h3>
                               <span
                                 className={`rounded-lg px-2 py-0.5 font-mono text-[10px] font-bold ${plan.badgeClass}`}
@@ -3671,6 +4788,20 @@ export default function FounderHqPage() {
                         </div>
 
                         <div className="flex items-center gap-1.5">
+                          {!FOUNDER_EMAIL_SET.has(
+                            member.email.trim().toLowerCase()
+                          ) && (
+                            <button
+                              type="button"
+                              onClick={() => jumpToMemberChat(member.email)}
+                              title="Open 1-on-1 chat with this member"
+                              className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-[#0B0D10] hover:border-[#2DD4BF]/40 px-2.5 py-1.5 text-[11px] font-bold text-slate-200 cursor-pointer"
+                            >
+                              <MessageSquare className="w-3 h-3 text-[#2DD4BF]" />
+                              <span>Chat</span>
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             disabled={isGrantBusy}
