@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 export const dynamic = "force-dynamic";
 
+const PAGE_SIZE = 1000;
 const DELETE_CHUNK_SIZE = 50;
 const UPSERT_CHUNK_SIZE = 200;
 
@@ -239,6 +240,7 @@ function mapDbRowToUiProspect(
 // GET /api/prospects?workspaceId=<uuid>
 // Returns prospects + touchpoints + noteHistory + signed file vault URLs
 // Strictly isolated by owner_id = userId
+// Paginates in 1,000-row .range() chunks so 1,000+ leads never get truncated
 // ----------------------------------------------------------------------------
 export async function GET(req: NextRequest) {
   const { db, userId, error } = await resolveAuthenticatedClient(req);
@@ -250,57 +252,77 @@ export async function GET(req: NextRequest) {
   }
 
   const workspaceId = req.nextUrl.searchParams.get("workspaceId") || "";
+  const filterByWorkspace = Boolean(workspaceId && isUuid(workspaceId));
 
-  let query = db
-    .from("cell_prospects")
-    .select("*")
-    .eq("owner_id", userId)
-    .order("created_at", { ascending: false })
-    .limit(2000);
+  const prospectRows: Array<Record<string, unknown>> = [];
+  let from = 0;
 
-  if (workspaceId && isUuid(workspaceId)) {
-    query = query.eq("workspace_id", workspaceId);
+  while (true) {
+    let query = db
+      .from("cell_prospects")
+      .select("*")
+      .eq("owner_id", userId)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (filterByWorkspace) {
+      query = query.eq("workspace_id", workspaceId);
+    }
+
+    const { data: rows, error: rowsErr } = await query;
+    if (rowsErr) {
+      return NextResponse.json(
+        { ok: false, error: rowsErr.message },
+        { status: 500 }
+      );
+    }
+
+    const batch = (rows || []) as Array<Record<string, unknown>>;
+    prospectRows.push(...batch);
+
+    if (batch.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
   }
 
-  const { data: rows, error: rowsErr } = await query;
-  if (rowsErr) {
-    return NextResponse.json(
-      { ok: false, error: rowsErr.message },
-      { status: 500 }
-    );
-  }
-
-  const prospectRows = rows || [];
   if (prospectRows.length === 0) {
     return NextResponse.json({ ok: true, prospects: [] });
   }
 
   // Query notes & files directly by owner_id (and workspace_id if provided)
-  // so large accounts (200+ leads) never overflow PostgREST URL limits.
-  let notesQuery = db
-    .from("cell_prospect_notes")
-    .select("*")
-    .eq("owner_id", userId)
-    .order("created_at", { ascending: false });
+  // in 1,000-row pages so large accounts never hit URL or 1,000-row caps.
+  async function fetchAllChildRows(tableName: string) {
+    const collected: Array<Record<string, unknown>> = [];
+    let offset = 0;
+    while (true) {
+      let q = db!
+        .from(tableName)
+        .select("*")
+        .eq("owner_id", userId!)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(offset, offset + PAGE_SIZE - 1);
 
-  let filesQuery = db
-    .from("cell_prospect_files")
-    .select("*")
-    .eq("owner_id", userId)
-    .order("created_at", { ascending: false });
+      if (filterByWorkspace) {
+        q = q.eq("workspace_id", workspaceId);
+      }
 
-  if (workspaceId && isUuid(workspaceId)) {
-    notesQuery = notesQuery.eq("workspace_id", workspaceId);
-    filesQuery = filesQuery.eq("workspace_id", workspaceId);
+      const { data } = await q;
+      const batch = (data || []) as Array<Record<string, unknown>>;
+      collected.push(...batch);
+      if (batch.length < PAGE_SIZE) break;
+      offset += PAGE_SIZE;
+    }
+    return collected;
   }
 
-  const [{ data: noteRows }, { data: fileRows }] = await Promise.all([
-    notesQuery,
-    filesQuery,
+  const [noteRows, fileRows] = await Promise.all([
+    fetchAllChildRows("cell_prospect_notes"),
+    fetchAllChildRows("cell_prospect_files"),
   ]);
 
   const refreshedFiles: Array<Record<string, unknown>> = [];
-  for (const f of fileRows || []) {
+  for (const f of fileRows) {
     let signedUrl = String(f.public_or_signed_url || "");
     if (f.storage_path) {
       const { data: signed } = await db.storage
@@ -317,7 +339,7 @@ export async function GET(req: NextRequest) {
   }
 
   const notesByProspect = new Map<string, Array<Record<string, unknown>>>();
-  for (const n of noteRows || []) {
+  for (const n of noteRows) {
     const pid = String(n.prospect_id);
     const list = notesByProspect.get(pid) || [];
     list.push(n);
@@ -715,20 +737,28 @@ export async function DELETE(req: NextRequest) {
   const resolvedUuidSet = new Set<string>();
 
   if (deleteAllWorkspaceId) {
-    const { data: wsRows, error: wsErr } = await db
-      .from("cell_prospects")
-      .select("id")
-      .eq("owner_id", userId)
-      .eq("workspace_id", deleteAllWorkspaceId);
+    let from = 0;
+    while (true) {
+      const { data: wsRows, error: wsErr } = await db
+        .from("cell_prospects")
+        .select("id")
+        .eq("owner_id", userId)
+        .eq("workspace_id", deleteAllWorkspaceId)
+        .order("id", { ascending: true })
+        .range(from, from + PAGE_SIZE - 1);
 
-    if (wsErr) {
-      return NextResponse.json(
-        { ok: false, error: wsErr.message },
-        { status: 500 }
-      );
-    }
-    for (const r of wsRows || []) {
-      if (r.id) resolvedUuidSet.add(String(r.id));
+      if (wsErr) {
+        return NextResponse.json(
+          { ok: false, error: wsErr.message },
+          { status: 500 }
+        );
+      }
+      const batch = wsRows || [];
+      for (const r of batch) {
+        if (r.id) resolvedUuidSet.add(String(r.id));
+      }
+      if (batch.length < PAGE_SIZE) break;
+      from += PAGE_SIZE;
     }
   } else {
     const uuidInputs = rawTokens.filter(isUuid);

@@ -4,6 +4,8 @@ import { escapeTelegramHtml, notifyUserTelegram } from "@/lib/telegram";
 
 export const dynamic = "force-dynamic";
 
+const PAGE_SIZE = 1000;
+
 export interface IncomingSocials {
   instagram?: string;
   facebook?: string;
@@ -496,21 +498,25 @@ async function loadCachedCarriers(
   if (unique.length === 0) return hits;
 
   try {
-    const res = await client
-      .from("phone_lookup_cache")
-      .select("*")
-      .in("phone_e164", unique.slice(0, 300));
+    const CHUNK = 150;
+    for (let i = 0; i < unique.length; i += CHUNK) {
+      const slice = unique.slice(i, i + CHUNK);
+      const res = await client
+        .from("phone_lookup_cache")
+        .select("*")
+        .in("phone_e164", slice);
 
-    if (!res.error && Array.isArray(res.data)) {
-      const rows = res.data as DbRow[];
-      for (const row of rows) {
-        const key = String(row.phone_e164 ?? row.phone ?? "").trim();
-        const lineType = String(
-          row.line_type ?? row.phone_line_type ?? "unverified"
-        ).toLowerCase();
-        const carrier = String(row.carrier ?? row.phone_carrier ?? "").trim();
-        if (key && lineType && lineType !== "unverified") {
-          hits[key] = { lineType, carrier };
+      if (!res.error && Array.isArray(res.data)) {
+        const rows = res.data as DbRow[];
+        for (const row of rows) {
+          const key = String(row.phone_e164 ?? row.phone ?? "").trim();
+          const lineType = String(
+            row.line_type ?? row.phone_line_type ?? "unverified"
+          ).toLowerCase();
+          const carrier = String(row.carrier ?? row.phone_carrier ?? "").trim();
+          if (key && lineType && lineType !== "unverified") {
+            hits[key] = { lineType, carrier };
+          }
         }
       }
     }
@@ -920,17 +926,51 @@ export async function POST(req: NextRequest) {
     }
 
     const targetTable = await detectProspectsTable(dbClient);
-    const existingRes = await dbClient
+
+    // 1) Inspect 1 row to detect full table schema for knownColumns
+    const sampleRes = await dbClient
       .from(targetTable)
       .select("*")
-      .eq("workspace_id", workspaceId);
+      .eq("workspace_id", workspaceId)
+      .limit(1);
 
-    const existingRows = Array.isArray(existingRes.data)
-      ? (existingRes.data as DbRow[])
+    const sampleRows = Array.isArray(sampleRes.data)
+      ? (sampleRes.data as DbRow[])
       : [];
-
     const knownColumns =
-      existingRows.length > 0 ? new Set(Object.keys(existingRows[0])) : null;
+      sampleRows.length > 0 ? new Set(Object.keys(sampleRows[0])) : null;
+
+    // 2) Paginate all existing rows in 1,000-row chunks so deduplication &
+    //    cross-platform enrichment work across all 1,436 -> 40,000+ leads
+    const dedupCols = [
+      "id",
+      "phone",
+      "email",
+      "website",
+      "socials",
+      "channel_lists",
+    ].filter((col) => !knownColumns || knownColumns.has(col));
+
+    const selectClause =
+      knownColumns && dedupCols.length > 0 ? dedupCols.join(",") : "*";
+
+    const existingRows: DbRow[] = [];
+    let existingOffset = 0;
+
+    while (true) {
+      const pageRes = await dbClient
+        .from(targetTable)
+        .select(selectClause)
+        .eq("workspace_id", workspaceId)
+        .order("id", { ascending: true })
+        .range(existingOffset, existingOffset + PAGE_SIZE - 1);
+
+      if (pageRes.error || !Array.isArray(pageRes.data)) break;
+      const batch = pageRes.data as unknown as DbRow[];
+      existingRows.push(...batch);
+      if (batch.length < PAGE_SIZE) break;
+      existingOffset += PAGE_SIZE;
+    }
 
     const existingByPhone: Record<string, DbRow> = {};
     const existingByEmail: Record<string, DbRow> = {};
