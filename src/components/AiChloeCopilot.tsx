@@ -19,24 +19,24 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
+  Square,
   Trash2,
   X,
   Zap,
 } from "lucide-react";
 import {
   useVoicel,
+  DEFAULT_NUCLEUS_PLAYBOOKS,
+  DEFAULT_SCRAPE_LISTS,
+  type CustomScrapeList,
+  type NucleusPlaybookItem,
   type SupportTicketCategory,
   type SupportTicketPriority,
 } from "@/context/VoicelContext";
-import type { OfferNucleus, Prospect } from "@/lib/types";
+import type { OfferNucleus } from "@/lib/types";
 
 type ChloePanelTab = "chat" | "builder" | "queue";
-type BuilderPlaybookKey =
-  | "keep_current"
-  | "agency_4k"
-  | "medspa_1500"
-  | "roofing_1500"
-  | "client_dfy";
+type ChloeVerifyPreset = "50" | "100" | "250" | "500" | "all" | "custom";
 
 interface ChloeApiPlan {
   ok: boolean;
@@ -151,38 +151,6 @@ function nowTimeLabel(): string {
   });
 }
 
-function readSupabaseTokenFromStorage(): string {
-  if (typeof window === "undefined") return "";
-  try {
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const key = window.localStorage.key(i) || "";
-      if (
-        (key.startsWith("sb-") && key.includes("auth-token")) ||
-        key.includes("supabase.auth.token")
-      ) {
-        const raw = window.localStorage.getItem(key);
-        if (!raw) continue;
-        if (/^eyJ[A-Za-z0-9_-]+\./.test(raw)) return raw;
-        const parsed = JSON.parse(raw) as {
-          access_token?: string;
-          currentSession?: { access_token?: string };
-          session?: { access_token?: string };
-        };
-        if (parsed?.access_token) return parsed.access_token;
-        if (parsed?.currentSession?.access_token) {
-          return parsed.currentSession.access_token;
-        }
-        if (parsed?.session?.access_token) {
-          return parsed.session.access_token;
-        }
-      }
-    }
-  } catch {
-    // Ignore storage parse errors
-  }
-  return "";
-}
-
 const QUICK_POWER_PROMPTS: { label: string; command: string }[] = [
   {
     label: "$4k Agency Full Chain (Now)",
@@ -190,126 +158,21 @@ const QUICK_POWER_PROMPTS: { label: string; command: string }[] = [
       "Create the $4k Founding Agency offer in Nucleus, scrape 200 marketing agencies in Las Vegas and push into my account, clean duplicates, and verify 50 numbers for SMS.",
   },
   {
+    label: "🌐 No-Website Contractors Chain",
+    command:
+      "Load the No-Website Local Businesses offer in Nucleus, scrape 200 roofing and plumbing contractors in Houston into my account, clean duplicates, and verify 100 numbers for SMS.",
+  },
+  {
     label: "$1.5k MedSpa + 7AM Schedule",
     command:
       "Create the $1.5k Med Spa offer in Nucleus, scrape 200 medical spas in Miami, remove duplicates, and verify 50 SMS numbers tomorrow at 7:00 AM.",
   },
   {
-    label: "New Client Cell Auto-Onboard",
+    label: "Dedupe + Verify All SMS Now",
     command:
-      "Create new client Apex Roofing, build their Roofing Offer Nucleus, scrape 200 roofing leads in Dallas into their cell, dedupe, and verify 50 numbers.",
-  },
-  {
-    label: "Dedupe + Verify 50 SMS Now",
-    command:
-      "Scan and clean all duplicates in my current cell right now, then verify 50 numbers for SMS capabilities.",
+      "Scan and clean all duplicates in my current cell right now, then verify 250 numbers for SMS capabilities.",
   },
 ];
-
-const BUILDER_PLAYBOOKS: Record<
-  Exclude<BuilderPlaybookKey, "keep_current">,
-  { label: string; nucleus: OfferNucleus; queries: string[] }
-> = {
-  agency_4k: {
-    label: "House · $4k Founding Agency",
-    queries: [
-      "marketing agency",
-      "advertising agency",
-      "web design agency",
-      "seo agency",
-    ],
-    nucleus: {
-      businessName: "Voicel by Sivectra",
-      niche: "Agency Client Retention & <15s AI Speed-to-Lead",
-      icpSummary:
-        "Marketing, paid ads, web design, and lead-gen agencies running client campaigns",
-      coreOffer:
-        "install 1-click isolated client cells where AI Zoe calls your clients' inbound ad leads in under 15 seconds to book their calendar",
-      painPointSolved:
-        "clients waiting hours to call paid leads and blaming your agency's ads",
-      proofPoint:
-        "3.4x more booked client appointments + Founding Agency lifetime spots open before Dec 31 (zero $1,997/mo software bill)",
-      bookingLink: "https://voicel.xyz/founding",
-      ctaQuestion:
-        "Want me to trigger a 12-second live AI Zoe test call to your cell right now?",
-      brandTone: "Casual Peer",
-    },
-  },
-  medspa_1500: {
-    label: "House · $1.5k Med Spa & Dental",
-    queries: [
-      "medical spa",
-      "cosmetic dentist",
-      "dental implants",
-      "laser skin clinic",
-    ],
-    nucleus: {
-      businessName: "Voicel",
-      niche: "24/7 Patient Speed-to-Lead & Consult Booking",
-      icpSummary:
-        "Established medical spas, aesthetics clinics, and cosmetic dentists (20–250 Google reviews)",
-      coreOffer:
-        "have AI Zoe call every website and ad patient inquiry in under 15 seconds 24/7 to qualify and book consultations",
-      painPointSolved:
-        "losing half your high-ticket after-hours and weekend patient leads to slow callbacks",
-      proofPoint:
-        "391% higher inquiry-to-consult lift + $1,500 one-time Founding bundle (new site + 3 AI video ads + $0/mo OS)",
-      bookingLink: "https://voicel.xyz/founding",
-      ctaQuestion:
-        "Open to hearing a 12-second live AI Zoe test call on your cell?",
-      brandTone: "Casual Peer",
-    },
-  },
-  roofing_1500: {
-    label: "House · $1.5k Roofing & Contractors",
-    queries: [
-      "roofing contractor",
-      "kitchen remodeler",
-      "hvac contractor",
-      "water damage restoration",
-    ],
-    nucleus: {
-      businessName: "Voicel",
-      niche: "24/7 Homeowner Speed-to-Lead & Estimate Booking",
-      icpSummary:
-        "Established roofing, remodeling, HVAC, and restoration operators (20–250 Google reviews)",
-      coreOffer:
-        "have AI Zoe call every homeowner web form and missed call in under 15 seconds 24/7 to qualify and book estimates",
-      painPointSolved:
-        "missing paid homeowner inquiries after 5 PM or while crews are out on jobs",
-      proofPoint:
-        "3.4x more booked estimates + $1,500 one-time Founding bundle before Dec 31 (speed-to-lead website + 3 AI video ads)",
-      bookingLink: "https://voicel.xyz/founding",
-      ctaQuestion:
-        "Want me to fire a 12-second live AI Zoe test call to your cell right now?",
-      brandTone: "Casual Peer",
-    },
-  },
-  client_dfy: {
-    label: "Agency Client · DFY Local Fulfillment",
-    queries: [
-      "property management company",
-      "commercial real estate",
-      "insurance agency",
-      "hoa management",
-    ],
-    nucleus: {
-      businessName: "Client Growth Cell",
-      niche: "Local Inspections & Priority Consultations",
-      icpSummary: "Local homeowners, patients & property decision-makers",
-      coreOffer:
-        "schedule a priority consultation slot with same-week availability",
-      painPointSolved:
-        "waiting days for callbacks while high-intent inquiries go cold",
-      proofPoint:
-        "4.9-star local reputation with verified Google reviews and fast response",
-      bookingLink: "https://cal.com/voicel/client",
-      ctaQuestion:
-        "Does tomorrow morning or afternoon work better for a quick 10-minute slot?",
-      brandTone: "Casual Peer",
-    },
-  },
-};
 
 export default function AiChloeCopilot() {
   const router = useRouter();
@@ -319,12 +182,19 @@ export default function AiChloeCopilot() {
     activeCell,
     prospects,
     availableLists,
+    unverifiedWithPhoneCount,
+    autoDeleteNoPhoneOnImport,
+    purgeNoPhoneLeads,
+    refreshCloudWorkspace,
     switchCell,
     updateCellNucleus,
     createClientCell,
     duplicateScanPreview,
     scanAndCleanDuplicates,
     verifyProspectsBatch,
+    isVerifyingBatch,
+    batchVerifyProgress,
+    cancelBatchVerification,
     scrapePlanner,
     updateScrapePlanner,
     createSupportTicket,
@@ -336,6 +206,21 @@ export default function AiChloeCopilot() {
     showToast,
   } = voicelCtx;
 
+  const syncedPlaybooks: NucleusPlaybookItem[] =
+    voicelCtx.nucleusPlaybooks && voicelCtx.nucleusPlaybooks.length > 0
+      ? voicelCtx.nucleusPlaybooks
+      : DEFAULT_NUCLEUS_PLAYBOOKS;
+
+  const syncedScrapeLists: CustomScrapeList[] =
+    voicelCtx.scrapeLists && voicelCtx.scrapeLists.length > 0
+      ? voicelCtx.scrapeLists
+      : DEFAULT_SCRAPE_LISTS;
+
+  const activeOrderedScrapeList: CustomScrapeList =
+    voicelCtx.activeScrapeList ||
+    syncedScrapeLists[0] ||
+    DEFAULT_SCRAPE_LISTS[0];
+
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimizedBadge, setIsMinimizedBadge] = useState(false);
   const [tab, setTab] = useState<ChloePanelTab>("chat");
@@ -343,9 +228,9 @@ export default function AiChloeCopilot() {
   // Chat state
   const [inputDraft, setInputDraft] = useState("");
   const [isThinking, setIsThinking] = useState(false);
-  const [extensionAckIds, setExtensionAckIds] = useState<Record<string, boolean>>(
-    {}
-  );
+  const [extensionAckIds, setExtensionAckIds] = useState<
+    Record<string, boolean>
+  >({});
   const extensionAckRef = useRef<Set<string>>(new Set());
   const pendingContinuationsRef = useRef<
     Map<string, PendingScrapeContinuation>
@@ -363,23 +248,32 @@ export default function AiChloeCopilot() {
       id: "chloe-welcome",
       role: "chloe",
       timestamp: "Ready",
-      text: "Hey! I'm AI Chloe — your autonomous Voicel operator. Tell me to build your Offer Nucleus, generate & auto-scrape a city into House or any Client Cell, scrub duplicates, verify 50 SMS numbers, or schedule the whole chain at a set time.",
+      text: "Hey! I'm AI Chloe — your autonomous Voicel operator. Tell me to load any Offer Playbook, run your Custom Ordered Scrape Lists (#1 → #N) into House or any Client Cell, scrub duplicates, verify 50 to Unlimited SMS numbers in 50-number chunks, or schedule the whole chain.",
     },
   ]);
 
-  // Visual 5-Step Pipeline Builder state
+  // Visual 5-Step Pipeline Builder state (synced to Unified Brain)
   const [builderTargetCellId, setBuilderTargetCellId] =
     useState<string>("__active__");
   const [builderNewCellName, setBuilderNewCellName] = useState("");
-  const [builderPlaybook, setBuilderPlaybook] =
-    useState<BuilderPlaybookKey>("agency_4k");
+  const [builderPlaybookId, setBuilderPlaybookId] = useState<string>(
+    () => syncedPlaybooks[0]?.id || "house_agency_4k"
+  );
+  const [builderScrapeSource, setBuilderScrapeSource] = useState<string>(
+    () => activeOrderedScrapeList.id
+  );
   const [builderEnableScrape, setBuilderEnableScrape] = useState(true);
-  const [builderCity, setBuilderCity] = useState("Las Vegas, NV");
+  const [builderCity, setBuilderCity] = useState(
+    () => scrapePlanner.activeCity || "Las Vegas, NV"
+  );
   const [builderMaxPerQuery, setBuilderMaxPerQuery] = useState(200);
   const [builderAutoPushExt, setBuilderAutoPushExt] = useState(true);
   const [builderRunDedupe, setBuilderRunDedupe] = useState(true);
   const [builderEnableVerify, setBuilderEnableVerify] = useState(true);
-  const [builderVerifyCap, setBuilderVerifyCap] = useState(50);
+  const [builderVerifyPreset, setBuilderVerifyPreset] =
+    useState<ChloeVerifyPreset>("50");
+  const [builderCustomVerifyCap, setBuilderCustomVerifyCap] =
+    useState<string>("150");
   const [builderVerifyList, setBuilderVerifyList] = useState("All");
   const [builderDeployMode, setBuilderDeployMode] = useState<
     "now" | "scheduled"
@@ -394,11 +288,33 @@ export default function AiChloeCopilot() {
 
   const unverifiedCount = useMemo(
     () =>
-      prospects.filter(
-        (p) => p.phone && p.lineType === "unverified" && !p.validatedAt
-      ).length,
-    [prospects]
+      typeof unverifiedWithPhoneCount === "number"
+        ? unverifiedWithPhoneCount
+        : prospects.filter(
+            (p) =>
+              String(p.phone || "").replace(/\D/g, "").length >= 10 &&
+              (p.lineType === "unverified" || !p.lineType) &&
+              !p.validatedAt
+          ).length,
+    [prospects, unverifiedWithPhoneCount]
   );
+
+  const resolvedBuilderVerifyCap = useMemo(() => {
+    if (!builderEnableVerify) return 0;
+    if (builderVerifyPreset === "all") {
+      return Math.max(unverifiedCount, 5000);
+    }
+    if (builderVerifyPreset === "custom") {
+      const parsed = parseInt(builderCustomVerifyCap, 10);
+      return !Number.isNaN(parsed) && parsed > 0 ? parsed : 50;
+    }
+    return parseInt(builderVerifyPreset, 10);
+  }, [
+    builderCustomVerifyCap,
+    builderEnableVerify,
+    builderVerifyPreset,
+    unverifiedCount,
+  ]);
 
   const scheduledMissionsCount = useMemo(
     () => chloeMissions.filter((m) => m.status === "scheduled").length,
@@ -407,57 +323,22 @@ export default function AiChloeCopilot() {
 
   // Sync freshly imported Cloud or Local Bridge leads into React state
   const syncImportedWorkspaceProspects = useCallback(
-    async (workspaceId: string): Promise<number> => {
-      const maybeRefresh = voicelCtx as unknown as {
-        refreshWorkspaceData?: () => Promise<void>;
-        reloadProspects?: () => Promise<void>;
-        setProspects?: React.Dispatch<React.SetStateAction<Prospect[]>>;
-      };
-
-      if (typeof maybeRefresh.refreshWorkspaceData === "function") {
-        await maybeRefresh.refreshWorkspaceData();
-      } else if (typeof maybeRefresh.reloadProspects === "function") {
-        await maybeRefresh.reloadProspects();
+    async (workspaceId: string): Promise<void> => {
+      await refreshCloudWorkspace();
+      if (workspaceId && workspaceId !== activeCell.id) {
+        switchCell(workspaceId);
       }
-
-      try {
-        const token = readSupabaseTokenFromStorage();
-        if (token) {
-          const res = await fetch(
-            `/api/prospects?workspaceId=${encodeURIComponent(workspaceId)}`,
-            {
-              method: "GET",
-              headers: {
-                Authorization: `Bearer ${token}`,
-                Accept: "application/json",
-              },
-              cache: "no-store",
-            }
-          );
-
-          if (res.ok) {
-            const data = (await res.json()) as {
-              ok?: boolean;
-              prospects?: Prospect[];
-            };
-            if (Array.isArray(data.prospects)) {
-              if (typeof maybeRefresh.setProspects === "function") {
-                maybeRefresh.setProspects(data.prospects);
-              } else {
-                switchCell(workspaceId);
-              }
-              return data.prospects.length;
-            }
-          }
-        }
-      } catch {
-        // Fallback to local cell refresh below
+      if (autoDeleteNoPhoneOnImport) {
+        purgeNoPhoneLeads({ workspaceId });
       }
-
-      switchCell(workspaceId);
-      return 0;
     },
-    [switchCell, voicelCtx]
+    [
+      activeCell.id,
+      autoDeleteNoPhoneOnImport,
+      purgeNoPhoneLeads,
+      refreshCloudWorkspace,
+      switchCell,
+    ]
   );
 
   const updateMissionChatTurn = useCallback(
@@ -510,19 +391,17 @@ export default function AiChloeCopilot() {
         workspaceId?: string;
       };
 
-      // 1. Extension acknowledged Chloe mission start
       if (data.source === "voicel-chloe-extension-ack" && data.missionId) {
         extensionAckRef.current.add(data.missionId);
         setExtensionAckIds((prev) => ({ ...prev, [data.missionId!]: true }));
         updateMissionChatTurn(data.missionId, {
           isLiveRunning: true,
           liveStatusLine:
-            "Chrome Extractor linked · auto-starting zero-scroll Google Maps harvest...",
+            "Chrome Extractor linked · auto-starting ordered Google Maps harvest...",
         });
         return;
       }
 
-      // 2. Live query-by-query progress from background.js
       if (data.source === "voicel-chloe-mission-progress" && data.missionId) {
         const idx = (Number(data.stepIndex) || 0) + 1;
         const tot = Number(data.totalSteps) || 1;
@@ -530,12 +409,11 @@ export default function AiChloeCopilot() {
         const imp = Number(data.totalImported) || 0;
         updateMissionChatTurn(data.missionId, {
           isLiveRunning: true,
-          liveStatusLine: `Scraping query ${idx}/${tot}: "${q}" (${imp} leads imported so far)...`,
+          liveStatusLine: `Scraping ordered query #${idx}/${tot}: "${q}" (${imp} leads imported so far)...`,
         });
         return;
       }
 
-      // 3. Individual batch imported -> log receipt & sync workspace view live
       if (data.source === "voicel-extension-leads-imported") {
         const activeMid = activeRunningMissionIdRef.current;
         const count = Number(data.count) || 0;
@@ -551,7 +429,6 @@ export default function AiChloeCopilot() {
         return;
       }
 
-      // 4. ALL queries scraped & imported -> NOW run Dedupe + Carrier Verify + Notifications!
       if (data.source === "voicel-chloe-mission-complete") {
         const mid = data.missionId || activeRunningMissionIdRef.current || "";
         const continuation = pendingContinuationsRef.current.get(mid);
@@ -572,11 +449,11 @@ export default function AiChloeCopilot() {
           isLiveRunning: true,
           liveStatusLine: `Scrape finished (${totalImported} leads across ${
             listsCreated.length || 1
-          } list(s)) · syncing Cell & running Dedupe + Carrier Verify...`,
+          } list(s)) · syncing Cell & running Dedupe + Chunked Carrier Verify...`,
         });
 
         await syncImportedWorkspaceProspects(targetWsId);
-        await new Promise((r) => window.setTimeout(r, 900));
+        await new Promise((r) => window.setTimeout(r, 700));
 
         const postScrapeSteps: string[] = [
           `Auto-Scrape Complete: ${totalImported} total leads imported across ${
@@ -607,7 +484,7 @@ export default function AiChloeCopilot() {
         ) {
           updateMissionChatTurn(mid, {
             isLiveRunning: true,
-            liveStatusLine: `Verifying ${continuation.verifySms.maxCount} phone numbers via Carrier Cache Guard...`,
+            liveStatusLine: `Verifying up to ${continuation.verifySms.maxCount.toLocaleString()} phone numbers in 50-number chunks...`,
           });
 
           const vRes = await verifyProspectsBatch({
@@ -619,7 +496,7 @@ export default function AiChloeCopilot() {
           cachedHits = vRes.cacheHits;
           liveVerifyCost = vRes.estimatedCostUsd;
           postScrapeSteps.push(
-            `SMS Carrier Verify: ${verifiedCount} checked (${cachedHits} cached $0 · $${liveVerifyCost.toFixed(
+            `SMS Carrier Verify: ${verifiedCount.toLocaleString()} checked (${cachedHits.toLocaleString()} cached $0 · $${liveVerifyCost.toFixed(
               3
             )} live)`
           );
@@ -652,7 +529,6 @@ export default function AiChloeCopilot() {
 
         showToast(finishMsg);
 
-        // Fire optional $0 Mobile Ping (Telegram / Webhook) once /api/chloe/notify is configured
         fetch("/api/chloe/notify", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -670,7 +546,7 @@ export default function AiChloeCopilot() {
             message: finishMsg,
           }),
         }).catch(() => {
-          // Safe no-op until /api/chloe/notify Telegram route is configured
+          // Optional Telegram ping
         });
 
         if (continuation?.navigateTo) {
@@ -699,7 +575,6 @@ export default function AiChloeCopilot() {
     verifyProspectsBatch,
   ]);
 
-  // Complete full 9-field Nucleus sync once a newly created Client Cell hydrates in state
   useEffect(() => {
     if (!pendingCellNucleusSync) return;
     const found = clientCells.find(
@@ -753,6 +628,7 @@ export default function AiChloeCopilot() {
           queries: params.queries,
           targetMax: params.maxLeadsPerQuery,
           maxLeadsPerQuery: params.maxLeadsPerQuery,
+          dropNoPhone: autoDeleteNoPhoneOnImport,
           autoDedupe: params.runDedupe,
           runDedupeAfter: params.runDedupe,
           autoVerify: params.verifyCap > 0,
@@ -762,7 +638,6 @@ export default function AiChloeCopilot() {
         "*"
       );
 
-      // Fallback ONLY if extension content script hasn't mounted on this Voicel tab yet
       window.setTimeout(() => {
         if (!extensionAckRef.current.has(params.missionId) && links[0]) {
           updateMissionChatTurn(params.missionId, {
@@ -791,7 +666,6 @@ export default function AiChloeCopilot() {
     let activeMissionId: string | undefined;
     let waitingForExtension = false;
 
-    // 1. Resolve Target Workspace / Client Cell
     let resolvedCellId = activeCell.id;
     let resolvedCellName = activeCell.name;
 
@@ -842,7 +716,6 @@ export default function AiChloeCopilot() {
       }
     }
 
-    // 2. If Scheduled for Future Time -> Queue into Chloe Scheduler
     if (plan.schedule.deployMode === "scheduled") {
       const queued = scheduleChloeMission({
         title: plan.missionTitle,
@@ -872,7 +745,6 @@ export default function AiChloeCopilot() {
       };
     }
 
-    // 3. LIVE IMMEDIATE EXECUTION — Step 1: Offer Nucleus
     if (plan.steps.updateNucleus && plan.targetCell.mode !== "create_new") {
       updateCellNucleus(resolvedCellId, plan.steps.updateNucleus);
       executedSteps.push(
@@ -887,7 +759,6 @@ export default function AiChloeCopilot() {
       );
     }
 
-    // Step 2 & 3: Scrape Plan + Chrome Extension Hands-Free Multi-Query Dispatch
     if (plan.steps.scrapePlan) {
       updateScrapePlanner({
         activeCity: plan.steps.scrapePlan.city,
@@ -899,7 +770,7 @@ export default function AiChloeCopilot() {
         ),
       });
       executedSteps.push(
-        `Loaded ${plan.steps.scrapePlan.queries.length} scrape queries for ${plan.steps.scrapePlan.city}`
+        `Loaded ${plan.steps.scrapePlan.queries.length} ordered scrape queries for ${plan.steps.scrapePlan.city}`
       );
 
       if (plan.steps.scrapePlan.pushViaExtension) {
@@ -935,7 +806,7 @@ export default function AiChloeCopilot() {
         });
 
         executedSteps.push(
-          `Dispatched Chrome Extractor hands-free scrape (${plan.steps.scrapePlan.queries.length} queries × ${plan.steps.scrapePlan.maxLeadsPerQuery} target → ${resolvedCellName})`
+          `Dispatched Chrome Extractor hands-free scrape (#1 → #${plan.steps.scrapePlan.queries.length} × ${plan.steps.scrapePlan.maxLeadsPerQuery} target → ${resolvedCellName})`
         );
 
         return {
@@ -958,7 +829,6 @@ export default function AiChloeCopilot() {
       }
     }
 
-    // Immediate Dedupe & Verify ONLY when there is NO live extension scrape running first
     if (plan.steps.runDedupe) {
       const dedupeRes = scanAndCleanDuplicates({
         workspaceId: resolvedCellId,
@@ -976,7 +846,7 @@ export default function AiChloeCopilot() {
         listName: plan.steps.verifySms.listName,
       });
       executedSteps.push(
-        `SMS Carrier Verify: ${vRes.totalProcessed} checked (${vRes.cacheHits} cached $0 · $${vRes.estimatedCostUsd.toFixed(
+        `SMS Carrier Verify: ${vRes.totalProcessed.toLocaleString()} checked (${vRes.cacheHits.toLocaleString()} cached $0 · $${vRes.estimatedCostUsd.toFixed(
           3
         )} live)`
       );
@@ -1043,6 +913,8 @@ export default function AiChloeCopilot() {
               type: c.type,
             })),
             availableLists: availableLists.allLists,
+            orderedScrapeListName: activeOrderedScrapeList.name,
+            orderedScrapeQueries: activeOrderedScrapeList.queries,
             prospectsCount: prospects.length,
             unverifiedCount,
             duplicateCount: duplicateScanPreview.duplicateCount,
@@ -1075,7 +947,7 @@ export default function AiChloeCopilot() {
         missionId: execResult.missionId,
         isLiveRunning: Boolean(execResult.waitingForExtension),
         liveStatusLine: execResult.waitingForExtension
-          ? "Waiting for Chrome Extractor to finish scraping & importing before running Dedupe + SMS Verify..."
+          ? "Waiting for Chrome Extractor to finish scraping & importing before running Dedupe + Chunked SMS Verify..."
           : undefined,
         executedSteps:
           execResult.executedSteps.length > 0
@@ -1094,7 +966,7 @@ export default function AiChloeCopilot() {
         {
           id: makeChloeId("c-err"),
           role: "chloe",
-          text: "Hit a brief network hiccup — switch to the Builder tab right above to deploy or schedule the 5-step pipeline directly!",
+          text: "Hit a brief network hiccup — switch to the 5-Step Builder tab right above to deploy or schedule the pipeline directly!",
           timestamp: nowTimeLabel(),
         },
       ]);
@@ -1118,9 +990,15 @@ export default function AiChloeCopilot() {
     setIsDeployingBuilder(true);
     try {
       const chosenPlaybook =
-        builderPlaybook !== "keep_current"
-          ? BUILDER_PLAYBOOKS[builderPlaybook]
+        builderPlaybookId !== "keep_current"
+          ? syncedPlaybooks.find((p) => p.id === builderPlaybookId) || null
           : null;
+
+      const chosenScrapeList =
+        builderScrapeSource === "__playbook__" && chosenPlaybook
+          ? chosenPlaybook.scrapeQueries
+          : syncedScrapeLists.find((sl) => sl.id === builderScrapeSource)
+              ?.queries || activeOrderedScrapeList.queries;
 
       const targetMode: "active" | "existing" | "create_new" =
         builderTargetCellId === "__create_new__"
@@ -1147,19 +1025,10 @@ export default function AiChloeCopilot() {
         : plusOneHourIsoTimestamp();
 
       const nucleusToApply = chosenPlaybook
-        ? builderPlaybook === "client_dfy"
+        ? chosenPlaybook.id === "client_fulfillment_dfy"
           ? { ...chosenPlaybook.nucleus, businessName: resolvedName }
           : chosenPlaybook.nucleus
         : null;
-
-      const scrapeQueries = chosenPlaybook
-        ? chosenPlaybook.queries
-        : [
-            "marketing agency",
-            "roofing contractor",
-            "medical spa",
-            "kitchen remodeler",
-          ];
 
       const syntheticPlan: ChloeApiPlan = {
         ok: true,
@@ -1169,7 +1038,7 @@ export default function AiChloeCopilot() {
             ? `Scheduled 5-Step Autonomous Pipeline for ${resolvedName}.`
             : `Deployed 5-Step Autonomous Pipeline inside ${resolvedName}.`,
         missionTitle: `${
-          chosenPlaybook ? chosenPlaybook.label : "Custom Pipeline"
+          chosenPlaybook ? chosenPlaybook.title : "Custom Pipeline"
         } · ${builderCity}`,
         autoExecute: true,
         targetCell: {
@@ -1178,27 +1047,31 @@ export default function AiChloeCopilot() {
             targetMode === "existing" ? builderTargetCellId : activeCell.id,
           cellName: resolvedName,
           newCellNiche: nucleusToApply?.niche || "Client Growth Cell",
-          newCellRetainerUsd: 2500,
+          newCellRetainerUsd: chosenPlaybook?.suggestedRetainerUsd || 2500,
         },
         steps: {
           updateNucleus: nucleusToApply,
           scrapePlan: builderEnableScrape
             ? {
                 city: builderCity.trim() || "Las Vegas, NV",
-                queries: scrapeQueries,
+                queries:
+                  chosenScrapeList.length > 0
+                    ? chosenScrapeList
+                    : ["marketing agency"],
                 maxLeadsPerQuery: builderMaxPerQuery,
                 pushViaExtension: builderAutoPushExt,
               }
             : null,
           runDedupe: builderRunDedupe,
-          verifySms: builderEnableVerify
-            ? {
-                enabled: true,
-                maxCount: builderVerifyCap,
-                listName:
-                  builderVerifyList !== "All" ? builderVerifyList : undefined,
-              }
-            : null,
+          verifySms:
+            builderEnableVerify && resolvedBuilderVerifyCap > 0
+              ? {
+                  enabled: true,
+                  maxCount: resolvedBuilderVerifyCap,
+                  listName:
+                    builderVerifyList !== "All" ? builderVerifyList : undefined,
+                }
+              : null,
           openTicket: null,
           navigateTo: null,
         },
@@ -1236,7 +1109,7 @@ export default function AiChloeCopilot() {
           missionId: res.missionId,
           isLiveRunning: Boolean(res.waitingForExtension),
           liveStatusLine: res.waitingForExtension
-            ? "Waiting for Chrome Extractor to finish scraping & importing all queries before running Dedupe + Verify..."
+            ? "Waiting for Chrome Extractor to finish scraping & importing all ordered queries before running Dedupe + Verify..."
             : undefined,
           executedSteps: res.executedSteps,
           mapsQuickLinks:
@@ -1252,9 +1125,6 @@ export default function AiChloeCopilot() {
     }
   };
 
-  // ==========================================================================
-  // RENDER 1: COMPACT MINIMIZED CORNER ICON
-  // ==========================================================================
   if (!isOpen && isMinimizedBadge) {
     return (
       <button
@@ -1276,9 +1146,6 @@ export default function AiChloeCopilot() {
     );
   }
 
-  // ==========================================================================
-  // RENDER 2: SLEEK FLOATING PILL (BOTTOM-RIGHT)
-  // ==========================================================================
   if (!isOpen) {
     return (
       <div className="fixed bottom-4 right-4 z-40 inline-flex items-center gap-1 rounded-full bg-[#0E1518]/95 backdrop-blur-md border border-[#2DD4BF]/55 pl-3.5 pr-1.5 py-1.5 shadow-2xl">
@@ -1320,12 +1187,8 @@ export default function AiChloeCopilot() {
     );
   }
 
-  // ==========================================================================
-  // RENDER 3: FULL EXPANDED AI CHLOE AUTONOMOUS COMMAND STUDIO
-  // ==========================================================================
   return (
     <div className="fixed bottom-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-md max-h-[84vh] rounded-3xl border border-[#2DD4BF]/45 bg-[#0E1217]/98 backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden">
-      {/* Top Studio Header */}
       <div className="px-4 py-3.5 bg-[#11181C] border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-xl bg-[#2DD4BF]/18 border border-[#2DD4BF]/45 flex items-center justify-center text-[#2DD4BF] shrink-0">
@@ -1345,7 +1208,7 @@ export default function AiChloeCopilot() {
             <p className="text-[10px] text-slate-400 truncate">
               Cell: <strong className="text-[#2DD4BF]">{activeCell.name}</strong>{" "}
               · {prospects.length.toLocaleString()} leads ·{" "}
-              {duplicateScanPreview.duplicateCount} dupes
+              {unverifiedCount.toLocaleString()} unverified
             </p>
           </div>
         </div>
@@ -1372,6 +1235,31 @@ export default function AiChloeCopilot() {
           </button>
         </div>
       </div>
+
+      {/* Live Chunked Verification Banner inside Chloe if Running */}
+      {isVerifyingBatch && batchVerifyProgress && (
+        <div className="px-3.5 py-2 bg-[#0D1A1D] border-b border-[#2DD4BF]/35 flex items-center justify-between gap-2 text-[11px] shrink-0">
+          <div className="flex items-center gap-1.5 font-mono text-slate-200 truncate">
+            <Loader2 className="w-3.5 h-3.5 text-[#2DD4BF] animate-spin shrink-0" />
+            <span>
+              Verifying{" "}
+              <strong className="text-white">
+                {batchVerifyProgress.processed.toLocaleString()}/
+                {batchVerifyProgress.total.toLocaleString()}
+              </strong>{" "}
+              ({batchVerifyProgress.cacheHits} cached $0)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={cancelBatchVerification}
+            className="inline-flex items-center gap-1 rounded bg-rose-500 hover:bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white cursor-pointer shrink-0"
+          >
+            <Square className="w-2.5 h-2.5 fill-white" />
+            <span>Stop</span>
+          </button>
+        </div>
+      )}
 
       {/* 3-Mode Tab Bar */}
       <div className="grid grid-cols-3 gap-1 p-2 bg-[#0B0D10] border-b border-white/8 text-[11px] shrink-0">
@@ -1415,9 +1303,6 @@ export default function AiChloeCopilot() {
         </button>
       </div>
 
-      {/* =========================================================
-          MODE 1: NATURAL-LANGUAGE COMMAND CHAT
-          ========================================================= */}
       {tab === "chat" && (
         <>
           <div
@@ -1524,7 +1409,6 @@ export default function AiChloeCopilot() {
             )}
           </div>
 
-          {/* 1-Click Power Prompt Chips */}
           <div className="px-3 py-2 bg-[#0B0D10] border-t border-white/8 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
             {QUICK_POWER_PROMPTS.map((chip) => (
               <button
@@ -1540,7 +1424,6 @@ export default function AiChloeCopilot() {
             ))}
           </div>
 
-          {/* Command Input */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1558,7 +1441,7 @@ export default function AiChloeCopilot() {
                   void handleSendCommand();
                 }
               }}
-              placeholder="e.g. Create $4k Agency Nucleus, scrape 200 Houston agencies into House, dedupe & verify 50 SMS numbers at 7am..."
+              placeholder="e.g. Load No-Website Playbook, scrape 200 Houston roofers into House, dedupe & verify 250 SMS numbers..."
               className="flex-1 bg-[#0B0D10] border border-white/12 rounded-xl p-2.5 text-xs text-white outline-none focus:border-[#2DD4BF] resize-none"
             />
             <button
@@ -1581,7 +1464,6 @@ export default function AiChloeCopilot() {
           onSubmit={(e) => void handleDeployVisualBuilder(e)}
           className="flex-1 overflow-y-auto p-4 space-y-3.5 text-xs"
         >
-          {/* Target Workspace / Client Cell */}
           <div className="rounded-2xl bg-[#11151A] border border-white/10 p-3.5 space-y-2">
             <label className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF] flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5" />
@@ -1619,41 +1501,32 @@ export default function AiChloeCopilot() {
             )}
           </div>
 
-          {/* Step 1: Offer Nucleus */}
+          {/* Step 1: Synced Editable Offer Playbooks */}
           <div className="rounded-2xl bg-[#11151A] border border-white/10 p-3.5 space-y-2">
             <label className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-300 block">
-              Step 1 · Offer Nucleus Auto-Setup
+              Step 1 · Offer Nucleus Playbook (Synced From /nucleus)
             </label>
             <select
-              value={builderPlaybook}
-              onChange={(e) =>
-                setBuilderPlaybook(e.target.value as BuilderPlaybookKey)
-              }
+              value={builderPlaybookId}
+              onChange={(e) => setBuilderPlaybookId(e.target.value)}
               className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF]"
             >
-              <option value="agency_4k">
-                House · $4,000 Founding Agency Playbook
-              </option>
-              <option value="medspa_1500">
-                House · $1,500 Med Spa &amp; Dental Playbook
-              </option>
-              <option value="roofing_1500">
-                House · $1,500 Roofing &amp; Home Services Playbook
-              </option>
-              <option value="client_dfy">
-                Client Cell · DFY Local Fulfillment Playbook
-              </option>
+              {syncedPlaybooks.map((pb) => (
+                <option key={pb.id} value={pb.id}>
+                  {pb.title} ({pb.badge})
+                </option>
+              ))}
               <option value="keep_current">
                 Keep Cell&apos;s Existing Offer Nucleus
               </option>
             </select>
           </div>
 
-          {/* Step 2 & 3: Scrape Plan + Chrome Extension Auto-Push */}
+          {/* Step 2 & 3: Ordered Scrape List (#1 -> #N) + Chrome Extension Auto-Push */}
           <div className="rounded-2xl bg-[#11151A] border border-white/10 p-3.5 space-y-2.5">
             <label className="flex items-center justify-between cursor-pointer">
               <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-300">
-                Step 2 &amp; 3 · City Scrape List + Auto-Push
+                Step 2 &amp; 3 · Ordered Scrape List (#1 → #N) + Auto-Push
               </span>
               <input
                 type="checkbox"
@@ -1665,6 +1538,23 @@ export default function AiChloeCopilot() {
 
             {builderEnableScrape && (
               <>
+                <select
+                  value={builderScrapeSource}
+                  onChange={(e) => setBuilderScrapeSource(e.target.value)}
+                  className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF]"
+                >
+                  {syncedScrapeLists.map((sl) => (
+                    <option key={sl.id} value={sl.id}>
+                      Ordered List: {sl.name} ({sl.queries.length} queries)
+                    </option>
+                  ))}
+                  {builderPlaybookId !== "keep_current" && (
+                    <option value="__playbook__">
+                      Use Selected Playbook&apos;s Default Queries
+                    </option>
+                  )}
+                </select>
+
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     type="text"
@@ -1701,7 +1591,7 @@ export default function AiChloeCopilot() {
             )}
           </div>
 
-          {/* Step 4 & 5: Pre-Verify Dedupe + Guardrailed SMS Verification */}
+          {/* Step 4 & 5: Pre-Verify Dedupe + Unlimited Chunked SMS Verification */}
           <div className="rounded-2xl bg-[#11151A] border border-white/10 p-3.5 space-y-2.5">
             <label className="flex items-center justify-between cursor-pointer">
               <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1">
@@ -1719,7 +1609,7 @@ export default function AiChloeCopilot() {
             <div className="pt-2 border-t border-white/8 space-y-2">
               <label className="flex items-center justify-between cursor-pointer">
                 <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF]">
-                  Step 5 · Verify SMS / Mobile Capabilities
+                  Step 5 · Unlimited Chunked SMS / Mobile Verify
                 </span>
                 <input
                   type="checkbox"
@@ -1730,38 +1620,64 @@ export default function AiChloeCopilot() {
               </label>
 
               {builderEnableVerify && (
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    value={builderVerifyCap}
-                    onChange={(e) =>
-                      setBuilderVerifyCap(Number(e.target.value))
-                    }
-                    className="bg-[#0B0D10] border border-white/12 rounded-xl px-2.5 py-2 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF]"
-                  >
-                    <option value={25}>25 numbers ($0.10 max)</option>
-                    <option value={50}>50 numbers ($0.20 max)</option>
-                    <option value={100}>100 numbers ($0.40 max)</option>
-                    <option value={200}>200 numbers ($0.80 max)</option>
-                  </select>
-
-                  <select
-                    value={builderVerifyList}
-                    onChange={(e) => setBuilderVerifyList(e.target.value)}
-                    className="bg-[#0B0D10] border border-white/12 rounded-xl px-2.5 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
-                  >
-                    <option value="All">All Unverified in Cell</option>
-                    {availableLists.masterLists.map((ml) => (
-                      <option key={ml} value={ml}>
-                        List: {ml}
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={builderVerifyPreset}
+                      onChange={(e) =>
+                        setBuilderVerifyPreset(
+                          e.target.value as ChloeVerifyPreset
+                        )
+                      }
+                      className="bg-[#0B0D10] border border-white/12 rounded-xl px-2.5 py-2 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF]"
+                    >
+                      <option value="50">50 numbers ($0.20 max)</option>
+                      <option value="100">100 numbers ($0.40 max)</option>
+                      <option value="250">250 numbers ($1.00 max)</option>
+                      <option value="500">500 numbers ($2.00 max)</option>
+                      <option value="all">
+                        All Unverified (50/chunk loop)
                       </option>
-                    ))}
-                  </select>
-                </div>
+                      <option value="custom">Custom # Count...</option>
+                    </select>
+
+                    <select
+                      value={builderVerifyList}
+                      onChange={(e) => setBuilderVerifyList(e.target.value)}
+                      className="bg-[#0B0D10] border border-white/12 rounded-xl px-2.5 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
+                    >
+                      <option value="All">All Unverified in Cell</option>
+                      {availableLists.masterLists.map((ml) => (
+                        <option key={ml} value={ml}>
+                          List: {ml}
+                        </option>
+                      ))}
+                      {availableLists.channelSubLists.map((cl) => (
+                        <option key={cl} value={cl}>
+                          {cl}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {builderVerifyPreset === "custom" && (
+                    <input
+                      type="number"
+                      min={1}
+                      max={50000}
+                      value={builderCustomVerifyCap}
+                      onChange={(e) =>
+                        setBuilderCustomVerifyCap(e.target.value)
+                      }
+                      placeholder="Enter custom phone count (e.g. 350)"
+                      className="w-full bg-[#0B0D10] border border-[#2DD4BF]/45 rounded-xl px-3 py-2 text-xs font-mono font-bold text-white outline-none"
+                    />
+                  )}
+                </>
               )}
             </div>
           </div>
 
-          {/* Deployment Schedule Selector */}
           <div className="rounded-2xl bg-[#11151A] border border-white/10 p-3.5 space-y-2.5">
             <div className="grid grid-cols-2 gap-1.5 bg-[#0B0D10] p-1 rounded-xl border border-white/10">
               <button
@@ -1837,9 +1753,6 @@ export default function AiChloeCopilot() {
         </form>
       )}
 
-      {/* =========================================================
-          MODE 3: SCHEDULED & EXECUTED MISSIONS QUEUE
-          ========================================================= */}
       {tab === "queue" && (
         <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs max-h-108">
           {chloeMissions.length === 0 ? (
@@ -1849,9 +1762,10 @@ export default function AiChloeCopilot() {
                 No scheduled missions queued yet
               </div>
               <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
-                Schedule a morning city scrape, duplicate scrub &amp; 50-number
-                SMS verification in <strong className="text-white">Ask Chloe</strong>{" "}
-                or the <strong className="text-white">5-Step Builder</strong>.
+                Schedule a morning ordered city scrape, duplicate scrub &amp;
+                chunked SMS verification in{" "}
+                <strong className="text-white">Ask Chloe</strong> or the{" "}
+                <strong className="text-white">5-Step Builder</strong>.
               </p>
             </div>
           ) : (

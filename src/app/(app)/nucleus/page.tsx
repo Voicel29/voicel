@@ -24,8 +24,15 @@ import {
   Layers,
   Copy,
   MapPin,
+  Pencil,
+  ArrowUp,
+  ArrowDown,
+  X,
 } from "lucide-react";
-import { useVoicel } from "@/context/VoicelContext";
+import {
+  useVoicel,
+  type NucleusPlaybookItem,
+} from "@/context/VoicelContext";
 import type {
   OfferNucleus,
   BlitzChannel,
@@ -33,146 +40,7 @@ import type {
   BlitzAngle,
 } from "@/lib/types";
 
-interface NucleusPlaybookPreset {
-  id: string;
-  badge: string;
-  title: string;
-  subtitle: string;
-  suggestedCellName: string;
-  suggestedRetainerUsd: number;
-  scrapeQueries: string[];
-  nucleus: OfferNucleus;
-  isCustom?: boolean;
-}
-
-const CUSTOM_PRESETS_STORAGE_KEY = "voicel_custom_nucleus_presets_v1";
-
-const BUILTIN_PLAYBOOKS: NucleusPlaybookPreset[] = [
-  {
-    id: "house_agency_4k",
-    badge: "House Outbound · $4,000 Close",
-    title: "Agencies ($4k Founding)",
-    subtitle:
-      "Targets marketing, paid ads, web design & lead-gen agencies with multi-client retention + lifetime OS.",
-    suggestedCellName: "Voicel — Agencies ($4k)",
-    suggestedRetainerUsd: 4000,
-    scrapeQueries: [
-      "marketing agency",
-      "advertising agency",
-      "web design agency",
-      "lead generation agency",
-    ],
-    nucleus: {
-      businessName: "Voicel by Sivectra",
-      niche: "Agency Client Retention & <15s AI Speed-to-Lead",
-      icpSummary:
-        "Marketing, paid ads, web design, and lead-gen agencies running client campaigns",
-      coreOffer:
-        "install 1-click isolated client cells where AI Zoe calls your clients' inbound ad leads in under 15 seconds to book their calendar",
-      painPointSolved:
-        "clients waiting hours to call paid leads and blaming your agency's ads",
-      proofPoint:
-        "3.4x more booked client appointments + Founding Agency lifetime spots open before Dec 31 (zero $1,997/mo software bill)",
-      bookingLink: "https://voicel.xyz/founding",
-      ctaQuestion:
-        "Want me to trigger a 12-second live AI Zoe test call to your cell right now?",
-      brandTone: "Casual Peer",
-    },
-  },
-  {
-    id: "house_medspa_1500",
-    badge: "House Outbound · $1,500 Close",
-    title: "Med Spas & Dental ($1.5k)",
-    subtitle:
-      "Targets established med spas, aesthetics clinics & cosmetic/implant dentists (20–250 Google reviews).",
-    suggestedCellName: "Voicel — Med Spas & Dental ($1.5k)",
-    suggestedRetainerUsd: 1500,
-    scrapeQueries: [
-      "medical spa",
-      "cosmetic dentist",
-      "dental implants",
-      "laser skin clinic",
-    ],
-    nucleus: {
-      businessName: "Voicel",
-      niche: "24/7 Patient Speed-to-Lead & Consult Booking",
-      icpSummary:
-        "Established medical spas, aesthetics clinics, and cosmetic dentists with 20–250 Google reviews",
-      coreOffer:
-        "have AI Zoe call every website and ad patient inquiry in under 15 seconds 24/7 to qualify and book consultations",
-      painPointSolved:
-        "losing half your high-ticket after-hours and weekend patient inquiries to slow callbacks",
-      proofPoint:
-        "391% higher inquiry-to-consult lift + $1,500 one-time year-end Founding bundle (new site + 3 AI video ads + $0/mo OS)",
-      bookingLink: "https://voicel.xyz/founding",
-      ctaQuestion:
-        "Open to hearing a 12-second live AI Zoe test call on your cell?",
-      brandTone: "Casual Peer",
-    },
-  },
-  {
-    id: "house_roofing_1500",
-    badge: "House Outbound · $1,500 Close",
-    title: "Roofing & Contractors ($1.5k)",
-    subtitle:
-      "Targets roofers, kitchen/bath remodelers, HVAC & restoration operators hunting Q1 volume + year-end write-offs.",
-    suggestedCellName: "Voicel — Contractors ($1.5k)",
-    suggestedRetainerUsd: 1500,
-    scrapeQueries: [
-      "roofing contractor",
-      "kitchen remodeler",
-      "hvac contractor",
-      "water damage restoration",
-    ],
-    nucleus: {
-      businessName: "Voicel",
-      niche: "24/7 Homeowner Speed-to-Lead & Estimate Booking",
-      icpSummary:
-        "Established roofing, remodeling, HVAC, and restoration contractors with 20–250 Google reviews",
-      coreOffer:
-        "have AI Zoe call every homeowner web form and missed call in under 15 seconds 24/7 to qualify and book estimates",
-      painPointSolved:
-        "missing paid homeowner inquiries after 5 PM or while crews are out on jobs",
-      proofPoint:
-        "3.4x more booked estimates + $1,500 one-time Founding bundle before Dec 31 (speed-to-lead website + 3 AI video ads)",
-      bookingLink: "https://voicel.xyz/founding",
-      ctaQuestion:
-        "Want me to fire a 12-second live AI Zoe test call to your cell right now?",
-      brandTone: "Casual Peer",
-    },
-  },
-  {
-    id: "client_fulfillment_dfy",
-    badge: "Client Fulfillment Blueprint",
-    title: "DFY Local Client Template",
-    subtitle:
-      "Use inside an Agency Client Cell when dialing or catching inbound homeowner/patient leads on a client's behalf.",
-    suggestedCellName: "Apex Roofing Client Cell",
-    suggestedRetainerUsd: 2500,
-    scrapeQueries: [
-      "property management company",
-      "commercial real estate",
-      "insurance agency",
-      "hoa management",
-    ],
-    nucleus: {
-      businessName: "Apex Roofing & Restoration",
-      niche: "Residential Roof Replacement & Storm Inspections",
-      icpSummary:
-        "Local homeowners & property managers needing roof inspections, storm repair, or replacements",
-      coreOffer:
-        "schedule a free 15-point drone roof inspection with priority same-week availability",
-      painPointSolved:
-        "hidden hail or wind leaks and contractors taking days to call back",
-      proofPoint:
-        "4.9-star local reputation with 150+ verified reviews and licensed storm specialists",
-      bookingLink: "https://cal.com/voicel/inspection",
-      ctaQuestion:
-        "Does tomorrow morning or afternoon work better for a quick 15-minute inspection window?",
-      brandTone: "Casual Peer",
-    },
-  },
-];
+const LEGACY_CUSTOM_PRESETS_STORAGE_KEY = "voicel_custom_nucleus_presets_v1";
 
 const TONES: OfferNucleus["brandTone"][] = [
   "Casual Peer",
@@ -338,7 +206,11 @@ function cleanRepFirst(rawRep: string): string {
   return first.charAt(0).toUpperCase() + first.slice(1).toLowerCase();
 }
 
-function resolvePreviewIdentity(rawName?: string, rawCompany?: string, rawAddress?: string) {
+function resolvePreviewIdentity(
+  rawName?: string,
+  rawCompany?: string,
+  rawAddress?: string
+) {
   const addr = String(rawAddress || "");
   const addrParts = addr
     .split(",")
@@ -444,6 +316,18 @@ export default function NucleusPage() {
     switchCell,
     createClientCell,
     updateActiveNucleus,
+    scrapePlanner,
+    updateScrapePlanner,
+    scrapeLists,
+    activeScrapeList,
+    setActiveScrapeListId,
+    saveCustomScrapeList,
+    deleteCustomScrapeList,
+    moveScrapeListQuery,
+    nucleusPlaybooks,
+    saveNucleusPlaybook,
+    deleteNucleusPlaybook,
+    resetDefaultNucleusPlaybooks,
     showToast,
   } = useVoicel();
 
@@ -463,16 +347,28 @@ export default function NucleusPage() {
   } | null>(null);
   const [isTestingGemini, setIsTestingGemini] = useState(false);
 
-  // Custom saved presets (persisted locally so user can save unlimited playbooks)
-  const [customPresets, setCustomPresets] = useState<NucleusPlaybookPreset[]>(
-    []
+  // Full Edit / Add Playbook Modal State
+  const [playbookModalOpen, setPlaybookModalOpen] = useState(false);
+  const [editingPlaybookId, setEditingPlaybookId] = useState<string | null>(
+    null
   );
-  const [savePresetOpen, setSavePresetOpen] = useState(false);
-  const [customPresetTitle, setCustomPresetTitle] = useState("");
-  const [scrapeCityDraft, setScrapeCityDraft] = useState("Las Vegas, NV");
+  const [pbTitle, setPbTitle] = useState("");
+  const [pbBadge, setPbBadge] = useState("Custom Playbook");
+  const [pbSubtitle, setPbSubtitle] = useState("");
+  const [pbCellName, setPbCellName] = useState("");
+  const [pbRetainerUsd, setPbRetainerUsd] = useState<number>(2500);
+  const [pbScrapeQueriesText, setPbScrapeQueriesText] = useState("");
+  const [pbNucleusDraft, setPbNucleusDraft] =
+    useState<OfferNucleus>(activeNucleus);
+
+  // Custom Scrape List inline creator/editor
+  const [newQueryInput, setNewQueryInput] = useState("");
+  const [newListModalOpen, setNewListModalOpen] = useState(false);
+  const [newListNameDraft, setNewListNameDraft] = useState("");
+  const [newListQueriesDraft, setNewListQueriesDraft] = useState("");
   const [copiedQuery, setCopiedQuery] = useState<string | null>(null);
 
-  // Pending spawned cell tracker so "Spawn Isolated Cell" switches & syncs cleanly
+  // Pending spawned cell tracker
   const [pendingSpawn, setPendingSpawn] = useState<{
     name: string;
     nucleus: OfferNucleus;
@@ -487,29 +383,33 @@ export default function NucleusPage() {
     setLiveGeminiPreview(null);
   }
 
-  // Hydrate saved custom presets cleanly without triggering React 19 set-state-in-effect lint
+  // One-time automatic migration of any legacy localStorage custom presets (so old saved presets can be edited or deleted!)
   useEffect(() => {
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled || typeof window === "undefined") return;
-      try {
-        const raw = window.localStorage.getItem(CUSTOM_PRESETS_STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            setCustomPresets(parsed);
+    if (typeof window === "undefined") return;
+    try {
+      const legacyRaw = window.localStorage.getItem(
+        LEGACY_CUSTOM_PRESETS_STORAGE_KEY
+      );
+      if (!legacyRaw) return;
+      const parsed = JSON.parse(legacyRaw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const existingIds = new Set(nucleusPlaybooks.map((p) => p.id));
+        for (const oldItem of parsed as NucleusPlaybookItem[]) {
+          if (oldItem?.title && oldItem?.nucleus && !existingIds.has(oldItem.id)) {
+            saveNucleusPlaybook({
+              ...oldItem,
+              isCustom: true,
+            });
           }
         }
-      } catch {
-        // Ignore storage errors
       }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+      window.localStorage.removeItem(LEGACY_CUSTOM_PRESETS_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [nucleusPlaybooks, saveNucleusPlaybook]);
 
-  // Watch for newly spawned isolated Cell to finish cloud/local creation, then switch & sync all 9 fields
+  // Watch for newly spawned isolated Cell to finish cloud/local creation
   useEffect(() => {
     if (!pendingSpawn) return;
     const match = clientCells.find((c) => c.name === pendingSpawn.name);
@@ -527,11 +427,6 @@ export default function NucleusPage() {
     return () => window.clearTimeout(timer);
   }, [clientCells, pendingSpawn, switchCell]);
 
-  const allPlaybooks = useMemo(
-    () => [...BUILTIN_PLAYBOOKS, ...customPresets],
-    [customPresets]
-  );
-
   const activeSampleLead =
     prospects.length > 0 ? prospects[sampleIdx % prospects.length] : null;
 
@@ -540,9 +435,9 @@ export default function NucleusPage() {
       resolvePreviewIdentity(
         activeSampleLead?.name || "Taniya",
         activeSampleLead?.company || "ThriveFuel Digital Marketing In Las Vegas",
-        activeSampleLead?.address || "Las Vegas, NV"
+        activeSampleLead?.address || scrapePlanner.activeCity || "Las Vegas, NV"
       ),
-    [activeSampleLead]
+    [activeSampleLead, scrapePlanner.activeCity]
   );
 
   const liveCookedPreview = useMemo(() => {
@@ -559,14 +454,11 @@ export default function NucleusPage() {
       form.ctaQuestion.trim() ||
       "Want me to trigger a 12-second live AI test call to your cell?";
     const booking = form.bookingLink.trim() || "https://voicel.xyz/founding";
-    const greetWord =
-      form.brandTone === "Direct Executive"
-        ? "Hi"
-        : form.brandTone === "High-Energy Closer"
-          ? "Hey"
-          : "Hey";
+    const greetWord = form.brandTone === "Direct Executive" ? "Hi" : "Hey";
 
-    const localTag = resolvedSample.city ? ` here in ${resolvedSample.city}` : "";
+    const localTag = resolvedSample.city
+      ? ` here in ${resolvedSample.city}`
+      : "";
     const salutation = resolvedSample.hasHuman
       ? `${greetWord} ${resolvedSample.firstName}`
       : `${greetWord} ${resolvedSample.shortCompany} team`;
@@ -640,7 +532,6 @@ export default function NucleusPage() {
       };
     }
 
-    // IG, FB, TikTok DMs
     const platform =
       previewChannel === "instagram"
         ? "IG"
@@ -667,13 +558,7 @@ export default function NucleusPage() {
       subject: "",
       body: `${salutation} — didn't want to crowd your ${platform} DMs. If stopping ${pain} is on your list, peek here anytime: ${booking}`,
     };
-  }, [
-    form,
-    goals.repName,
-    previewChannel,
-    previewStage,
-    resolvedSample,
-  ]);
+  }, [form, goals.repName, previewChannel, previewStage, resolvedSample]);
 
   const previewKey = `${previewChannel}::${previewStage}::${sampleIdx}::${form.businessName}::${form.coreOffer}::${form.ctaQuestion}`;
   const activeGeminiMatch =
@@ -686,42 +571,10 @@ export default function NucleusPage() {
     ? activeGeminiMatch.body
     : liveCookedPreview.body;
 
-  // Auto-recommended Google Maps scrape queries derived live from the active Nucleus
-  const suggestedScrapeQueries = useMemo(() => {
-    const hay = `${form.niche} ${form.icpSummary} ${form.coreOffer}`.toLowerCase();
-    if (hay.includes("agency") || hay.includes("agencies") || hay.includes("client cell")) {
-      return [
-        "marketing agency",
-        "advertising agency",
-        "web design agency",
-        "seo agency",
-      ];
-    }
-    if (hay.includes("spa") || hay.includes("dental") || hay.includes("dentist") || hay.includes("patient")) {
-      return [
-        "medical spa",
-        "cosmetic dentist",
-        "dental implants",
-        "plastic surgery clinic",
-      ];
-    }
-    if (hay.includes("roof") || hay.includes("homeowner") || hay.includes("contractor") || hay.includes("hvac")) {
-      return [
-        "roofing contractor",
-        "kitchen remodeler",
-        "hvac contractor",
-        "water damage restoration",
-      ];
-    }
-    return [
-      `${form.niche.split("&")[0]?.trim() || "marketing agency"}`,
-      "roofing contractor",
-      "medical spa",
-      "kitchen remodeler",
-    ];
-  }, [form.coreOffer, form.icpSummary, form.niche]);
-
-  const handleApplyPlaybookToCurrentCell = (preset: NucleusPlaybookPreset) => {
+  // =========================================================
+  // PLAYBOOK CRUD (LOAD, SPAWN, ADD, EDIT, DUPLICATE, DELETE)
+  // =========================================================
+  const handleApplyPlaybookToCurrentCell = (preset: NucleusPlaybookItem) => {
     const nextNucleus: OfferNucleus =
       preset.id === "client_fulfillment_dfy" && activeCell.type === "client"
         ? { ...preset.nucleus, businessName: activeCell.name }
@@ -734,9 +587,7 @@ export default function NucleusPage() {
     window.setTimeout(() => setSavedFlag(false), 1800);
   };
 
-  const handleSpawnIsolatedCellFromPlaybook = (
-    preset: NucleusPlaybookPreset
-  ) => {
+  const handleSpawnIsolatedCellFromPlaybook = (preset: NucleusPlaybookItem) => {
     const existing = clientCells.find(
       (c) => c.name.toLowerCase() === preset.suggestedCellName.toLowerCase()
     );
@@ -762,54 +613,109 @@ export default function NucleusPage() {
     });
   };
 
-  const handleSaveCustomPreset = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanTitle = customPresetTitle.trim();
-    if (!cleanTitle) return;
-
-    const created: NucleusPlaybookPreset = {
-      id: `custom-${Date.now()}`,
-      badge: "Saved Custom Playbook",
-      title: cleanTitle,
-      subtitle: `${form.businessName} · ${form.niche}`,
-      suggestedCellName: cleanTitle,
-      suggestedRetainerUsd: 2500,
-      scrapeQueries: suggestedScrapeQueries,
-      nucleus: { ...form },
-      isCustom: true,
-    };
-
-    const nextList = [...customPresets, created];
-    setCustomPresets(nextList);
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(
-          CUSTOM_PRESETS_STORAGE_KEY,
-          JSON.stringify(nextList)
-        );
-      } catch {
-        // Ignore storage quota warnings
-      }
-    }
-    setCustomPresetTitle("");
-    setSavePresetOpen(false);
-    showToast(`Saved "${cleanTitle}" to your 1-click Nucleus Playbooks`);
+  const openNewPlaybookFromCurrentForm = () => {
+    setEditingPlaybookId(null);
+    setPbTitle(`${form.businessName} Playbook`);
+    setPbBadge("Custom Playbook");
+    setPbSubtitle(`${form.niche} · ${form.icpSummary}`.slice(0, 120));
+    setPbCellName(`${form.businessName} Cell`);
+    setPbRetainerUsd(2500);
+    setPbScrapeQueriesText(activeScrapeList.queries.join("\n"));
+    setPbNucleusDraft({ ...form });
+    setPlaybookModalOpen(true);
   };
 
-  const handleDeleteCustomPreset = (id: string) => {
-    const nextList = customPresets.filter((p) => p.id !== id);
-    setCustomPresets(nextList);
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(
-          CUSTOM_PRESETS_STORAGE_KEY,
-          JSON.stringify(nextList)
-        );
-      } catch {
-        // Ignore storage quota warnings
-      }
+  const openEditExistingPlaybook = (preset: NucleusPlaybookItem) => {
+    setEditingPlaybookId(preset.id);
+    setPbTitle(preset.title);
+    setPbBadge(preset.badge);
+    setPbSubtitle(preset.subtitle);
+    setPbCellName(preset.suggestedCellName);
+    setPbRetainerUsd(preset.suggestedRetainerUsd || 2500);
+    setPbScrapeQueriesText((preset.scrapeQueries || []).join("\n"));
+    setPbNucleusDraft({ ...preset.nucleus });
+    setPlaybookModalOpen(true);
+  };
+
+  const handleDuplicatePlaybook = (preset: NucleusPlaybookItem) => {
+    saveNucleusPlaybook({
+      badge: preset.badge,
+      title: `${preset.title} (Copy)`,
+      subtitle: preset.subtitle,
+      suggestedCellName: `${preset.suggestedCellName} Copy`,
+      suggestedRetainerUsd: preset.suggestedRetainerUsd,
+      scrapeQueries: [...preset.scrapeQueries],
+      nucleus: { ...preset.nucleus },
+      isCustom: true,
+    });
+  };
+
+  const handleCommitPlaybookModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanQueries = pbScrapeQueriesText
+      .split(/\r?\n|,/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    saveNucleusPlaybook({
+      id: editingPlaybookId || undefined,
+      badge: pbBadge,
+      title: pbTitle,
+      subtitle: pbSubtitle || `${pbNucleusDraft.businessName} · ${pbNucleusDraft.niche}`,
+      suggestedCellName: pbCellName || pbTitle,
+      suggestedRetainerUsd: Number(pbRetainerUsd) || 2500,
+      scrapeQueries: cleanQueries.length > 0 ? cleanQueries : ["marketing agency"],
+      nucleus: pbNucleusDraft,
+      isCustom: true,
+    });
+
+    setPlaybookModalOpen(false);
+  };
+
+  // =========================================================
+  // CUSTOM NAMED ORDERED SCRAPE LIST HELPERS (SYNCED WITH CHLOE & PROSPECTS)
+  // =========================================================
+  const handleAddQueryToActiveList = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newQueryInput.trim();
+    if (!clean) return;
+    saveCustomScrapeList({
+      id: activeScrapeList.id,
+      name: activeScrapeList.name,
+      queries: [...activeScrapeList.queries, clean],
+    });
+    setNewQueryInput("");
+  };
+
+  const handleRemoveQueryFromActiveList = (kw: string) => {
+    const remaining = activeScrapeList.queries.filter((q) => q !== kw);
+    if (remaining.length === 0) {
+      showToast("Keep at least 1 query in a scrape list");
+      return;
     }
-    showToast("Removed custom playbook preset");
+    saveCustomScrapeList({
+      id: activeScrapeList.id,
+      name: activeScrapeList.name,
+      queries: remaining,
+    });
+  };
+
+  const handleCreateNewScrapeList = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = newListNameDraft.trim();
+    if (!cleanName) return;
+    const queries = newListQueriesDraft
+      .split(/\r?\n|,/)
+      .map((q) => q.trim())
+      .filter(Boolean);
+
+    saveCustomScrapeList({
+      name: cleanName,
+      queries: queries.length > 0 ? queries : ["marketing agency", "web design agency"],
+    });
+    setNewListNameDraft("");
+    setNewListQueriesDraft("");
+    setNewListModalOpen(false);
   };
 
   const handleTestLiveGemini = async () => {
@@ -830,7 +736,7 @@ export default function NucleusPage() {
           prospect: activeSampleLead || {
             name: "Taniya",
             company: "Social By Taniya",
-            address: scrapeCityDraft,
+            address: scrapePlanner.activeCity || "Las Vegas, NV",
           },
         }),
       });
@@ -841,7 +747,8 @@ export default function NucleusPage() {
             key: previewKey,
             subject: data.subject ? String(data.subject) : undefined,
             body: String(data.body),
-            source: data.source === "gemini" ? "Gemini 3.8 Live" : "Smart Cooker",
+            source:
+              data.source === "gemini" ? "Gemini 3.8 Live" : "Smart Cooker",
           });
         }
       }
@@ -886,21 +793,22 @@ export default function NucleusPage() {
               {activeCell.name} · Biological Cell Brain
             </span>
             <span className="px-2 py-0.5 rounded-full bg-white/6 border border-white/10 font-mono text-[10px] text-slate-300">
-              {activeCell.type === "house" ? "House Workspace" : "Isolated Client Cell"}
+              {activeCell.type === "house"
+                ? "House Workspace"
+                : "Isolated Client Cell"}
             </span>
           </div>
           <h1 className="text-2xl font-bold text-white tracking-tight mt-0.5">
-            Offer Nucleus &amp; Playbook Switcher
+            Offer Nucleus &amp; Editable Playbooks
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Load a 1-click House or Client playbook (or customize below). Syncs
-            6-Channel AI Blitz copy, Power Dialer scripts &amp; AI Zoe sub-15s
-            inbound calls immediately.
+            Load, edit, duplicate, or create 1-click playbooks. Syncs 6-Channel
+            AI Blitz copy, Power Dialer scripts, AI Chloe scrape lists &amp; AI
+            Zoe sub-15s calls immediately.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Direct Cell Switcher right inside /nucleus */}
           <div className="inline-flex items-center gap-1.5 bg-[#11151A] border border-white/12 rounded-xl px-3 py-1.5 text-xs">
             <Layers className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
             <span className="text-slate-400 font-mono text-[10px] uppercase">
@@ -942,63 +850,47 @@ export default function NucleusPage() {
       </div>
 
       {/* =========================================================
-          1-CLICK HOUSE & AGENCY PLAYBOOK PRESET BAR
+          1-CLICK EDITABLE HOUSE & AGENCY PLAYBOOK PRESET BAR
           ========================================================= */}
       <div className="bg-[#11151A] border border-white/10 rounded-2xl p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF]">
-              1-Click Offer Mode Switcher · House ($4k / $1.5k) &amp; Client Blueprints
+              1-Click Offer Mode Switcher · Fully Editable Playbooks ({nucleusPlaybooks.length})
             </span>
             <p className="text-xs text-slate-400 mt-0.5">
               Click <strong className="text-white">Load &amp; Sync Here</strong>{" "}
-              to switch your current Cell&apos;s pitch immediately, or{" "}
-              <strong className="text-[#2DD4BF]">Spawn Isolated Cell</strong> so
-              Agencies and Local Operators stay in separate lead vaults.
+              to switch your current Cell&apos;s pitch,{" "}
+              <strong className="text-[#2DD4BF]">Isolated Cell</strong> to
+              separate vaults, or use the <strong className="text-white">Edit / Trash</strong>{" "}
+              icons on any card to customize or clean up presets.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setSavePresetOpen((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B0D10] hover:bg-[#1A2027] border border-white/12 px-3 py-2 text-xs font-semibold text-white cursor-pointer"
-          >
-            <BookmarkPlus className="w-3.5 h-3.5 text-[#2DD4BF]" />
-            <span>Save Current as Preset</span>
-          </button>
-        </div>
-
-        {savePresetOpen && (
-          <form
-            onSubmit={handleSaveCustomPreset}
-            className="rounded-xl bg-[#0B0D10] border border-[#2DD4BF]/35 p-3 flex flex-wrap items-center gap-2 text-xs"
-          >
-            <input
-              type="text"
-              value={customPresetTitle}
-              onChange={(e) => setCustomPresetTitle(e.target.value)}
-              placeholder="Preset name (e.g. Solar $1.5k Founding or Miami MedSpa Client)..."
-              className="flex-1 min-w-56 bg-[#11151A] border border-white/12 rounded-lg px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
-              required
-            />
-            <button
-              type="submit"
-              className="rounded-lg bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold px-4 py-2 cursor-pointer"
-            >
-              Save Playbook
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setSavePresetOpen(false)}
-              className="rounded-lg bg-white/6 hover:bg-white/12 text-slate-300 px-3 py-2 cursor-pointer"
+              onClick={resetDefaultNucleusPlaybooks}
+              title="Restore the 5 official Voicel default playbooks"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 px-3 py-2 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
             >
-              Cancel
+              <RotateCcw className="w-3.5 h-3.5 text-[#2DD4BF]" />
+              <span>Restore Defaults</span>
             </button>
-          </form>
-        )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-          {allPlaybooks.map((preset) => {
+            <button
+              type="button"
+              onClick={openNewPlaybookFromCurrentForm}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/45 px-3.5 py-2 text-xs font-extrabold text-[#2DD4BF] cursor-pointer"
+            >
+              <BookmarkPlus className="w-3.5 h-3.5" />
+              <span>+ New Playbook from Editor</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+          {nucleusPlaybooks.map((preset) => {
             const isLoaded =
               form.coreOffer.trim() === preset.nucleus.coreOffer.trim() &&
               form.niche.trim() === preset.nucleus.niche.trim();
@@ -1014,19 +906,37 @@ export default function NucleusPage() {
               >
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#2DD4BF]/15 text-[#2DD4BF]">
+                    <span className="font-mono text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#2DD4BF]/15 text-[#2DD4BF] truncate">
                       {preset.badge}
                     </span>
-                    {preset.isCustom && (
+                    <div className="inline-flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => handleDeleteCustomPreset(preset.id)}
-                        title="Delete custom preset"
-                        className="text-slate-500 hover:text-rose-400 cursor-pointer"
+                        onClick={() => openEditExistingPlaybook(preset)}
+                        title="Edit or rename playbook"
+                        className="p-1 rounded bg-white/5 hover:bg-white/12 text-slate-300 hover:text-white cursor-pointer"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Pencil className="w-3 h-3" />
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => handleDuplicatePlaybook(preset)}
+                        title="Duplicate playbook"
+                        className="p-1 rounded bg-white/5 hover:bg-white/12 text-slate-300 hover:text-white cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                      </button>
+                      {nucleusPlaybooks.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => deleteNucleusPlaybook(preset.id)}
+                          title="Delete playbook"
+                          className="p-1 rounded bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <h3 className="text-xs font-bold text-white">
                     {preset.title}
@@ -1072,7 +982,7 @@ export default function NucleusPage() {
         </div>
       </div>
 
-      {/* MAIN 2-COLUMN EDITOR + LIVE 6-CHANNEL RECEPTOR PREVIEW */}
+      {/* MAIN 2-COLUMN EDITOR + LIVE 6-CHANNEL RECEPTOR & ORDERED SCRAPE LIST */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <form
           onSubmit={handleSave}
@@ -1187,7 +1097,7 @@ export default function NucleusPage() {
                 onChange={(e) =>
                   setForm({ ...form, proofPoint: e.target.value })
                 }
-                placeholder="e.g. 3.4x more booked appointments + Founding lifetime spots before Dec 31"
+                placeholder="e.g. 3.4x more booked appointments + Founding lifetime spots"
                 className="w-full bg-[#0B0D10] border border-white/10 rounded-xl p-3 text-white outline-none focus:border-[#2DD4BF] resize-none"
               />
             </div>
@@ -1245,7 +1155,7 @@ export default function NucleusPage() {
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-3 pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <button
               type="button"
               disabled={!hasUnsavedChanges}
@@ -1275,7 +1185,7 @@ export default function NucleusPage() {
           </div>
         </form>
 
-        {/* RIGHT COLUMN: REAL-TIME 6-CHANNEL + GEMINI + ZOE + SCRAPE PREVIEW */}
+        {/* RIGHT COLUMN: REAL-TIME 6-CHANNEL + GEMINI + ZOE + SYNCED ORDERED SCRAPE LIST */}
         <div className="lg:col-span-5 space-y-4">
           <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-white/8">
@@ -1323,7 +1233,6 @@ export default function NucleusPage() {
               </div>
             </div>
 
-            {/* 6 Channel Switcher Pills */}
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
               {PREVIEW_CHANNELS.map((ch) => {
                 const active = previewChannel === ch.id;
@@ -1344,7 +1253,6 @@ export default function NucleusPage() {
               })}
             </div>
 
-            {/* Stage Toggle + Live Gemini Test Button */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1 bg-[#0B0D10] border border-white/10 rounded-xl p-1">
                 {PREVIEW_STAGES.map((st) => (
@@ -1380,7 +1288,6 @@ export default function NucleusPage() {
               </button>
             </div>
 
-            {/* Live Blitz Output */}
             <div className="bg-[#0B0D10] border border-white/8 rounded-xl p-4 space-y-2 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
@@ -1402,7 +1309,6 @@ export default function NucleusPage() {
               </p>
             </div>
 
-            {/* Live AI Zoe Speed-to-Lead Greeting */}
             <div className="bg-[#0B0D10] border border-[#2DD4BF]/25 rounded-xl p-4 space-y-1.5 text-xs">
               <span className="text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF] flex items-center gap-1.5">
                 <Bot className="w-3.5 h-3.5" />
@@ -1418,39 +1324,104 @@ export default function NucleusPage() {
             </div>
           </div>
 
-          {/* AUTO-RECOMMENDED GOOGLE MAPS SCRAPE QUERIES CARD */}
+          {/* =========================================================
+              LIVE SYNCED CUSTOM ORDERED SCRAPE LIST CARD (SYNCED WITH PROSPECTS & AI CHLOE)
+              ========================================================= */}
           <div className="bg-[#11151A] border border-white/8 rounded-2xl p-4 space-y-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <MapPin className="w-3.5 h-3.5 text-[#2DD4BF]" />
                 <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF]">
-                  AI Scrape Queries Matched to This Nucleus
+                  Custom Ordered Scrape List (Synced to AI Chloe)
                 </span>
               </div>
               <input
                 type="text"
-                value={scrapeCityDraft}
-                onChange={(e) => setScrapeCityDraft(e.target.value)}
+                value={scrapePlanner.activeCity}
+                onChange={(e) =>
+                  updateScrapePlanner({ activeCity: e.target.value })
+                }
                 placeholder="City, ST"
                 className="bg-[#0B0D10] border border-white/12 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white outline-none focus:border-[#2DD4BF] w-36"
               />
             </div>
 
-            <div className="space-y-1.5">
-              {suggestedScrapeQueries.map((q) => {
-                const fullQuery = `${q} ${scrapeCityDraft}`.trim();
+            <div className="flex items-center gap-2">
+              <select
+                value={activeScrapeList.id}
+                onChange={(e) => setActiveScrapeListId(e.target.value)}
+                className="flex-1 bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-1.5 text-xs font-bold text-white outline-none focus:border-[#2DD4BF]"
+              >
+                {scrapeLists.map((sl) => (
+                  <option key={sl.id} value={sl.id}>
+                    {sl.name} ({sl.queries.length} ordered queries)
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => setNewListModalOpen(true)}
+                className="rounded-xl bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 px-2.5 py-1.5 text-[11px] font-extrabold text-[#2DD4BF] cursor-pointer whitespace-nowrap"
+              >
+                + New List
+              </button>
+
+              {scrapeLists.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => deleteCustomScrapeList(activeScrapeList.id)}
+                  title="Delete selected scrape list"
+                  className="p-1.5 rounded-xl bg-[#0B0D10] border border-white/10 text-slate-400 hover:text-rose-300 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
+              {activeScrapeList.queries.map((q, idx) => {
+                const fullQuery = `${q} ${scrapePlanner.activeCity}`.trim();
                 const mapsHref = `https://www.google.com/maps/search/${encodeURIComponent(
                   fullQuery
                 )}`;
                 return (
                   <div
-                    key={q}
-                    className="rounded-xl bg-[#0B0D10] border border-white/8 px-3 py-2 flex items-center justify-between gap-2"
+                    key={`${activeScrapeList.id}-${q}-${idx}`}
+                    className="rounded-xl bg-[#0B0D10] border border-white/8 px-2.5 py-2 flex items-center justify-between gap-2"
                   >
-                    <span className="font-mono text-[11px] text-slate-200 truncate">
-                      {fullQuery}
-                    </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-5 h-5 rounded-md bg-[#11151A] border border-white/10 font-mono text-[10px] font-bold text-[#2DD4BF] flex items-center justify-center shrink-0">
+                        {idx + 1}
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-200 truncate">
+                        {fullQuery}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() =>
+                          moveScrapeListQuery(activeScrapeList.id, idx, "up")
+                        }
+                        title="Move up in AI Chloe execution order"
+                        className="p-1 rounded bg-white/5 hover:bg-white/12 disabled:opacity-25 text-slate-300 cursor-pointer"
+                      >
+                        <ArrowUp className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === activeScrapeList.queries.length - 1}
+                        onClick={() =>
+                          moveScrapeListQuery(activeScrapeList.id, idx, "down")
+                        }
+                        title="Move down in AI Chloe execution order"
+                        className="p-1 rounded bg-white/5 hover:bg-white/12 disabled:opacity-25 text-slate-300 cursor-pointer"
+                      >
+                        <ArrowDown className="w-3 h-3" />
+                      </button>
                       <button
                         type="button"
                         onClick={async () => {
@@ -1480,19 +1451,359 @@ export default function NucleusPage() {
                         <span>Maps</span>
                         <ExternalLink className="w-2.5 h-2.5" />
                       </a>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveQueryFromActiveList(q)}
+                        title="Remove keyword"
+                        className="p-1 rounded text-slate-500 hover:text-rose-300 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
                     </div>
                   </div>
                 );
               })}
             </div>
 
-            <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
-              <span>Open in Maps → click Voicel Chrome Extractor (300/run)</span>
+            <form
+              onSubmit={handleAddQueryToActiveList}
+              className="flex items-center gap-1.5 pt-1"
+            >
+              <input
+                type="text"
+                value={newQueryInput}
+                onChange={(e) => setNewQueryInput(e.target.value)}
+                placeholder="Add keyword in order (e.g. custom pool builder)..."
+                className="flex-1 bg-[#0B0D10] border border-white/12 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#2DD4BF]"
+              />
+              <button
+                type="submit"
+                disabled={!newQueryInput.trim()}
+                className="rounded-lg bg-white hover:bg-slate-100 disabled:opacity-35 text-[#0B0D10] font-extrabold text-[11px] px-3 py-1.5 cursor-pointer"
+              >
+                + Add
+              </button>
+            </form>
+
+            <div className="flex items-center justify-between text-[11px] text-slate-400 pt-0.5">
+              <span>
+                Exact #1 → #{activeScrapeList.queries.length} order runs inside
+                AI Chloe &amp; Prospects Drawer
+              </span>
               <Phone className="w-3.5 h-3.5 text-[#2DD4BF]" />
             </div>
           </div>
         </div>
       </div>
+
+      {/* =========================================================
+          MODAL 1: CREATE OR EDIT NUCLEUS PLAYBOOK
+          ========================================================= */}
+      {playbookModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleCommitPlaybookModal}
+            className="bg-[#11151A] border border-white/12 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-xs"
+          >
+            <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between shrink-0">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF]">
+                  {editingPlaybookId ? "Edit Playbook" : "Create New Playbook"}
+                </span>
+                <h3 className="text-base font-bold text-white mt-0.5">
+                  {editingPlaybookId
+                    ? `Editing "${pbTitle}"`
+                    : "Save Reusable Offer Nucleus Playbook"}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPlaybookModalOpen(false)}
+                className="p-1.5 rounded-lg bg-[#0B0D10] text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-slate-400 block mb-1">
+                    Playbook Card Title
+                  </label>
+                  <input
+                    type="text"
+                    value={pbTitle}
+                    onChange={(e) => setPbTitle(e.target.value)}
+                    placeholder="e.g. Solar $1.5k Founding"
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-[#2DD4BF]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">
+                    Top Badge Label
+                  </label>
+                  <input
+                    type="text"
+                    value={pbBadge}
+                    onChange={(e) => setPbBadge(e.target.value)}
+                    placeholder="e.g. House Outbound · $1,500 Close"
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-slate-400 block mb-1">
+                  Card Subtitle / Summary
+                </label>
+                <input
+                  type="text"
+                  value={pbSubtitle}
+                  onChange={(e) => setPbSubtitle(e.target.value)}
+                  className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-slate-400 block mb-1">
+                    Suggested Isolated Cell Name
+                  </label>
+                  <input
+                    type="text"
+                    value={pbCellName}
+                    onChange={(e) => setPbCellName(e.target.value)}
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">
+                    Sender / Business Name
+                  </label>
+                  <input
+                    type="text"
+                    value={pbNucleusDraft.businessName}
+                    onChange={(e) =>
+                      setPbNucleusDraft({
+                        ...pbNucleusDraft,
+                        businessName: e.target.value,
+                      })
+                    }
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-slate-400 block mb-1">
+                    Vertical / Niche
+                  </label>
+                  <input
+                    type="text"
+                    value={pbNucleusDraft.niche}
+                    onChange={(e) =>
+                      setPbNucleusDraft({
+                        ...pbNucleusDraft,
+                        niche: e.target.value,
+                      })
+                    }
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">
+                    Booking / Offer URL
+                  </label>
+                  <input
+                    type="text"
+                    value={pbNucleusDraft.bookingLink}
+                    onChange={(e) =>
+                      setPbNucleusDraft({
+                        ...pbNucleusDraft,
+                        bookingLink: e.target.value,
+                      })
+                    }
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-slate-400 block mb-1">
+                  Core Offer Hook
+                </label>
+                <textarea
+                  rows={2}
+                  value={pbNucleusDraft.coreOffer}
+                  onChange={(e) =>
+                    setPbNucleusDraft({
+                      ...pbNucleusDraft,
+                      coreOffer: e.target.value,
+                    })
+                  }
+                  className="w-full bg-[#0B0D10] border border-white/12 rounded-xl p-2.5 text-white outline-none focus:border-[#2DD4BF]"
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-slate-400 block mb-1">
+                    Pain Point Solved
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={pbNucleusDraft.painPointSolved}
+                    onChange={(e) =>
+                      setPbNucleusDraft({
+                        ...pbNucleusDraft,
+                        painPointSolved: e.target.value,
+                      })
+                    }
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-xl p-2.5 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">
+                    Proof Point
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={pbNucleusDraft.proofPoint}
+                    onChange={(e) =>
+                      setPbNucleusDraft({
+                        ...pbNucleusDraft,
+                        proofPoint: e.target.value,
+                      })
+                    }
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-xl p-2.5 text-white outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-slate-400 block mb-1">
+                  CTA Question
+                </label>
+                <input
+                  type="text"
+                  value={pbNucleusDraft.ctaQuestion}
+                  onChange={(e) =>
+                    setPbNucleusDraft({
+                      ...pbNucleusDraft,
+                      ctaQuestion: e.target.value,
+                    })
+                  }
+                  className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+                />
+              </div>
+
+              <div>
+                <label className="text-slate-400 block mb-1">
+                  Default Ordered Scrape Queries (1 per line — used by AI Chloe)
+                </label>
+                <textarea
+                  rows={3}
+                  value={pbScrapeQueriesText}
+                  onChange={(e) => setPbScrapeQueriesText(e.target.value)}
+                  placeholder={"marketing agency\nweb design agency"}
+                  className="w-full bg-[#0B0D10] border border-white/12 rounded-xl p-2.5 font-mono text-[11px] text-slate-200 outline-none focus:border-[#2DD4BF]"
+                />
+              </div>
+            </div>
+
+            <div className="px-6 py-4 bg-[#0E1217] border-t border-white/10 flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setPlaybookModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-[#1A2027] text-slate-200 font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold cursor-pointer"
+              >
+                {editingPlaybookId ? "Save Playbook Changes" : "Create Playbook"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* =========================================================
+          MODAL 2: CREATE NEW NAMED ORDERED SCRAPE LIST
+          ========================================================= */}
+      {newListModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleCreateNewScrapeList}
+            className="bg-[#11151A] border border-white/12 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">
+                Create Named Scrape List
+              </h3>
+              <button
+                type="button"
+                onClick={() => setNewListModalOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="text-slate-400 block mb-1">List Name</label>
+              <input
+                type="text"
+                value={newListNameDraft}
+                onChange={(e) => setNewListNameDraft(e.target.value)}
+                placeholder="e.g. No-Website Contractors Pack"
+                className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-[#2DD4BF]"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="text-slate-400 block mb-1">
+                Ordered Search Queries (1 per line — AI Chloe runs #1 → last)
+              </label>
+              <textarea
+                rows={5}
+                value={newListQueriesDraft}
+                onChange={(e) => setNewListQueriesDraft(e.target.value)}
+                placeholder={
+                  "roofing contractor\nplumbing contractor\nhvac contractor\nconcrete contractor"
+                }
+                className="w-full bg-[#0B0D10] border border-white/12 rounded-xl p-3 font-mono text-[11px] text-slate-200 outline-none focus:border-[#2DD4BF]"
+                required
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setNewListModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-[#1A2027] text-slate-200 font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold cursor-pointer"
+              >
+                Save Scrape List
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

@@ -113,12 +113,68 @@ export interface StickyVaultReceipt {
   listName?: string;
   importedCount?: number;
   totalRowsSubmitted?: number;
+  skippedNoPhoneCount: number;
+  noWebsiteCount: number;
   duplicatesRemovedCount?: number;
   mergedFieldsCount?: number;
   estimatedSavedUsd?: number;
   channelCounts?: Record<string, number>;
   importedIds?: string[];
   customBatchNote?: string;
+}
+
+export interface StickyVaultImportOptions {
+  csvText: string;
+  listName: string;
+  mapping?: Partial<LeadImportColumnMapping>;
+  workspaceId?: string;
+  autoDedupe?: boolean;
+  batchNote?: string;
+  skipNoPhone?: boolean;
+  skipNoPhoneLeads?: boolean;
+  autoRouteNoWebsite?: boolean;
+  tagNoWebsite?: boolean;
+}
+
+export interface CustomScrapeList {
+  id: string;
+  name: string;
+  queries: string[];
+  updatedAtLabel: string;
+}
+
+export interface RepVaultNote {
+  id: string;
+  title: string;
+  body: string;
+  pinned: boolean;
+  updatedAtLabel: string;
+}
+
+export interface NucleusPlaybookItem {
+  id: string;
+  badge: string;
+  title: string;
+  subtitle: string;
+  suggestedCellName: string;
+  suggestedRetainerUsd: number;
+  scrapeQueries: string[];
+  nucleus: OfferNucleus;
+  isCustom?: boolean;
+}
+
+export interface BatchVerifyProgress {
+  active: boolean;
+  running: boolean;
+  processed: number;
+  completed: number;
+  total: number;
+  cacheHits: number;
+  liveLookups: number;
+  estimatedCostUsd: number;
+  isCancelling?: boolean;
+  workspaceId?: string;
+  listName?: string;
 }
 
 export interface ScrapePlannerState {
@@ -128,6 +184,10 @@ export interface ScrapePlannerState {
   completedQueryKeys: string[];
   customQueries: string[];
   dailyNotes: string;
+  activeScrapeListId?: string;
+  scrapeLists?: CustomScrapeList[];
+  noteVault?: RepVaultNote[];
+  playbooks?: NucleusPlaybookItem[];
   updatedAtLabel: string;
 }
 
@@ -376,14 +436,7 @@ interface VoicelContextValue {
   updateProspect: (id: string, patch: Partial<Prospect>) => void;
   deleteProspects: (ids: string[]) => void;
   previewCsvForMapping: (csvText: string) => CsvMappingPreview;
-  importMappedCsv: (params: {
-    csvText: string;
-    listName: string;
-    mapping?: Partial<LeadImportColumnMapping>;
-    workspaceId?: string;
-    autoDedupe?: boolean;
-    batchNote?: string;
-  }) => ImportSummaryResult;
+  importMappedCsv: (params: StickyVaultImportOptions) => ImportSummaryResult;
   importCsvText: (csvText: string, listName?: string) => number;
   verifyProspectsBatch: (options?: {
     ids?: string[];
@@ -406,6 +459,57 @@ interface VoicelContextValue {
   scrapePlanner: ScrapePlannerState;
   updateScrapePlanner: (patch: Partial<ScrapePlannerState>) => void;
   toggleScrapeQueryCompleted: (queryKey: string) => void;
+
+  /** Vault Hygiene, No-Website Pitching & Chunked Batch Verification */
+  noWebsiteCount: number;
+  unverifiedWithPhoneCount: number;
+  autoDeleteNoPhoneOnImport: boolean;
+  setAutoDeleteNoPhoneOnImport: (enabled: boolean) => void;
+  purgeNoPhoneLeads: (options?: {
+    workspaceId?: string;
+    listName?: string;
+  }) => { removedCount: number };
+  mergeAndRenameLists: (
+    input: {
+      sourceLists: string[];
+      targetListName: string;
+    }
+  ) => { updatedCount: number; targetListName: string };
+  sweepAndTagNoWebsiteLeads: (options?: {
+    moveToPitchList?: boolean;
+    workspaceId?: string;
+  }) => { taggedCount: number; movedCount: number; listName: string };
+  batchVerifyProgress: BatchVerifyProgress | null;
+  cancelBatchVerification: () => void;
+
+  scrapeLists: CustomScrapeList[];
+  activeScrapeList: CustomScrapeList;
+  setActiveScrapeListId: (listId: string) => void;
+  saveCustomScrapeList: (input: {
+    id?: string;
+    name: string;
+    queries: string[];
+  }) => CustomScrapeList;
+  deleteCustomScrapeList: (listId: string) => void;
+  moveScrapeListQuery: (
+    listId: string,
+    index: number,
+    direction: "up" | "down"
+  ) => void;
+  noteVault: RepVaultNote[];
+  saveVaultNote: (input: {
+    id?: string;
+    title: string;
+    body: string;
+    pinned?: boolean;
+  }) => RepVaultNote;
+  deleteVaultNote: (noteId: string) => void;
+  nucleusPlaybooks: NucleusPlaybookItem[];
+  saveNucleusPlaybook: (
+    input: Omit<NucleusPlaybookItem, "id"> & { id?: string }
+  ) => NucleusPlaybookItem;
+  deleteNucleusPlaybook: (playbookId: string) => void;
+  resetDefaultNucleusPlaybooks: () => void;
 
   /** Account Notifications, Direct Messaging & Client/Founder Support Tickets */
   notifications: AppNotification[];
@@ -757,14 +861,207 @@ const ZERO_WALLET: UsageWallet = {
   balanceUsd: 0,
 };
 
+export const NO_WEBSITE_PITCH_LIST_NAME = "No Website · Web Build Pitch";
+
+const SOCIAL_OR_DIRECTORY_DOMAINS = [
+  "facebook.com",
+  "fb.com",
+  "instagram.com",
+  "tiktok.com",
+  "yelp.com",
+  "linktr.ee",
+  "yellowpages.com",
+  "bbb.org",
+  "angi.com",
+  "nextdoor.com",
+  "google.com",
+];
+
+export function hasRealBusinessWebsite(
+  input: string | { website?: string | null } | null | undefined
+): boolean {
+  const raw =
+    typeof input === "string"
+      ? input
+      : input && typeof input === "object"
+        ? input.website ?? ""
+        : "";
+  const cleaned = String(raw || "").trim().toLowerCase();
+  if (!cleaned || cleaned === "n/a" || cleaned === "none" || cleaned === "-") {
+    return false;
+  }
+  return !SOCIAL_OR_DIRECTORY_DOMAINS.some((d) => cleaned.includes(d));
+}
+
+export const DEFAULT_SCRAPE_LISTS: CustomScrapeList[] = [
+  {
+    id: "list-agency-4k",
+    name: "House · $4k Founding Agency",
+    queries: [
+      "marketing agency",
+      "advertising agency",
+      "web design agency",
+      "seo agency",
+    ],
+    updatedAtLabel: "Default",
+  },
+  {
+    id: "list-medspa-1500",
+    name: "House · $1.5k Med Spa & Dental",
+    queries: [
+      "medical spa",
+      "cosmetic dentist",
+      "dental implants",
+      "laser skin clinic",
+    ],
+    updatedAtLabel: "Default",
+  },
+  {
+    id: "list-roofing-1500",
+    name: "House · $1.5k Roofing & Contractors",
+    queries: [
+      "roofing contractor",
+      "kitchen remodeler",
+      "hvac contractor",
+      "water damage restoration",
+    ],
+    updatedAtLabel: "Default",
+  },
+];
+
+export const DEFAULT_NUCLEUS_PLAYBOOKS: NucleusPlaybookItem[] = [
+  {
+    id: "agency_4k",
+    badge: "$4,000 HOUSE",
+    title: "House · $4k Founding Agency",
+    subtitle: "Marketing, paid ads, web design & SEO agencies",
+    suggestedCellName: "House Agency Cell",
+    suggestedRetainerUsd: 4000,
+    scrapeQueries: [
+      "marketing agency",
+      "advertising agency",
+      "web design agency",
+      "seo agency",
+    ],
+    nucleus: {
+      businessName: "Voicel by Sivectra",
+      niche: "Agency Client Retention & <15s AI Speed-to-Lead",
+      icpSummary:
+        "Marketing, paid ads, web design, and lead-gen agencies running client campaigns",
+      coreOffer:
+        "install 1-click isolated client cells where AI Zoe calls your clients' inbound ad leads in under 15 seconds to book their calendar",
+      painPointSolved:
+        "clients waiting hours to call paid leads and blaming your agency's ads",
+      proofPoint:
+        "3.4x more booked client appointments + Founding Agency lifetime spots open before Dec 31 (zero $1,997/mo software bill)",
+      bookingLink: "https://voicel.xyz/founding",
+      ctaQuestion:
+        "Want me to trigger a 12-second live AI Zoe test call to your cell right now?",
+      brandTone: "Casual Peer",
+    },
+  },
+  {
+    id: "medspa_1500",
+    badge: "$1,500 BUNDLE",
+    title: "House · $1.5k Med Spa & Dental",
+    subtitle: "Medical spas, aesthetics clinics & cosmetic dentists",
+    suggestedCellName: "Med Spa Growth Cell",
+    suggestedRetainerUsd: 1500,
+    scrapeQueries: [
+      "medical spa",
+      "cosmetic dentist",
+      "dental implants",
+      "laser skin clinic",
+    ],
+    nucleus: {
+      businessName: "Voicel",
+      niche: "24/7 Patient Speed-to-Lead & Consult Booking",
+      icpSummary:
+        "Established medical spas, aesthetics clinics, and cosmetic dentists (20–250 Google reviews)",
+      coreOffer:
+        "have AI Zoe call every website and ad patient inquiry in under 15 seconds 24/7 to qualify and book consultations",
+      painPointSolved:
+        "losing half your high-ticket after-hours and weekend patient leads to slow callbacks",
+      proofPoint:
+        "391% higher inquiry-to-consult lift + $1,500 one-time Founding bundle (new site + 3 AI video ads + $0/mo OS)",
+      bookingLink: "https://voicel.xyz/founding",
+      ctaQuestion:
+        "Open to hearing a 12-second live AI Zoe test call on your cell?",
+      brandTone: "Casual Peer",
+    },
+  },
+  {
+    id: "roofing_1500",
+    badge: "$1,500 BUNDLE",
+    title: "House · $1.5k Roofing & Contractors",
+    subtitle: "Roofing, remodeling, HVAC & water damage operators",
+    suggestedCellName: "Home Services Cell",
+    suggestedRetainerUsd: 1500,
+    scrapeQueries: [
+      "roofing contractor",
+      "kitchen remodeler",
+      "hvac contractor",
+      "water damage restoration",
+    ],
+    nucleus: {
+      businessName: "Voicel",
+      niche: "24/7 Homeowner Speed-to-Lead & Estimate Booking",
+      icpSummary:
+        "Established roofing, remodeling, HVAC, and restoration operators (20–250 Google reviews)",
+      coreOffer:
+        "have AI Zoe call every homeowner web form and missed call in under 15 seconds 24/7 to qualify and book estimates",
+      painPointSolved:
+        "missing paid homeowner inquiries after 5 PM or while crews are out on jobs",
+      proofPoint:
+        "3.4x more booked estimates + $1,500 one-time Founding bundle before Dec 31 (speed-to-lead website + 3 AI video ads)",
+      bookingLink: "https://voicel.xyz/founding",
+      ctaQuestion:
+        "Want me to fire a 12-second live AI Zoe test call to your cell right now?",
+      brandTone: "Casual Peer",
+    },
+  },
+  {
+    id: "client_dfy",
+    badge: "CLIENT DFY",
+    title: "Agency Client · DFY Local Fulfillment",
+    subtitle: "Isolated fulfillment playbook for onboarded agency retainers",
+    suggestedCellName: "Client Growth Cell",
+    suggestedRetainerUsd: 2500,
+    scrapeQueries: [
+      "property management company",
+      "commercial real estate",
+      "insurance agency",
+      "hoa management",
+    ],
+    nucleus: {
+      businessName: "Client Growth Cell",
+      niche: "Local Inspections & Priority Consultations",
+      icpSummary: "Local homeowners, patients & property decision-makers",
+      coreOffer:
+        "schedule a priority consultation slot with same-week availability",
+      painPointSolved:
+        "waiting days for callbacks while high-intent inquiries go cold",
+      proofPoint:
+        "4.9-star local reputation with verified Google reviews and fast response",
+      bookingLink: "https://cal.com/voicel/client",
+      ctaQuestion:
+        "Does tomorrow morning or afternoon work better for a quick 10-minute slot?",
+      brandTone: "Casual Peer",
+    },
+  },
+];
+
 const DEFAULT_SCRAPE_PLANNER: ScrapePlannerState = {
   targetTotalLeads: 40000,
   targetDays: 30,
   activeCity: "Las Vegas, NV",
   completedQueryKeys: [],
   customQueries: [],
-  dailyNotes:
-    "Goal: 1,334 scraped leads/day (1 metro/day = 40,000 leads in 30 days).\n• Dedupe BEFORE verifying numbers ($0.004 cache guard).\n• Mobiles → Call + SMS + WhatsApp | Landlines → IG/FB DM + Email.",
+  dailyNotes: "",
+  activeScrapeListId: DEFAULT_SCRAPE_LISTS[0].id,
+  scrapeLists: DEFAULT_SCRAPE_LISTS,
+  noteVault: [],
+  playbooks: DEFAULT_NUCLEUS_PLAYBOOKS,
   updatedAtLabel: "Ready",
 };
 
@@ -1890,6 +2187,46 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     chloeMissions,
   } = store;
 
+  const noWebsiteCount = useMemo(
+    () =>
+      allProspects.filter((prospect) => !hasRealBusinessWebsite(prospect)).length,
+    [allProspects]
+  );
+
+  const unverifiedWithPhoneCount = useMemo(
+    () =>
+      allProspects.filter(
+        (prospect) =>
+          Boolean(prospect.phone?.trim()) &&
+          prospect.lineType === "unverified" &&
+          !prospect.validatedAt
+      ).length,
+    [allProspects]
+  );
+
+  const purgeNoPhoneLeads = useCallback(
+    (options?: { workspaceId?: string; listName?: string }) => {
+      let removedCount = 0;
+      const nextProspects = storeRef.current.allProspects.filter((prospect) => {
+        const matchesWorkspace =
+          !options?.workspaceId ||
+          !prospect.workspaceId ||
+          prospect.workspaceId === options.workspaceId;
+        const matchesList =
+          !options?.listName || prospect.listName === options.listName;
+        if (!matchesWorkspace || !matchesList) return true;
+        if (prospect.phone?.trim()) return true;
+        removedCount += 1;
+        return false;
+      });
+      setStore((prev) => {
+        return { ...prev, allProspects: nextProspects };
+      });
+      return { removedCount };
+    },
+    []
+  );
+
   const [activeLeadDrawerId, setActiveLeadDrawerId] = useState<string | null>(
     null
   );
@@ -1904,7 +2241,18 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
   const [isVerifyingBatch, setIsVerifyingBatch] = useState(false);
   const [lastBatchSummary, setLastBatchSummary] =
     useState<BatchVerifySummary | null>(null);
+  const [autoDeleteNoPhoneOnImport, setAutoDeleteNoPhoneOnImport] =
+    useState(false);
+  const [batchVerifyProgress, setBatchVerifyProgress] =
+    useState<BatchVerifyProgress | null>(null);
+  const cancelBatchVerifyRef = useRef(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const cancelBatchVerification = useCallback(() => {
+    cancelBatchVerifyRef.current = true;
+    setBatchVerifyProgress((prev) =>
+      prev ? { ...prev, isCancelling: true } : null
+    );
+  }, []);
 
   // Sticky Fail-Safe Receipt (NEVER auto-dismisses; only closes when user clicks X)
   const [stickyVaultReceipt, setStickyVaultReceipt] =
@@ -1918,6 +2266,93 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
   }, []);
+
+  const mergeAndRenameLists = useCallback(
+    (
+      input: {
+        sourceLists: string[];
+        targetListName: string;
+      }
+    ) => {
+      const sourceLists = input.sourceLists;
+      const cleanTarget = input.targetListName.trim();
+      if (!cleanTarget) {
+        return { updatedCount: 0, targetListName: "" };
+      }
+      const sourceSet = new Set(sourceLists);
+      let updatedCount = 0;
+      setStore((prev) => ({
+        ...prev,
+        allProspects: prev.allProspects.map((prospect) => {
+          if (!sourceSet.has(prospect.listName)) return prospect;
+          updatedCount += 1;
+          return {
+            ...prospect,
+            listName: cleanTarget,
+            channelLists: buildAutoChannelLists(cleanTarget, {
+              phone: prospect.phone,
+              email: prospect.email,
+              smsEligible: prospect.smsEligible,
+              lineType: prospect.lineType,
+              socials: prospect.socials,
+            }),
+          };
+        }),
+      }));
+      showToast(`Moved ${updatedCount} lead(s) into "${cleanTarget}"`);
+      return { updatedCount, targetListName: cleanTarget };
+    },
+    [showToast]
+  );
+
+  const sweepAndTagNoWebsiteLeads = useCallback(
+    (options?: { moveToPitchList?: boolean; workspaceId?: string }) => {
+      const listName = NO_WEBSITE_PITCH_LIST_NAME;
+      let taggedCount = 0;
+      let movedCount = 0;
+      setStore((prev) => ({
+        ...prev,
+        allProspects: prev.allProspects.map((prospect) => {
+          if (
+            options?.workspaceId &&
+            prospect.workspaceId &&
+            prospect.workspaceId !== options.workspaceId
+          ) {
+            return prospect;
+          }
+          if (hasRealBusinessWebsite(prospect)) return prospect;
+
+          taggedCount += 1;
+          const nextTags = Array.from(
+            new Set([...(prospect.tags || []), "No Website"])
+          );
+          if (!options?.moveToPitchList) {
+            return { ...prospect, tags: nextTags };
+          }
+          movedCount += 1;
+          return {
+            ...prospect,
+            tags: nextTags,
+            listName,
+            channelLists: buildAutoChannelLists(listName, {
+              phone: prospect.phone,
+              email: prospect.email,
+              smsEligible: prospect.smsEligible,
+              lineType: prospect.lineType,
+              socials: prospect.socials,
+            }),
+          };
+        }),
+      }));
+      showToast(
+        `Tagged ${taggedCount} no-website lead(s)${
+          movedCount > 0 ? ` · moved ${movedCount}` : ""
+        }`
+      );
+      return { taggedCount, movedCount, listName };
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -3527,6 +3962,8 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           createdAtLabel: `Today · ${formatNowShort()}`,
           workspaceName: targetCellObj.name,
           listName: listScope,
+          skippedNoPhoneCount: 0,
+          noWebsiteCount: 0,
           duplicatesRemovedCount: 0,
           mergedFieldsCount: 0,
           estimatedSavedUsd: 0,
@@ -3605,6 +4042,8 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         createdAtLabel: `Today · ${formatNowShort()}`,
         workspaceName: targetCellObj.name,
         listName: listScope,
+        skippedNoPhoneCount: 0,
+        noWebsiteCount: 0,
         duplicatesRemovedCount: removedCount,
         mergedFieldsCount: enrichedFieldsCount,
         estimatedSavedUsd: savedUsd,
@@ -3708,14 +4147,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
   // CSV IMPORTER WITH AUTO-DEDUPE GUARD + STICKY X FAIL-SAFE RECEIPT
   // ==========================================================================
   const importMappedCsv = useCallback(
-    (params: {
-      csvText: string;
-      listName: string;
-      mapping?: Partial<LeadImportColumnMapping>;
-      workspaceId?: string;
-      autoDedupe?: boolean;
-      batchNote?: string;
-    }): ImportSummaryResult => {
+    (params: StickyVaultImportOptions): ImportSummaryResult => {
       const liveCells = storeRef.current.clientCells;
       const houseCellObj =
         liveCells.find((c) => c.type === "house") || activeCell;
@@ -3760,6 +4192,34 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           }))
         : rawParsed;
 
+      const skipNoPhone =
+        params.skipNoPhone === true || params.skipNoPhoneLeads === true;
+      const parsedWithoutSkippedPhones = skipNoPhone
+        ? stampedParsed.filter((p) => Boolean(p.phone?.trim()))
+        : stampedParsed;
+      const skippedNoPhoneCount = stampedParsed.length - parsedWithoutSkippedPhones.length;
+      const importParsed = parsedWithoutSkippedPhones.map((p) => {
+        if (
+          params.autoRouteNoWebsite &&
+          !hasRealBusinessWebsite(p)
+        ) {
+          return {
+            ...p,
+            listName: NO_WEBSITE_PITCH_LIST_NAME,
+          };
+        }
+        if (params.tagNoWebsite && !hasRealBusinessWebsite(p)) {
+          return {
+            ...p,
+            tags: Array.from(new Set([...(p.tags || []), "No Website"])),
+          };
+        }
+        return p;
+      });
+      const noWebsiteCount = importParsed.filter(
+        (p) => !hasRealBusinessWebsite(p)
+      ).length;
+
       const existingInCell = storeRef.current.allProspects.filter((p) => {
         const pWs =
           !p.workspaceId || p.workspaceId === "house"
@@ -3776,9 +4236,9 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       let totalMergedFields = 0;
 
       if (!autoDedupe) {
-        netNewToInsert.push(...stampedParsed);
+        netNewToInsert.push(...importParsed);
       } else {
-        for (const incoming of stampedParsed) {
+        for (const incoming of importParsed) {
           let existingIdx = -1;
           for (let i = 0; i < workingExisting.length; i++) {
             if (areProspectsDuplicates(workingExisting[i], incoming).isDup) {
@@ -3891,6 +4351,8 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         listName: cleanListName,
         importedCount: netNewToInsert.length,
         totalRowsSubmitted: rawParsed.length,
+        skippedNoPhoneCount,
+        noWebsiteCount,
         duplicatesRemovedCount: totalDuplicatesCaught,
         mergedFieldsCount: totalMergedFields,
         estimatedSavedUsd,
@@ -4159,6 +4621,19 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       }
 
       setIsVerifyingBatch(true);
+      cancelBatchVerifyRef.current = false;
+      setBatchVerifyProgress({
+        active: true,
+        running: true,
+        processed: 0,
+        completed: 0,
+        total: batch.length,
+        cacheHits: 0,
+        liveLookups: 0,
+        estimatedCostUsd: 0,
+        workspaceId: options?.workspaceId,
+        listName: options?.listName,
+      });
 
       try {
         const headers: Record<string, string> = {
@@ -4345,6 +4820,18 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         }
       } finally {
         setIsVerifyingBatch(false);
+        setBatchVerifyProgress((prev) =>
+          prev
+            ? {
+                ...prev,
+                active: false,
+                running: false,
+                completed: prev.total,
+                processed: prev.total,
+                isCancelling: cancelBatchVerifyRef.current,
+              }
+            : null
+        );
       }
 
       const nowIso = new Date().toISOString();
@@ -4429,6 +4916,296 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       };
     });
   }, []);
+
+  const scrapeLists = useMemo<CustomScrapeList[]>(() => {
+    const raw = scrapePlanner?.scrapeLists;
+    return Array.isArray(raw) && raw.length > 0 ? raw : DEFAULT_SCRAPE_LISTS;
+  }, [scrapePlanner?.scrapeLists]);
+
+  const activeScrapeList = useMemo<CustomScrapeList>(() => {
+    const targetId = scrapePlanner?.activeScrapeListId;
+    return (
+      scrapeLists.find((l) => l.id === targetId) ||
+      scrapeLists[0] ||
+      DEFAULT_SCRAPE_LISTS[0]
+    );
+  }, [scrapeLists, scrapePlanner?.activeScrapeListId]);
+
+  const setActiveScrapeListId = useCallback((listId: string) => {
+    setStore((prev) => ({
+      ...prev,
+      scrapePlanner: {
+        ...(prev.scrapePlanner || DEFAULT_SCRAPE_PLANNER),
+        activeScrapeListId: listId,
+        updatedAtLabel: `Updated ${formatNowShort()}`,
+      },
+    }));
+  }, []);
+
+  const saveCustomScrapeList = useCallback(
+    (input: {
+      id?: string;
+      name: string;
+      queries: string[];
+    }): CustomScrapeList => {
+      const cleanName = input.name.trim() || "Custom Scrape List";
+      const cleanQueries = Array.from(
+        new Set(input.queries.map((q) => q.trim()).filter(Boolean))
+      );
+      const stamp = `Saved ${formatNowShort()}`;
+      const listId = input.id || `slist-${Date.now()}`;
+
+      const item: CustomScrapeList = {
+        id: listId,
+        name: cleanName,
+        queries: cleanQueries.length > 0 ? cleanQueries : ["marketing agency"],
+        updatedAtLabel: stamp,
+      };
+
+      setStore((prev) => {
+        const cur = prev.scrapePlanner || DEFAULT_SCRAPE_PLANNER;
+        const existing =
+          Array.isArray(cur.scrapeLists) && cur.scrapeLists.length > 0
+            ? cur.scrapeLists
+            : DEFAULT_SCRAPE_LISTS;
+        const hasMatch = existing.some((l) => l.id === listId);
+        const nextLists = hasMatch
+          ? existing.map((l) => (l.id === listId ? item : l))
+          : [...existing, item];
+
+        return {
+          ...prev,
+          scrapePlanner: {
+            ...cur,
+            scrapeLists: nextLists,
+            activeScrapeListId: listId,
+            updatedAtLabel: stamp,
+          },
+        };
+      });
+
+      showToast(`Saved scrape list "${cleanName}" (${item.queries.length} ordered queries)`);
+      return item;
+    },
+    [showToast]
+  );
+
+  const deleteCustomScrapeList = useCallback(
+    (listId: string) => {
+      setStore((prev) => {
+        const cur = prev.scrapePlanner || DEFAULT_SCRAPE_PLANNER;
+        const existing =
+          Array.isArray(cur.scrapeLists) && cur.scrapeLists.length > 0
+            ? cur.scrapeLists
+            : DEFAULT_SCRAPE_LISTS;
+        if (existing.length <= 1) return prev;
+        const nextLists = existing.filter((l) => l.id !== listId);
+        const nextActive =
+          cur.activeScrapeListId === listId
+            ? nextLists[0]?.id || "list-city-8pack"
+            : cur.activeScrapeListId;
+        return {
+          ...prev,
+          scrapePlanner: {
+            ...cur,
+            scrapeLists: nextLists,
+            activeScrapeListId: nextActive,
+            updatedAtLabel: `Updated ${formatNowShort()}`,
+          },
+        };
+      });
+      showToast("Deleted scrape list");
+    },
+    [showToast]
+  );
+
+  const moveScrapeListQuery = useCallback(
+    (listId: string, index: number, direction: "up" | "down") => {
+      setStore((prev) => {
+        const cur = prev.scrapePlanner || DEFAULT_SCRAPE_PLANNER;
+        const existing =
+          Array.isArray(cur.scrapeLists) && cur.scrapeLists.length > 0
+            ? cur.scrapeLists
+            : DEFAULT_SCRAPE_LISTS;
+
+        const nextLists = existing.map((l) => {
+          if (l.id !== listId) return l;
+          const arr = [...l.queries];
+          const swapIdx = direction === "up" ? index - 1 : index + 1;
+          if (swapIdx < 0 || swapIdx >= arr.length) return l;
+          const temp = arr[index];
+          arr[index] = arr[swapIdx];
+          arr[swapIdx] = temp;
+          return {
+            ...l,
+            queries: arr,
+            updatedAtLabel: `Reordered ${formatNowShort()}`,
+          };
+        });
+
+        return {
+          ...prev,
+          scrapePlanner: {
+            ...cur,
+            scrapeLists: nextLists,
+            updatedAtLabel: `Reordered ${formatNowShort()}`,
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const noteVault = useMemo<RepVaultNote[]>(() => {
+    const raw = scrapePlanner?.noteVault;
+    return Array.isArray(raw) ? raw : [];
+  }, [scrapePlanner?.noteVault]);
+
+  const saveVaultNote = useCallback(
+    (input: {
+      id?: string;
+      title: string;
+      body: string;
+      pinned?: boolean;
+    }): RepVaultNote => {
+      const noteId = input.id || `vnote-${Date.now()}`;
+      const stamp = `Today · ${formatNowShort()}`;
+      const saved: RepVaultNote = {
+        id: noteId,
+        title: input.title.trim() || "Untitled Sprint Note",
+        body: input.body,
+        pinned: Boolean(input.pinned),
+        updatedAtLabel: stamp,
+      };
+
+      setStore((prev) => {
+        const cur = prev.scrapePlanner || DEFAULT_SCRAPE_PLANNER;
+        const existing = Array.isArray(cur.noteVault) ? cur.noteVault : [];
+        const hasMatch = existing.some((n) => n.id === noteId);
+        const nextVault = hasMatch
+          ? existing.map((n) => (n.id === noteId ? saved : n))
+          : [saved, ...existing];
+        return {
+          ...prev,
+          scrapePlanner: {
+            ...cur,
+            noteVault: nextVault,
+            updatedAtLabel: stamp,
+          },
+        };
+      });
+      showToast(`Saved note "${saved.title}"`);
+      return saved;
+    },
+    [showToast]
+  );
+
+  const deleteVaultNote = useCallback(
+    (noteId: string) => {
+      setStore((prev) => {
+        const cur = prev.scrapePlanner || DEFAULT_SCRAPE_PLANNER;
+        const existing = Array.isArray(cur.noteVault) ? cur.noteVault : [];
+        return {
+          ...prev,
+          scrapePlanner: {
+            ...cur,
+            noteVault: existing.filter((n) => n.id !== noteId),
+            updatedAtLabel: `Updated ${formatNowShort()}`,
+          },
+        };
+      });
+      showToast("Removed note from vault");
+    },
+    [showToast]
+  );
+
+  const nucleusPlaybooks = useMemo<NucleusPlaybookItem[]>(() => {
+    const raw = scrapePlanner?.playbooks;
+    return Array.isArray(raw) && raw.length > 0
+      ? raw
+      : DEFAULT_NUCLEUS_PLAYBOOKS;
+  }, [scrapePlanner?.playbooks]);
+
+  const saveNucleusPlaybook = useCallback(
+    (
+      input: Omit<NucleusPlaybookItem, "id"> & { id?: string }
+    ): NucleusPlaybookItem => {
+      const pbId = input.id || `pb-${Date.now()}`;
+      const item: NucleusPlaybookItem = {
+        ...input,
+        id: pbId,
+        title: input.title.trim() || "Custom Offer Playbook",
+        badge: input.badge.trim() || "Custom Playbook",
+        suggestedCellName:
+          input.suggestedCellName.trim() ||
+          input.title.trim() ||
+          "Client Cell",
+        scrapeQueries:
+          input.scrapeQueries.length > 0
+            ? input.scrapeQueries
+            : ["marketing agency"],
+      };
+
+      setStore((prev) => {
+        const cur = prev.scrapePlanner || DEFAULT_SCRAPE_PLANNER;
+        const existing =
+          Array.isArray(cur.playbooks) && cur.playbooks.length > 0
+            ? cur.playbooks
+            : DEFAULT_NUCLEUS_PLAYBOOKS;
+        const hasMatch = existing.some((p) => p.id === pbId);
+        const nextPlaybooks = hasMatch
+          ? existing.map((p) => (p.id === pbId ? item : p))
+          : [...existing, item];
+        return {
+          ...prev,
+          scrapePlanner: {
+            ...cur,
+            playbooks: nextPlaybooks,
+            updatedAtLabel: `Saved ${formatNowShort()}`,
+          },
+        };
+      });
+
+      showToast(`Saved playbook "${item.title}"`);
+      return item;
+    },
+    [showToast]
+  );
+
+  const deleteNucleusPlaybook = useCallback(
+    (playbookId: string) => {
+      setStore((prev) => {
+        const cur = prev.scrapePlanner || DEFAULT_SCRAPE_PLANNER;
+        const existing =
+          Array.isArray(cur.playbooks) && cur.playbooks.length > 0
+            ? cur.playbooks
+            : DEFAULT_NUCLEUS_PLAYBOOKS;
+        if (existing.length <= 1) return prev;
+        return {
+          ...prev,
+          scrapePlanner: {
+            ...cur,
+            playbooks: existing.filter((p) => p.id !== playbookId),
+            updatedAtLabel: `Updated ${formatNowShort()}`,
+          },
+        };
+      });
+      showToast("Deleted playbook");
+    },
+    [showToast]
+  );
+
+  const resetDefaultNucleusPlaybooks = useCallback(() => {
+    setStore((prev) => ({
+      ...prev,
+      scrapePlanner: {
+        ...(prev.scrapePlanner || DEFAULT_SCRAPE_PLANNER),
+        playbooks: DEFAULT_NUCLEUS_PLAYBOOKS,
+        updatedAtLabel: `Reset ${formatNowShort()}`,
+      },
+    }));
+    showToast("Restored default Voicel Nucleus Playbooks");
+  }, [showToast]);
 
   // ==========================================================================
   // DIRECT MESSAGING, CLIENT/FOUNDER SUPPORT TICKETS & BROADCASTS (CLOUD SYNCED)
@@ -5043,6 +5820,8 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
             createdAtLabel: `Today · ${formatNowShort()}`,
             workspaceName: mission.targetWorkspaceName,
             listName: mission.targetListName,
+            skippedNoPhoneCount: 0,
+            noWebsiteCount: 0,
             duplicatesRemovedCount: dedupeRemoved,
           });
 
@@ -6335,6 +7114,28 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         scrapePlanner,
         updateScrapePlanner,
         toggleScrapeQueryCompleted,
+        noWebsiteCount,
+        unverifiedWithPhoneCount,
+        autoDeleteNoPhoneOnImport,
+        setAutoDeleteNoPhoneOnImport,
+        purgeNoPhoneLeads,
+        mergeAndRenameLists,
+        sweepAndTagNoWebsiteLeads,
+        batchVerifyProgress,
+        cancelBatchVerification,
+        scrapeLists,
+        activeScrapeList,
+        setActiveScrapeListId,
+        saveCustomScrapeList,
+        deleteCustomScrapeList,
+        moveScrapeListQuery,
+        noteVault,
+        saveVaultNote,
+        deleteVaultNote,
+        nucleusPlaybooks,
+        saveNucleusPlaybook,
+        deleteNucleusPlaybook,
+        resetDefaultNucleusPlaybooks,
         notifications,
         unreadNotificationsCount,
         pushNotification,

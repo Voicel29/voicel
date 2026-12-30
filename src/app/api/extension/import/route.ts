@@ -47,6 +47,7 @@ interface ImportRequestBody {
   listName?: string;
   sourcePlatform?: string;
   mergeExisting?: boolean;
+  dropNoPhone?: boolean;
   leads?: IncomingLead[];
 }
 
@@ -364,6 +365,7 @@ function buildChannelLists(
     lineType: string;
     smsEligible: boolean;
     email: string;
+    website: string;
     socials: Required<IncomingSocials>;
   }
 ): string[] {
@@ -390,6 +392,13 @@ function buildChannelLists(
   if (lead.socials.x) add("X");
   if (lead.socials.youtube) add("YouTube");
   if (lead.email) add("Email");
+
+  if (!lead.website.trim()) {
+    add("No Website");
+    if (!lists.includes("No Website · Pitch List")) {
+      lists.push("No Website · Pitch List");
+    }
+  }
 
   return lists;
 }
@@ -604,6 +613,8 @@ function toFrontendProspect(lead: PreparedLead) {
     if (v) cleanSocials[k] = v;
   }
 
+  const tags = lead.website ? ["Extension"] : ["Extension", "No Website"];
+
   return {
     id: lead.id,
     workspaceId: lead.workspaceId,
@@ -628,7 +639,7 @@ function toFrontendProspect(lead: PreparedLead) {
     lastCallOutcome: "Extension Import",
     dials: 0,
     notes: lead.noteSummary,
-    tags: ["Extension"],
+    tags,
     lineType: lead.lineType,
     smsEligible: lead.smsEligible,
     carrier: lead.carrier,
@@ -677,6 +688,7 @@ export async function POST(req: NextRequest) {
         day: "numeric",
       })}`;
     const mergeExisting = body.mergeExisting !== false;
+    const dropNoPhone = Boolean(body.dropNoPhone);
 
     const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
     const supabaseAnonKey = (
@@ -735,6 +747,7 @@ export async function POST(req: NextRequest) {
     const seenBizKeys = new Set<string>();
 
     const prepared: PreparedLead[] = [];
+    let droppedNoPhoneCount = 0;
 
     for (const raw of rawLeads) {
       const platform = (raw.sourcePlatform || defaultPlatform).toLowerCase();
@@ -749,6 +762,12 @@ export async function POST(req: NextRequest) {
         raw.phone,
         ...(Array.isArray(raw.phones) ? raw.phones : []),
       ]);
+
+      if (dropNoPhone && !phoneInfo.digitsKey) {
+        droppedNoPhoneCount++;
+        continue;
+      }
+
       const email = cleanEmail([
         raw.email,
         ...(Array.isArray(raw.emails) ? raw.emails : []),
@@ -891,6 +910,7 @@ export async function POST(req: NextRequest) {
     );
     const withPhoneCount = prepared.filter((l) => Boolean(l.phone)).length;
     const withEmailCount = prepared.filter((l) => Boolean(l.email)).length;
+    const noWebsiteCount = prepared.filter((l) => !l.website).length;
     const withSocialsCount = prepared.filter((l) =>
       Object.values(l.socials).some(Boolean)
     ).length;
@@ -910,10 +930,12 @@ export async function POST(req: NextRequest) {
             enriched: 0,
             skippedDuplicates: Math.max(
               0,
-              rawLeads.length - frontendProspects.length
+              rawLeads.length - frontendProspects.length - droppedNoPhoneCount
             ),
+            droppedNoPhone: droppedNoPhoneCount,
             withPhone: withPhoneCount,
             withEmail: withEmailCount,
+            noWebsite: noWebsiteCount,
             withSocials: withSocialsCount,
             totalSocialLinks,
             cachedCarriers: cachedCarriersCount,
@@ -1065,6 +1087,8 @@ export async function POST(req: NextRequest) {
         if (v) cleanSocials[k] = v;
       }
 
+      const tags = lead.website ? ["Extension"] : ["Extension", "No Website"];
+
       const dbRow: DbRow = {
         id: lead.id,
         user_id: userId,
@@ -1094,7 +1118,7 @@ export async function POST(req: NextRequest) {
         socials: cleanSocials,
         lead_score: lead.leadScore,
         notes: lead.noteSummary,
-        tags: ["Extension"],
+        tags,
         touchpoints: [
           {
             id: crypto.randomUUID(),
@@ -1136,20 +1160,30 @@ export async function POST(req: NextRequest) {
         PLATFORM_LABELS[defaultPlatform.toLowerCase()] ||
         "Voicel Chrome Extractor";
 
+      const telegramLines = [
+        `📥 <b>Leads Scraped &amp; Imported!</b>`,
+        `🔎 <b>Source:</b> ${escapeTelegramHtml(sourceLabel)}`,
+        `📂 <b>List:</b> ${escapeTelegramHtml(masterListName)}`,
+        `────────────────────`,
+        `✅ <b>New Leads Saved:</b> ${totalInserted} <i>(+${enrichedCount} enriched · ${skippedDuplicates} dupes skipped)</i>`,
+        `📞 <b>With Phone:</b> ${withPhoneCount} <i>(${cachedCarriersCount} pre-verified at $0)</i>`,
+        `📧 <b>With Email:</b> ${withEmailCount} · 🌐 <b>With Socials:</b> ${withSocialsCount} (${totalSocialLinks} links)`,
+        `🎯 <b>No Website (Pitch Ready):</b> ${noWebsiteCount}`,
+      ];
+      if (droppedNoPhoneCount > 0) {
+        telegramLines.push(
+          `🧹 <b>No-Phone Dropped:</b> ${droppedNoPhoneCount}`
+        );
+      }
+      telegramLines.push(
+        `⚡ <b>Blitz Sub-Lists Ready:</b> ${allCreatedChannelLists.size}`
+      );
+
       await notifyUserTelegram({
         userId,
         email: userEmail,
         category: "scrape",
-        html: [
-          `📥 <b>Leads Scraped &amp; Imported!</b>`,
-          `🔎 <b>Source:</b> ${escapeTelegramHtml(sourceLabel)}`,
-          `📂 <b>List:</b> ${escapeTelegramHtml(masterListName)}`,
-          `────────────────────`,
-          `✅ <b>New Leads Saved:</b> ${totalInserted} <i>(+${enrichedCount} enriched · ${skippedDuplicates} dupes skipped)</i>`,
-          `📞 <b>With Phone:</b> ${withPhoneCount} <i>(${cachedCarriersCount} pre-verified at $0)</i>`,
-          `📧 <b>With Email:</b> ${withEmailCount} · 🌐 <b>With Socials:</b> ${withSocialsCount} (${totalSocialLinks} links)`,
-          `⚡ <b>Blitz Sub-Lists Ready:</b> ${allCreatedChannelLists.size}`,
-        ].join("\n"),
+        html: telegramLines.join("\n"),
         buttonText: "Open List in Voicel ↗",
         buttonUrl: deepLinks.prospectsUrl,
       });
@@ -1167,8 +1201,10 @@ export async function POST(req: NextRequest) {
           inserted: totalInserted,
           enriched: enrichedCount,
           skippedDuplicates,
+          droppedNoPhone: droppedNoPhoneCount,
           withPhone: withPhoneCount,
           withEmail: withEmailCount,
+          noWebsite: noWebsiteCount,
           withSocials: withSocialsCount,
           totalSocialLinks,
           cachedCarriers: cachedCarriersCount,

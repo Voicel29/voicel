@@ -11,6 +11,7 @@ import {
   Building2,
   ChevronDown,
   Columns,
+  Compass,
   Dna,
   FileText,
   FolderKanban,
@@ -79,6 +80,12 @@ const PRODUCT_COL_TWO = [
 
 const FEATURES_COL_ONE = [
   {
+    href: "/features",
+    title: "Full Living Cell Capabilities",
+    desc: "Lead Extractor, Smart List Merger, No-Website Pitch Pill & Unlimited Verify",
+    icon: Sparkles,
+  },
+  {
     href: "/features/speed-and-reputation",
     title: "$0-Duplicate Carrier Cache",
     desc: "$0.004 first lookup · $0.000 forever on repeat phone numbers",
@@ -99,6 +106,12 @@ const FEATURES_COL_ONE = [
 ];
 
 const FEATURES_COL_TWO = [
+  {
+    href: "/roadmap",
+    title: "Public Roadmap & Feature Requests",
+    desc: "See what's shipping next, upvote milestones & request new features",
+    icon: Compass,
+  },
   {
     href: "/features/team",
     title: "Agency 1-Click Client Cells",
@@ -133,15 +146,11 @@ export default function MarketingLayout({
 
   return (
     <div className="min-h-screen flex flex-col bg-[#0B0D10] text-white selection:bg-[#2DD4BF]/25 selection:text-[#2DD4BF]">
-      {/* =========================================================
-          TOP MARKETING NAVBAR (PILL-FREE CLEAN CALLCLOUD LINKS)
-          ========================================================= */}
       <header
         onMouseLeave={() => setOpenDropdown(null)}
         className="sticky top-0 z-50 border-b border-white/8 bg-[#0B0D10]/90 backdrop-blur-md"
       >
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8">
-          {/* Brand Logo */}
           <Link
             href="/"
             onClick={() => setOpenDropdown(null)}
@@ -175,7 +184,7 @@ export default function MarketingLayout({
             </div>
           </Link>
 
-          {/* Desktop Center Navigation — ZERO PILL BOXES, PURE CLEAN TEXT */}
+          {/* Desktop Center Navigation */}
           <nav className="hidden md:flex items-center gap-7">
             <Link
               href="/"
@@ -199,6 +208,18 @@ export default function MarketingLayout({
               }`}
             >
               Pricing
+            </Link>
+
+            <Link
+              href="/roadmap"
+              onMouseEnter={() => setOpenDropdown(null)}
+              className={`py-2 text-[13px] font-semibold transition-colors ${
+                pathname === "/roadmap"
+                  ? "text-white"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              Roadmap
             </Link>
 
             <Link
@@ -242,26 +263,33 @@ export default function MarketingLayout({
               </button>
             </div>
 
-            {/* Features Mega-Menu Trigger */}
+            {/* Features Direct Link + Mega-Menu Hover/Chevron Trigger */}
             <div
               onMouseEnter={() => setOpenDropdown("features")}
-              className="relative"
+              className="relative inline-flex items-center gap-1"
             >
-              <button
-                type="button"
-                onClick={() =>
-                  setOpenDropdown((prev) =>
-                    prev === "features" ? null : "features"
-                  )
-                }
-                className={`inline-flex items-center gap-1.5 py-2 text-[13px] font-semibold transition-colors cursor-pointer ${
+              <Link
+                href="/features"
+                onClick={() => setOpenDropdown(null)}
+                className={`py-2 text-[13px] font-semibold transition-colors ${
                   pathname.startsWith("/features") ||
                   openDropdown === "features"
                     ? "text-white"
                     : "text-slate-400 hover:text-white"
                 }`}
               >
-                <span>Features</span>
+                Features
+              </Link>
+              <button
+                type="button"
+                aria-label="Toggle Features menu"
+                onClick={() =>
+                  setOpenDropdown((prev) =>
+                    prev === "features" ? null : "features"
+                  )
+                }
+                className="py-2 text-slate-400 hover:text-white cursor-pointer"
+              >
                 <ChevronDown
                   className={`h-3.5 w-3.5 transition-transform duration-150 ${
                     openDropdown === "features"
@@ -309,16 +337,12 @@ export default function MarketingLayout({
           </div>
         </div>
 
-        {/* =========================================================
-            CALLCLOUD-STYLE FLOATING 3-COLUMN MEGA-MENU POPOVER CARD
-            (ZERO BLACK HOVER BOXES IN LIGHT MODE!)
-            ========================================================= */}
+        {/* FLOATING 3-COLUMN MEGA-MENU POPOVER CARD */}
         {openDropdown && (
           <div className="hidden md:block absolute inset-x-0 top-full pt-2.5 px-4 sm:px-6 lg:px-8 pointer-events-none">
             <div className="pointer-events-auto mx-auto max-w-6xl rounded-2xl border border-white/12 bg-[#11151A] shadow-[0_24px_60px_-15px_rgba(15,23,42,0.22)] overflow-hidden">
               {openDropdown === "product" ? (
                 <div className="grid grid-cols-12 p-5 gap-6">
-                  {/* LEFT 4 COLS: INTENTIONALLY DARK SPOTLIGHT CARD */}
                   <div className="voicel-keep-dark col-span-4 rounded-xl bg-[#0B0D10] border border-white/10 p-5 flex flex-col justify-between gap-5 text-white">
                     <div className="space-y-1.5 font-mono text-[11px]">
                       {[
@@ -400,7 +424,6 @@ export default function MarketingLayout({
                     </div>
                   </div>
 
-                  {/* MIDDLE 4 COLS: / DIALERS & VOICE */}
                   <div className="col-span-4 py-1 pr-3 border-r border-white/8 space-y-3">
                     <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-slate-400 px-2.5">
                       / DIALERS &amp; VOICE
@@ -432,7 +455,6 @@ export default function MarketingLayout({
                     </div>
                   </div>
 
-                  {/* RIGHT 4 COLS: / MORE & 6-CH BLITZ */}
                   <div className="col-span-4 py-1 space-y-3">
                     <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-slate-400 px-2.5">
                       / MORE &amp; 6-CH BLITZ
@@ -465,9 +487,7 @@ export default function MarketingLayout({
                   </div>
                 </div>
               ) : (
-                /* FEATURES FLOATING 3-COLUMN MEGA-MENU */
                 <div className="grid grid-cols-12 p-5 gap-6">
-                  {/* LEFT 4 COLS: DARK CELL ARCHITECTURE SPOTLIGHT */}
                   <div className="voicel-keep-dark col-span-4 rounded-xl bg-[#0B0D10] border border-white/10 p-5 flex flex-col justify-between gap-5 text-white">
                     <div className="space-y-2 font-mono text-[11px]">
                       <div className="flex items-center justify-between rounded-lg px-3 py-2 bg-[#132524] border border-[#2DD4BF]/35">
@@ -496,10 +516,10 @@ export default function MarketingLayout({
                       </div>
                       <div className="flex items-center justify-between rounded-lg px-3 py-2 bg-[#11151A] border border-white/6">
                         <span className="text-slate-300">
-                          PhoneValidator Cache
+                          Public Roadmap Votes
                         </span>
                         <span className="text-[10px] text-[#2DD4BF]">
-                          $0.000 REPEAT
+                          LIVE VOTING
                         </span>
                       </div>
                     </div>
@@ -516,18 +536,26 @@ export default function MarketingLayout({
                         Every workspace runs with isolated RLS data, local
                         number caps, and permanent carrier caching.
                       </p>
-                      <Link
-                        href="/features/speed-and-reputation"
-                        onClick={() => setOpenDropdown(null)}
-                        className="inline-flex items-center gap-1.5 pt-1 font-mono text-[11px] font-bold uppercase tracking-wider text-white hover:text-[#2DD4BF] transition-colors"
-                      >
-                        <span>EXPLORE ARCHITECTURE</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-4 pt-1">
+                        <Link
+                          href="/features"
+                          onClick={() => setOpenDropdown(null)}
+                          className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-white hover:text-[#2DD4BF] transition-colors"
+                        >
+                          <span>ALL FEATURES</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                        <Link
+                          href="/roadmap"
+                          onClick={() => setOpenDropdown(null)}
+                          className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF] hover:underline"
+                        >
+                          <span>ROADMAP ↗</span>
+                        </Link>
+                      </div>
                     </div>
                   </div>
 
-                  {/* MIDDLE 4 COLS: / SPEED & REPUTATION */}
                   <div className="col-span-4 py-1 pr-3 border-r border-white/8 space-y-3">
                     <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-slate-400 px-2.5">
                       / SPEED &amp; REPUTATION
@@ -559,10 +587,9 @@ export default function MarketingLayout({
                     </div>
                   </div>
 
-                  {/* RIGHT 4 COLS: / AGENCY & WALLET */}
                   <div className="col-span-4 py-1 space-y-3">
                     <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-slate-400 px-2.5">
-                      / AGENCY &amp; WALLET
+                      / ROADMAP, AGENCY &amp; WALLET
                     </div>
                     <div className="space-y-1">
                       {FEATURES_COL_TWO.map((item) => {
@@ -593,12 +620,19 @@ export default function MarketingLayout({
                 </div>
               )}
 
-              {/* CALLCLOUD-STYLE BOTTOM MONOSPACE STRIP */}
               <div className="bg-[#0E1217] border-t border-white/8 px-6 py-3 flex items-center justify-between font-mono text-[11px] uppercase tracking-[0.14em]">
                 <span className="text-slate-400">
-                  AI ZOE INCLUDED · CALL VIA MY PHONE ($0) OR TWILIO · NO CONTRACT.
+                  AI ZOE INCLUDED · CALL VIA MY PHONE ($0) OR TWILIO · NO
+                  CONTRACT.
                 </span>
                 <div className="flex items-center gap-5">
+                  <Link
+                    href="/roadmap"
+                    onClick={() => setOpenDropdown(null)}
+                    className="text-[#2DD4BF] hover:underline font-bold"
+                  >
+                    PUBLIC ROADMAP &amp; REQUESTS
+                  </Link>
                   <Link
                     href="/dashboard"
                     onClick={() => setOpenDropdown(null)}
@@ -647,11 +681,12 @@ export default function MarketingLayout({
 
             <div className="space-y-1.5">
               <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF] px-2">
-                / Capabilities
+                / Capabilities &amp; Roadmap
               </p>
               {[
+                FEATURES_COL_TWO[0],
                 ...FEATURES_COL_ONE.slice(0, 2),
-                ...FEATURES_COL_TWO.slice(0, 1),
+                FEATURES_COL_TWO[1],
               ].map((item) => (
                 <Link
                   key={item.title}
@@ -676,11 +711,11 @@ export default function MarketingLayout({
                 Pricing
               </Link>
               <Link
-                href="/about"
+                href="/roadmap"
                 onClick={() => setMobileOpen(false)}
-                className="rounded-xl border border-white/10 bg-[#11151A] py-2.5 text-center text-xs font-semibold text-white"
+                className="rounded-xl border border-[#2DD4BF]/35 bg-[#11151A] py-2.5 text-center text-xs font-semibold text-[#2DD4BF]"
               >
-                About
+                Roadmap
               </Link>
               <Link
                 href="/login"
@@ -701,11 +736,9 @@ export default function MarketingLayout({
         )}
       </header>
 
-      {/* ACTIVE MARKETING PAGE BODY */}
       <AttributionTracker />
       <main className="flex-1">{children}</main>
 
-      {/* PUBLIC FOOTER */}
       <footer className="border-t border-white/8 bg-[#0B0D10] px-4 py-16 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-6xl grid grid-cols-1 gap-10 md:grid-cols-12">
           <div className="md:col-span-5 space-y-3">
@@ -759,9 +792,22 @@ export default function MarketingLayout({
 
           <div className="md:col-span-3 space-y-2.5 text-xs">
             <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF]">
-              Capabilities
+              Capabilities &amp; Roadmap
             </p>
             <ul className="space-y-2 text-slate-400">
+              <li>
+                <Link
+                  href="/roadmap"
+                  className="text-[#2DD4BF] hover:underline font-semibold"
+                >
+                  Public Roadmap &amp; Requests
+                </Link>
+              </li>
+              <li>
+                <Link href="/features" className="hover:text-white">
+                  All Features Overview
+                </Link>
+              </li>
               <li>
                 <Link
                   href="/features/speed-and-reputation"
@@ -771,21 +817,8 @@ export default function MarketingLayout({
                 </Link>
               </li>
               <li>
-                <Link
-                  href="/features/speed-and-reputation"
-                  className="hover:text-white"
-                >
-                  Cell Membrane Rate Guards
-                </Link>
-              </li>
-              <li>
                 <Link href="/features/team" className="hover:text-white">
                   Agency 1-Click Client Cells
-                </Link>
-              </li>
-              <li>
-                <Link href="/features/team" className="hover:text-white">
-                  10s Cell Blueprint Cloning
                 </Link>
               </li>
             </ul>
@@ -875,7 +908,6 @@ export default function MarketingLayout({
         </div>
       </footer>
 
-      {/* FLOATING "TEXT THE FOUNDER" BUTTON & NATIVE SMS CARD (+17028612056) */}
       <FounderTextWidget />
     </div>
   );

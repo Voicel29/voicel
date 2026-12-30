@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Search,
@@ -36,8 +36,20 @@ import {
   Sparkles,
   Copy,
   Check,
+  Layers,
+  PhoneOff,
+  Square,
+  ArrowUp,
+  ArrowDown,
+  Pin,
 } from "lucide-react";
-import { useVoicel } from "@/context/VoicelContext";
+import {
+  useVoicel,
+  hasRealBusinessWebsite,
+  NO_WEBSITE_PITCH_LIST_NAME,
+  type CustomScrapeList,
+  type RepVaultNote,
+} from "@/context/VoicelContext";
 import ChromeExtractorButton from "@/components/ChromeExtractorButton";
 import {
   SAMPLE_SCRAPER_LEAD_CSV,
@@ -51,6 +63,8 @@ import {
 
 type ChannelSegment =
   | "all"
+  | "unverified_only"
+  | "no_website"
   | "sms_ready"
   | "call_only"
   | "instagram"
@@ -62,6 +76,8 @@ type ChannelSegment =
   | "x"
   | "youtube"
   | "website";
+
+type VerifyPreset = "50" | "100" | "250" | "500" | "all" | "custom";
 
 const STATUS_TABS: ("All" | ProspectStatus)[] = [
   "All",
@@ -76,7 +92,6 @@ const STATUS_TABS: ("All" | ProspectStatus)[] = [
 const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
 const BULK_DELETE_CHUNK_SIZE = 250;
 
-// 30-Day / 30-Metro Master Rotation (Days 1–7 match your exact local Caller ID area codes)
 const MASTER_30_METROS: { label: string; city: string; tag: string }[] = [
   { label: "Day 1 · Las Vegas, NV", city: "Las Vegas, NV", tag: "(702) Local ×3" },
   { label: "Day 2 · Houston, TX", city: "Houston, TX", tag: "(713) Local" },
@@ -110,21 +125,21 @@ const MASTER_30_METROS: { label: string; city: string; tag: string }[] = [
   { label: "Day 30 · Boston, MA", city: "Boston, MA", tag: "40k Milestone" },
 ];
 
-// Reusable 8-Query Master City Pack -> Guarantees 1,350 to 1,750+ unique leads per metro
-const STANDARD_CITY_PACK: {
-  keyword: string;
-  tier: "$4k Agency" | "$1.5k Operator";
-  estYield: string;
-}[] = [
-  { keyword: "marketing agency", tier: "$4k Agency", estYield: "220–280" },
-  { keyword: "advertising agency", tier: "$4k Agency", estYield: "140–200" },
-  { keyword: "web design agency", tier: "$4k Agency", estYield: "180–240" },
-  { keyword: "roofing contractor", tier: "$1.5k Operator", estYield: "220–300" },
-  { keyword: "medical spa", tier: "$1.5k Operator", estYield: "150–230" },
-  { keyword: "kitchen remodeler", tier: "$1.5k Operator", estYield: "180–250" },
-  { keyword: "hvac contractor", tier: "$1.5k Operator", estYield: "200–280" },
-  { keyword: "cosmetic dentist", tier: "$1.5k Operator", estYield: "150–220" },
-];
+const FALLBACK_CITY_8PACK_LIST: CustomScrapeList = {
+  id: "list-city-8pack",
+  name: "1,350+ Master City 8-Pack",
+  queries: [
+    "marketing agency",
+    "advertising agency",
+    "web design agency",
+    "roofing contractor",
+    "medical spa",
+    "kitchen remodeler",
+    "hvac contractor",
+    "cosmetic dentist",
+  ],
+  updatedAtLabel: "Default",
+};
 
 const MAPPABLE_FIELDS: {
   key: keyof LeadImportColumnMapping;
@@ -158,7 +173,8 @@ const MAPPABLE_FIELDS: {
   {
     key: "website",
     label: "Business Website",
-    hint: "Clickable 1-click website link + domain dedupe check",
+    hint: "Empty or social-only links auto-route into 'No Website · Pitch List'",
+    badge: "Web / No-Web",
   },
   {
     key: "socials",
@@ -261,11 +277,37 @@ const EMPTY_MAPPING: LeadImportColumnMapping = {
   tags: "",
 };
 
+function hasValid10DigitPhone(rawPhone?: string | null): boolean {
+  return String(rawPhone || "").replace(/\D/g, "").length >= 10;
+}
+
+function inferTierLabel(keyword: string): string {
+  const lower = keyword.toLowerCase();
+  if (
+    lower.includes("agency") ||
+    lower.includes("marketing") ||
+    lower.includes("advertising") ||
+    lower.includes("seo") ||
+    lower.includes("web design")
+  ) {
+    return "$4k Agency";
+  }
+  return "$1.5k Operator";
+}
+
 function matchesSegment(p: Prospect, seg: ChannelSegment): boolean {
   const s = p.socials || {};
   switch (seg) {
     case "all":
       return true;
+    case "unverified_only":
+      return (
+        hasValid10DigitPhone(p.phone) &&
+        (p.lineType === "unverified" || !p.lineType) &&
+        !p.validatedAt
+      );
+    case "no_website":
+      return !hasRealBusinessWebsite(p.website);
     case "sms_ready":
       return p.smsEligible || p.lineType === "mobile";
     case "call_only":
@@ -287,7 +329,7 @@ function matchesSegment(p: Prospect, seg: ChannelSegment): boolean {
     case "youtube":
       return Boolean(s.youtube?.trim());
     case "website":
-      return Boolean(p.website?.trim());
+      return hasRealBusinessWebsite(p.website);
   }
 }
 
@@ -481,6 +523,7 @@ function ProspectsPaginationBar({
 export default function ProspectsPage() {
   const router = useRouter();
   const csvFileRef = useRef<HTMLInputElement | null>(null);
+  const ctx = useVoicel();
 
   const {
     activeCell,
@@ -488,12 +531,20 @@ export default function ProspectsPage() {
     prospects,
     allProspects,
     availableLists,
+    noWebsiteCount,
+    autoDeleteNoPhoneOnImport,
+    setAutoDeleteNoPhoneOnImport,
+    purgeNoPhoneLeads,
+    mergeAndRenameLists,
+    sweepAndTagNoWebsiteLeads,
     addProspect,
     deleteProspects,
     previewCsvForMapping,
     importMappedCsv,
     verifyProspectsBatch,
     isVerifyingBatch,
+    batchVerifyProgress,
+    cancelBatchVerification,
     lastBatchSummary,
     duplicateScanPreview,
     scanAndCleanDuplicates,
@@ -508,7 +559,19 @@ export default function ProspectsPage() {
     setSelectedListFilter,
     launchPersonalPhoneCall,
     showToast,
-  } = useVoicel();
+  } = ctx;
+
+  // Safe bindings to Custom Ordered Scrape Lists & Multi-Note Vault
+  const scrapeLists: CustomScrapeList[] =
+    ctx.scrapeLists && ctx.scrapeLists.length > 0
+      ? ctx.scrapeLists
+      : [FALLBACK_CITY_8PACK_LIST];
+  const activeScrapeList: CustomScrapeList =
+    ctx.activeScrapeList || scrapeLists[0] || FALLBACK_CITY_8PACK_LIST;
+  const noteVault: RepVaultNote[] = useMemo(
+    () => ctx.noteVault || [],
+    [ctx.noteVault]
+  );
 
   // Filter & Table state
   const [statusTab, setStatusTab] = useState<"All" | ProspectStatus>("All");
@@ -516,6 +579,19 @@ export default function ProspectsPage() {
   const [listFilter, setListFilter] = useState<string>("All");
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  // Unlimited Chunked Batch Verification controls
+  const [verifyPreset, setVerifyPreset] = useState<VerifyPreset>("50");
+  const [customVerifyCount, setCustomVerifyCount] = useState<string>("150");
+
+  // Safe 2-click Purge No-Phone guard
+  const [armedPurgeNoPhone, setArmedPurgeNoPhone] = useState(false);
+
+  // Merge, Consolidate & Rename Lists Modal state
+  const [mergeModalOpen, setMergeModalOpen] = useState(false);
+  const [selectedMergeLists, setSelectedMergeLists] = useState<string[]>([]);
+  const [mergeTargetName, setMergeTargetName] = useState<string>("");
+  const [dedupeAfterMerge, setDedupeAfterMerge] = useState<boolean>(true);
 
   // Pagination state (25, 50, 100)
   const [perPage, setPerPage] = useState<number>(25);
@@ -527,13 +603,23 @@ export default function ProspectsPage() {
   // Duplicate Preview Inspector Modal
   const [dupePreviewModalOpen, setDupePreviewModalOpen] = useState(false);
 
-  // Master 40k Scrape Planner & Daily Scratchpad Slide-Over Drawer
+  // Master 40k Scrape Planner, Custom Ordered Lists & Multi-Note Vault Drawer
   const [scrapeDrawerOpen, setScrapeDrawerOpen] = useState(false);
-  const [scrapeMode, setScrapeMode] = useState<"city_8pack" | "ai_nucleus">(
-    "city_8pack"
+  const [scrapeMode, setScrapeMode] = useState<"saved_list" | "ai_nucleus">(
+    "saved_list"
   );
   const [customQueryInput, setCustomQueryInput] = useState("");
   const [copiedQueryKey, setCopiedQueryKey] = useState<string | null>(null);
+  const [creatingScrapeList, setCreatingScrapeList] = useState(false);
+  const [newScrapeListName, setNewScrapeListName] = useState("");
+  const [newScrapeListQueries, setNewScrapeListQueries] = useState("");
+
+  // Multi-Note Vault Editor state
+  const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
+  const [noteTitleDraft, setNoteTitleDraft] = useState("");
+  const [noteBodyDraft, setNoteBodyDraft] = useState("");
+  const [notePinnedDraft, setNotePinnedDraft] = useState(false);
+  const [noteEditorOpen, setNoteEditorOpen] = useState(false);
 
   // ALL-CAPS "DELETE" Safety Confirmation + Chunked Progress state
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(
@@ -572,13 +658,48 @@ export default function ProspectsPage() {
   const [newTt, setNewTt] = useState("");
   const [newList, setNewList] = useState("Main List");
 
-  // O(1) Hash Set so selecting 10,000+ leads has zero UI lag
+  // Auto-select list when arriving via ?list=... deep link (React 19 lint-clean)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let cancelled = false;
+    const params = new URLSearchParams(window.location.search);
+    const requestedList = params.get("list")?.trim() || "";
+    if (!requestedList) return;
+
+    queueMicrotask(() => {
+      if (!cancelled) {
+        setListFilter(requestedList);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Auto-disarm 2-click No-Phone purge button after 4.5s
+  useEffect(() => {
+    if (!armedPurgeNoPhone) return;
+    const t = window.setTimeout(() => setArmedPurgeNoPhone(false), 4500);
+    return () => window.clearTimeout(t);
+  }, [armedPurgeNoPhone]);
+
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
   const csvPreview = useMemo(
     () => previewCsvForMapping(csvBuffer),
     [csvBuffer, previewCsvForMapping]
   );
+
+  const masterListLeadCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of prospects) {
+      const ln = (p.listName || "").trim();
+      if (!ln) continue;
+      map.set(ln, (map.get(ln) || 0) + 1);
+    }
+    return map;
+  }, [prospects]);
 
   const listScopedProspects = useMemo(() => {
     if (listFilter === "All") return prospects;
@@ -592,6 +713,8 @@ export default function ProspectsPage() {
   const segmentCounts = useMemo(() => {
     const counts: Record<ChannelSegment, number> = {
       all: listScopedProspects.length,
+      unverified_only: 0,
+      no_website: 0,
       sms_ready: 0,
       call_only: 0,
       instagram: 0,
@@ -605,6 +728,8 @@ export default function ProspectsPage() {
       website: 0,
     };
     for (const p of listScopedProspects) {
+      if (matchesSegment(p, "unverified_only")) counts.unverified_only++;
+      if (matchesSegment(p, "no_website")) counts.no_website++;
       if (matchesSegment(p, "sms_ready")) counts.sms_ready++;
       if (matchesSegment(p, "call_only")) counts.call_only++;
       if (matchesSegment(p, "instagram")) counts.instagram++;
@@ -620,13 +745,26 @@ export default function ProspectsPage() {
     return counts;
   }, [listScopedProspects]);
 
-  const unverifiedCount = useMemo(
+  const unverifiedCount = segmentCounts.unverified_only;
+
+  const noPhoneInScopeCount = useMemo(
     () =>
-      prospects.filter(
-        (p) => p.phone && p.lineType === "unverified" && !p.validatedAt
-      ).length,
-    [prospects]
+      listScopedProspects.filter((p) => !hasValid10DigitPhone(p.phone)).length,
+    [listScopedProspects]
   );
+
+  const resolvedVerifyTargetCount = useMemo(() => {
+    if (unverifiedCount === 0) return 0;
+    if (verifyPreset === "all") return unverifiedCount;
+    if (verifyPreset === "custom") {
+      const parsed = parseInt(customVerifyCount, 10);
+      if (Number.isNaN(parsed) || parsed <= 0) {
+        return Math.min(50, unverifiedCount);
+      }
+      return Math.min(parsed, unverifiedCount);
+    }
+    return Math.min(parseInt(verifyPreset, 10), unverifiedCount);
+  }, [customVerifyCount, unverifiedCount, verifyPreset]);
 
   const filteredProspects = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -661,7 +799,6 @@ export default function ProspectsPage() {
     });
   }, [listScopedProspects, statusTab, segment, search]);
 
-  // Pagination slice
   const totalPages = Math.max(
     1,
     Math.ceil(filteredProspects.length / perPage)
@@ -674,21 +811,21 @@ export default function ProspectsPage() {
     [filteredProspects, startIdx, endIdx]
   );
 
-  // Nucleus-powered AI Scrape Suggestions
   const nucleusMatchedQueries = useMemo(() => {
-    const hay = `${activeNucleus.niche} ${activeNucleus.icpSummary} ${activeNucleus.coreOffer}`.toLowerCase();
+    const hay =
+      `${activeNucleus.niche} ${activeNucleus.icpSummary} ${activeNucleus.coreOffer}`.toLowerCase();
     if (
       hay.includes("agency") ||
       hay.includes("agencies") ||
       hay.includes("client cell")
     ) {
       return [
-        { keyword: "digital marketing agency", tier: "$4k Agency" as const, estYield: "220–280" },
-        { keyword: "advertising agency", tier: "$4k Agency" as const, estYield: "150–210" },
-        { keyword: "web design agency", tier: "$4k Agency" as const, estYield: "180–240" },
-        { keyword: "seo agency", tier: "$4k Agency" as const, estYield: "140–190" },
-        { keyword: "social media marketing agency", tier: "$4k Agency" as const, estYield: "160–220" },
-        { keyword: "public relations firm", tier: "$4k Agency" as const, estYield: "90–140" },
+        "digital marketing agency",
+        "advertising agency",
+        "web design agency",
+        "seo agency",
+        "social media marketing agency",
+        "public relations firm",
       ];
     }
     if (
@@ -698,41 +835,52 @@ export default function ProspectsPage() {
       hay.includes("patient")
     ) {
       return [
-        { keyword: "medical spa", tier: "$1.5k Operator" as const, estYield: "160–240" },
-        { keyword: "cosmetic dentist", tier: "$1.5k Operator" as const, estYield: "150–220" },
-        { keyword: "dental implants", tier: "$1.5k Operator" as const, estYield: "120–180" },
-        { keyword: "laser skin clinic", tier: "$1.5k Operator" as const, estYield: "110–170" },
-        { keyword: "plastic surgery clinic", tier: "$1.5k Operator" as const, estYield: "100–160" },
-        { keyword: "orthodontist", tier: "$1.5k Operator" as const, estYield: "140–200" },
+        "medical spa",
+        "cosmetic dentist",
+        "dental implants",
+        "laser skin clinic",
+        "plastic surgery clinic",
+        "orthodontist",
       ];
     }
     return [
-      { keyword: "roofing contractor", tier: "$1.5k Operator" as const, estYield: "220–300" },
-      { keyword: "kitchen remodeler", tier: "$1.5k Operator" as const, estYield: "180–250" },
-      { keyword: "hvac contractor", tier: "$1.5k Operator" as const, estYield: "200–280" },
-      { keyword: "water damage restoration", tier: "$1.5k Operator" as const, estYield: "140–200" },
-      { keyword: "solar energy contractor", tier: "$1.5k Operator" as const, estYield: "120–180" },
-      { keyword: "swimming pool contractor", tier: "$1.5k Operator" as const, estYield: "120–190" },
+      "roofing contractor",
+      "kitchen remodeler",
+      "hvac contractor",
+      "water damage restoration",
+      "solar energy contractor",
+      "swimming pool contractor",
     ];
   }, [activeNucleus]);
 
   const activeScrapeRows = useMemo(() => {
-    const base =
-      scrapeMode === "city_8pack" ? STANDARD_CITY_PACK : nucleusMatchedQueries;
-    const customRows = (scrapePlanner.customQueries || []).map((q) => ({
-      keyword: q,
-      tier: "Custom Query" as const,
-      estYield: "150–250",
+    const rawKeywords =
+      scrapeMode === "saved_list"
+        ? activeScrapeList.queries
+        : nucleusMatchedQueries;
+    return rawKeywords.map((kw, index) => ({
+      keyword: kw,
+      orderNum: index + 1,
+      tier: inferTierLabel(kw),
+      estYield: "160–280",
     }));
-    return [...base, ...customRows];
-  }, [nucleusMatchedQueries, scrapeMode, scrapePlanner.customQueries]);
+  }, [activeScrapeList.queries, nucleusMatchedQueries, scrapeMode]);
 
   const completedInActiveCityCount = useMemo(() => {
     const prefix = `${scrapePlanner.activeCity}::`;
+    const activeSet = new Set(activeScrapeRows.map((r) => `${prefix}${r.keyword}`));
     return (scrapePlanner.completedQueryKeys || []).filter((k) =>
-      k.startsWith(prefix)
+      activeSet.has(k)
     ).length;
-  }, [scrapePlanner.activeCity, scrapePlanner.completedQueryKeys]);
+  }, [activeScrapeRows, scrapePlanner.activeCity, scrapePlanner.completedQueryKeys]);
+
+  const sortedVaultNotes = useMemo(
+    () =>
+      [...noteVault].sort(
+        (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+      ),
+    [noteVault]
+  );
 
   const dailyTargetLeads = Math.ceil(
     (scrapePlanner.targetTotalLeads || 40000) /
@@ -801,6 +949,61 @@ export default function ProspectsPage() {
     setListFilter("All");
     setSearch("");
     setCurrentPage(1);
+  };
+
+  // =========================================================
+  // MERGE, RENAME & CONSOLIDATE LISTS WORKFLOW
+  // =========================================================
+  const openMergeListsModal = () => {
+    const preselected =
+      listFilter !== "All" && availableLists.masterLists.includes(listFilter)
+        ? [listFilter]
+        : availableLists.masterLists.length > 0
+          ? [...availableLists.masterLists]
+          : [];
+    setSelectedMergeLists(preselected);
+    setMergeTargetName(
+      preselected.length === 1
+        ? preselected[0]
+        : `${activeCell.name} · Master List`
+    );
+    setDedupeAfterMerge(true);
+    setMergeModalOpen(true);
+  };
+
+  const toggleMergeSourceList = (ln: string) => {
+    setSelectedMergeLists((prev) =>
+      prev.includes(ln) ? prev.filter((item) => item !== ln) : [...prev, ln]
+    );
+  };
+
+  const selectedMergeLeadsTotal = useMemo(
+    () =>
+      selectedMergeLists.reduce(
+        (sum, ln) => sum + (masterListLeadCounts.get(ln) || 0),
+        0
+      ),
+    [masterListLeadCounts, selectedMergeLists]
+  );
+
+  const handleCommitMergeLists = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTarget = mergeTargetName.trim();
+    if (!cleanTarget || selectedMergeLists.length === 0) return;
+
+    const res = mergeAndRenameLists({
+      sourceLists: selectedMergeLists,
+      targetListName: cleanTarget,
+    });
+
+    if (res.updatedCount > 0) {
+      if (dedupeAfterMerge) {
+        scanAndCleanDuplicates({ listName: cleanTarget });
+      }
+      setListFilter(cleanTarget);
+      setCurrentPage(1);
+      setMergeModalOpen(false);
+    }
   };
 
   // =========================================================
@@ -893,6 +1096,7 @@ export default function ProspectsPage() {
       listName: importListName || "CSV Import",
       mapping: columnMapping,
       autoDedupe: importAutoDedupe,
+      skipNoPhone: autoDeleteNoPhoneOnImport,
       batchNote: importBatchNote,
     });
     if (res.totalRowsSubmitted > 0) {
@@ -958,7 +1162,7 @@ export default function ProspectsPage() {
   };
 
   // =========================================================
-  // SINGLE LEAD ADD, CSV EXPORT & SCRAPE PLANNER HELPERS
+  // SINGLE LEAD ADD, CSV EXPORT, ORDERED SCRAPE LISTS & MULTI-NOTE VAULT
   // =========================================================
   const handleAddSingleLead = (e: React.FormEvent) => {
     e.preventDefault();
@@ -997,7 +1201,7 @@ export default function ProspectsPage() {
 
   const handleExportCsv = () => {
     const header =
-      "title,name,phone,lineType,carrier,email,website,address,rating,opening_hours,instagram,facebook,tiktok,whatsapp,linkedin,x_twitter,youtube,listName,status,notes";
+      "title,name,phone,lineType,carrier,email,website,has_website,address,rating,opening_hours,instagram,facebook,tiktok,whatsapp,linkedin,x_twitter,youtube,listName,status,notes";
     const rows = filteredProspects.map((p) =>
       [
         p.company,
@@ -1007,6 +1211,7 @@ export default function ProspectsPage() {
         p.carrier,
         p.email,
         p.website,
+        hasRealBusinessWebsite(p.website) ? "Yes" : "No Website",
         p.address,
         p.rating,
         (p.openingHours || []).join(" | "),
@@ -1038,6 +1243,8 @@ export default function ProspectsPage() {
   const handleLaunchSegmentBlitz = () => {
     const channelMap: Record<ChannelSegment, BlitzChannel> = {
       all: "sms",
+      unverified_only: "sms",
+      no_website: "sms",
       sms_ready: "sms",
       call_only: "instagram",
       instagram: "instagram",
@@ -1051,27 +1258,45 @@ export default function ProspectsPage() {
       website: "email",
     };
     const chosenChannel = channelMap[segment];
-    if (listFilter !== "All") {
-      setSelectedListFilter(listFilter);
+    const effectiveList =
+      segment === "no_website" && listFilter === "All"
+        ? NO_WEBSITE_PITCH_LIST_NAME
+        : listFilter;
+
+    if (effectiveList !== "All") {
+      setSelectedListFilter(effectiveList);
     }
     router.push(
       `/blitz?channel=${chosenChannel}${
-        listFilter !== "All" ? `&list=${encodeURIComponent(listFilter)}` : ""
+        effectiveList !== "All"
+          ? `&list=${encodeURIComponent(effectiveList)}`
+          : ""
       }`
     );
   };
 
   const handleLaunchDialer = () => {
-    if (listFilter !== "All") setSelectedListFilter(listFilter);
+    const effectiveList =
+      segment === "no_website" && listFilter === "All"
+        ? NO_WEBSITE_PITCH_LIST_NAME
+        : listFilter;
+    if (effectiveList !== "All") setSelectedListFilter(effectiveList);
     setActiveDialerIndex(0);
     router.push("/dialer");
   };
 
-  const handleAddCustomScrapeQuery = (e: React.FormEvent) => {
+  const handleAddQueryToActiveScrapeList = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = customQueryInput.trim();
     if (!clean) return;
-    if (!(scrapePlanner.customQueries || []).includes(clean)) {
+
+    if (typeof ctx.saveCustomScrapeList === "function") {
+      ctx.saveCustomScrapeList({
+        id: activeScrapeList.id,
+        name: activeScrapeList.name,
+        queries: [...activeScrapeList.queries, clean],
+      });
+    } else if (!(scrapePlanner.customQueries || []).includes(clean)) {
       updateScrapePlanner({
         customQueries: [...(scrapePlanner.customQueries || []), clean],
       });
@@ -1079,12 +1304,100 @@ export default function ProspectsPage() {
     setCustomQueryInput("");
   };
 
-  const handleRemoveCustomScrapeQuery = (kw: string) => {
-    updateScrapePlanner({
-      customQueries: (scrapePlanner.customQueries || []).filter(
-        (q) => q !== kw
-      ),
+  const handleRemoveQueryFromActiveScrapeList = (kw: string) => {
+    if (typeof ctx.saveCustomScrapeList === "function") {
+      const next = activeScrapeList.queries.filter((q) => q !== kw);
+      if (next.length === 0) {
+        showToast("Keep at least 1 query in a scrape list");
+        return;
+      }
+      ctx.saveCustomScrapeList({
+        id: activeScrapeList.id,
+        name: activeScrapeList.name,
+        queries: next,
+      });
+    } else {
+      updateScrapePlanner({
+        customQueries: (scrapePlanner.customQueries || []).filter(
+          (q) => q !== kw
+        ),
+      });
+    }
+  };
+
+  const handleCreateNamedScrapeList = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (typeof ctx.saveCustomScrapeList !== "function") return;
+    const cleanName = newScrapeListName.trim();
+    if (!cleanName) return;
+    const queries = newScrapeListQueries
+      .split(/\r?\n|,/)
+      .map((q) => q.trim())
+      .filter(Boolean);
+    ctx.saveCustomScrapeList({
+      name: cleanName,
+      queries: queries.length > 0 ? queries : ["marketing agency"],
     });
+    setNewScrapeListName("");
+    setNewScrapeListQueries("");
+    setCreatingScrapeList(false);
+    setScrapeMode("saved_list");
+  };
+
+  const handleDispatchOrderedListToExtractor = () => {
+    if (typeof window === "undefined") return;
+    const orderedQueries = activeScrapeRows.map((r) => r.keyword);
+    if (orderedQueries.length === 0) return;
+    window.postMessage(
+      {
+        source: "voicel-chloe-auto-scrape",
+        missionId: `drawer-${Date.now()}`,
+        workspaceId: activeCell.id,
+        targetWorkspaceId: activeCell.id,
+        targetWorkspaceName: activeCell.name,
+        city: scrapePlanner.activeCity,
+        queries: orderedQueries,
+        targetMax: 200,
+        maxLeadsPerQuery: 200,
+        autoDedupe: true,
+        runDedupeAfter: true,
+        autoVerify: false,
+        verifyLimit: 0,
+        verifyPhoneCap: 0,
+      },
+      "*"
+    );
+    showToast(
+      `Dispatched ${orderedQueries.length} ordered queries (${scrapePlanner.activeCity}) to Chrome Extractor`
+    );
+  };
+
+  const openNewVaultNoteEditor = () => {
+    setActiveNoteId(null);
+    setNoteTitleDraft("");
+    setNoteBodyDraft("");
+    setNotePinnedDraft(false);
+    setNoteEditorOpen(true);
+  };
+
+  const openExistingVaultNoteEditor = (note: RepVaultNote) => {
+    setActiveNoteId(note.id);
+    setNoteTitleDraft(note.title);
+    setNoteBodyDraft(note.body);
+    setNotePinnedDraft(Boolean(note.pinned));
+    setNoteEditorOpen(true);
+  };
+
+  const handleCommitVaultNote = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (typeof ctx.saveVaultNote !== "function") return;
+    ctx.saveVaultNote({
+      id: activeNoteId || undefined,
+      title: noteTitleDraft.trim() || "Sprint Note",
+      body: noteBodyDraft,
+      pinned: notePinnedDraft,
+    });
+    setNoteEditorOpen(false);
   };
 
   const SEGMENT_PILLS: {
@@ -1098,6 +1411,18 @@ export default function ProspectsPage() {
       label: "All Leads",
       count: segmentCounts.all,
       accent: "border-white/20 text-white",
+    },
+    {
+      id: "no_website",
+      label: "🌐 No Website",
+      count: segmentCounts.no_website,
+      accent: "border-orange-400/45 text-orange-200",
+    },
+    {
+      id: "unverified_only",
+      label: "Unverified Only",
+      count: segmentCounts.unverified_only,
+      accent: "border-yellow-400/45 text-yellow-200",
     },
     {
       id: "sms_ready",
@@ -1161,7 +1486,7 @@ export default function ProspectsPage() {
     },
     {
       id: "website",
-      label: "Website",
+      label: "Has Website",
       count: segmentCounts.website,
       accent: "border-purple-400/35 text-purple-300",
     },
@@ -1198,18 +1523,27 @@ export default function ProspectsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* NEW: 40K MASTER SCRAPE LIST & DAILY SCRATCHPAD DRAWER TOGGLE */}
           <button
             type="button"
             onClick={() => setScrapeDrawerOpen(true)}
             className="inline-flex items-center gap-1.5 bg-[#0E181B] hover:bg-[#142327] border border-[#2DD4BF]/45 text-[#2DD4BF] font-extrabold text-xs px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
-            title="Open 1,350+/City Reusable Scrape List, 40k Tracker & Daily Rep Notes"
+            title="Open Custom Ordered Scrape Lists, 40k Tracker & Multi-Note Vault"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Scrape List &amp; Notes</span>
+            <span>Scrape Lists &amp; Notes</span>
             <span className="px-1.5 py-0.5 rounded-md bg-black/50 font-mono text-[10px] text-white tabular-nums">
               {completedInActiveCityCount}/{activeScrapeRows.length}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openMergeListsModal}
+            className="inline-flex items-center gap-1.5 bg-[#11151A] hover:bg-[#1A2027] border border-white/14 text-slate-200 hover:text-white font-semibold text-xs px-3 py-2 rounded-xl transition-colors cursor-pointer"
+            title="Combine, consolidate, or rename uploaded Master Lists & organize No-Website leads"
+          >
+            <Layers className="w-3.5 h-3.5 text-[#2DD4BF]" />
+            <span>Merge / Rename Lists</span>
           </button>
 
           <ChromeExtractorButton />
@@ -1305,7 +1639,6 @@ export default function ProspectsPage() {
                   {stickyVaultReceipt.subtitle}
                 </p>
 
-                {/* Stat & Channel Pills */}
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10px]">
                   {typeof stickyVaultReceipt.importedCount === "number" && (
                     <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-bold">
@@ -1319,6 +1652,27 @@ export default function ProspectsPage() {
                       Duplicates Removed
                     </span>
                   )}
+                  {typeof stickyVaultReceipt.skippedNoPhoneCount === "number" &&
+                    stickyVaultReceipt.skippedNoPhoneCount > 0 && (
+                      <span className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300 font-bold">
+                        {stickyVaultReceipt.skippedNoPhoneCount.toLocaleString()}{" "}
+                        No-Phone Dropped
+                      </span>
+                    )}
+                  {typeof stickyVaultReceipt.noWebsiteCount === "number" &&
+                    stickyVaultReceipt.noWebsiteCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSegment("no_website");
+                          setCurrentPage(1);
+                        }}
+                        className="px-2 py-0.5 rounded bg-orange-500/15 border border-orange-400/40 text-orange-200 font-bold hover:bg-orange-500/25 cursor-pointer"
+                      >
+                        🌐 {stickyVaultReceipt.noWebsiteCount.toLocaleString()}{" "}
+                        No Website (Click to Filter)
+                      </button>
+                    )}
                   {typeof stickyVaultReceipt.estimatedSavedUsd === "number" &&
                     stickyVaultReceipt.estimatedSavedUsd > 0 && (
                       <span className="px-2 py-0.5 rounded bg-[#2DD4BF]/15 border border-[#2DD4BF]/35 text-[#2DD4BF] font-bold">
@@ -1327,7 +1681,7 @@ export default function ProspectsPage() {
                     )}
                   {stickyVaultReceipt.channelCounts &&
                     Object.entries(stickyVaultReceipt.channelCounts)
-                      .filter(([, cnt]) => cnt > 0)
+                      .filter(([k, cnt]) => cnt > 0 && k !== "noWebsite")
                       .map(([chKey, cnt]) => (
                         <span
                           key={chKey}
@@ -1355,7 +1709,6 @@ export default function ProspectsPage() {
             </button>
           </div>
 
-          {/* Inline "Anything Else You Want to Add" Batch Note + Quick Next Step Buttons */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 pt-1 border-t border-white/10 text-xs">
             <form
               onSubmit={(e) => {
@@ -1371,7 +1724,7 @@ export default function ProspectsPage() {
                 type="text"
                 value={receiptNoteDraft}
                 onChange={(e) => setReceiptNoteDraft(e.target.value)}
-                placeholder="Anything else to add to this batch? (e.g. Dec 25 Vegas Scrape · 20–250 reviews)..."
+                placeholder="Anything else to add to this batch? (e.g. Vegas Scrape · 20–250 reviews)..."
                 className="flex-1 bg-[#0B0D10] border border-white/15 rounded-lg px-2.5 py-1 text-xs text-white outline-none focus:border-[#2DD4BF]"
               />
               <button
@@ -1395,13 +1748,16 @@ export default function ProspectsPage() {
                         stickyVaultReceipt.importedIds.length > 0
                           ? stickyVaultReceipt.importedIds
                           : undefined,
-                      maxCount: 50,
+                      maxCount:
+                        stickyVaultReceipt.importedIds &&
+                        stickyVaultReceipt.importedIds.length > 0
+                          ? stickyVaultReceipt.importedIds.length
+                          : resolvedVerifyTargetCount,
                     })
                   }
                   className="rounded-lg bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold text-[11px] px-3 py-1 cursor-pointer"
                 >
-                  Verify 50 Phones Next ($
-                  {(Math.min(50, unverifiedCount) * 0.004).toFixed(2)} max) →
+                  Verify Imported Batch Next →
                 </button>
               )}
               <button
@@ -1416,114 +1772,265 @@ export default function ProspectsPage() {
         </div>
       )}
 
-      {/* 2. PINNED PRE-VERIFY DUPLICATE GUARD + CARRIER $0 CACHE BAR (`shrink-0`) */}
-      <div className="bg-[#11151A] border border-white/8 rounded-2xl px-4 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shrink-0">
-        <div className="flex items-center gap-2.5 text-xs">
-          <div className="w-7 h-7 rounded-xl bg-[#2DD4BF]/10 border border-[#2DD4BF]/30 flex items-center justify-center text-[#2DD4BF] shrink-0">
-            <ShieldCheck className="w-4 h-4" />
-          </div>
-          <div>
-            <span className="text-white font-semibold">
-              1. Dedupe &amp; 2. Carrier Verify ·{" "}
-              <span className="text-[#2DD4BF]">$0 Duplicate Cache Guard</span>
-            </span>
-            <span className="text-[11px] text-slate-400 ml-2">
-              {unverifiedCount > 0 ? (
-                <>
-                  {unverifiedCount.toLocaleString()} unverified · Est.{" "}
-                  <strong className="text-slate-200">
-                    ${(unverifiedCount * 0.004).toFixed(3)}
-                  </strong>{" "}
-                  (cached = $0.000)
-                </>
-              ) : (
-                "All numbers verified ($0 billed)"
-              )}
-              {duplicateScanPreview.duplicateCount > 0 && (
-                <span className="ml-2 text-amber-300 font-semibold">
-                  · {duplicateScanPreview.duplicateCount} duplicate(s) detected
-                  — clean first to save $
-                  {duplicateScanPreview.estimatedVerifySavingsUsd.toFixed(3)}!
-                </span>
-              )}
-              {lastBatchSummary && (
-                <span className="ml-2 text-[#2DD4BF]">
-                  · Last: {lastBatchSummary.totalProcessed} checked (
-                  {lastBatchSummary.cacheHits} cached)
-                </span>
-              )}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {/* STEP 1 BUTTON: PRE-VERIFICATION DUPLICATE SCANNER & SMART MERGER */}
-          {duplicateScanPreview.duplicateCount > 0 ? (
-            <div className="inline-flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setDupePreviewModalOpen(true)}
-                className="bg-amber-500/12 hover:bg-amber-500/20 border border-amber-400/35 text-amber-200 text-xs font-semibold px-2.5 py-1 rounded-lg cursor-pointer"
-                title="Inspect duplicate groups before merging & removing"
-              >
-                Inspect ({duplicateScanPreview.duplicateCount})
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  scanAndCleanDuplicates({ listName: listFilter })
-                }
-                className="bg-amber-400 hover:bg-amber-300 text-[#0B0D10] text-xs font-extrabold px-3 py-1 rounded-lg cursor-pointer"
-                title="Smart-merges missing socials/emails onto primary cards & deletes duplicate rows before PhoneValidator"
-              >
-                Clean Duplicates ({duplicateScanPreview.duplicateCount}) · Save
-                ${duplicateScanPreview.estimatedVerifySavingsUsd.toFixed(3)}
-              </button>
+      {/* =========================================================
+          2. PINNED VAULT HYGIENE, NO-PHONE GUARD & UNLIMITED CHUNKED VERIFIER (`shrink-0`)
+          ========================================================= */}
+      <div className="bg-[#11151A] border border-white/8 rounded-2xl px-4 py-2.5 flex flex-col gap-2 shrink-0">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 text-xs">
+            <div className="w-7 h-7 rounded-xl bg-[#2DD4BF]/10 border border-[#2DD4BF]/30 flex items-center justify-center text-[#2DD4BF] shrink-0">
+              <ShieldCheck className="w-4 h-4" />
             </div>
-          ) : (
-            <button
-              type="button"
-              disabled={prospects.length === 0}
-              onClick={() => scanAndCleanDuplicates({ listName: listFilter })}
-              className="bg-[#0B0D10] hover:bg-[#1A2027] border border-white/12 text-slate-300 hover:text-white text-xs font-semibold px-3 py-1 rounded-lg cursor-pointer disabled:opacity-35"
-              title="Run full duplicate scan across phone, email & website domain"
-            >
-              Scan Duplicates (0) ✓
-            </button>
-          )}
+            <div>
+              <span className="text-white font-semibold">
+                1. Dedupe &amp; Hygiene · 2. Unlimited Carrier Verify ·{" "}
+                <span className="text-[#2DD4BF]">$0 Cache Guard</span>
+              </span>
+              <span className="text-[11px] text-slate-400 ml-2">
+                {unverifiedCount > 0 ? (
+                  <>
+                    <strong className="text-yellow-200 font-mono">
+                      {unverifiedCount.toLocaleString()}
+                    </strong>{" "}
+                    unverified w/ phone · Est. max{" "}
+                    <strong className="text-slate-200 font-mono">
+                      ${(unverifiedCount * 0.004).toFixed(2)}
+                    </strong>{" "}
+                    (cached = $0.000)
+                  </>
+                ) : (
+                  "All valid phone numbers verified ($0 billed)"
+                )}
+                {duplicateScanPreview.duplicateCount > 0 && (
+                  <span className="ml-2 text-amber-300 font-semibold">
+                    · {duplicateScanPreview.duplicateCount} duplicate(s) — clean
+                    first to save $
+                    {duplicateScanPreview.estimatedVerifySavingsUsd.toFixed(3)}!
+                  </span>
+                )}
+                {lastBatchSummary && !isVerifyingBatch && (
+                  <span className="ml-2 text-[#2DD4BF]">
+                    · Last: {lastBatchSummary.totalProcessed.toLocaleString()}{" "}
+                    checked ({lastBatchSummary.cacheHits.toLocaleString()}{" "}
+                    cached $0)
+                  </span>
+                )}
+              </span>
+            </div>
+          </div>
 
-          {/* STEP 2 BUTTONS: PHONEVALIDATOR CARRIER VERIFICATION */}
-          {selectedIds.length > 0 && (
-            <button
-              type="button"
-              disabled={isVerifyingBatch}
-              onClick={() => void verifyProspectsBatch({ ids: selectedIds })}
-              className="bg-[#1A2027] hover:bg-[#232B35] border border-white/10 text-white text-xs font-semibold px-3 py-1 rounded-lg cursor-pointer disabled:opacity-40"
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <label
+              title="Automatically drop scraped/CSV rows that don't have a valid 10-digit phone number during import"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                autoDeleteNoPhoneOnImport
+                  ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200"
+                  : "bg-[#0B0D10] border-white/12 text-slate-300 hover:text-white"
+              }`}
             >
-              Verify Selected ({selectedIds.length.toLocaleString()})
-            </button>
-          )}
-          <button
-            type="button"
-            disabled={isVerifyingBatch || unverifiedCount === 0}
-            onClick={() =>
-              void verifyProspectsBatch({
-                maxCount: 50,
-                listName: listFilter !== "All" ? listFilter : undefined,
-              })
-            }
-            className="bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 text-[#2DD4BF] text-xs font-bold px-3 py-1 rounded-lg cursor-pointer disabled:opacity-40"
-          >
-            {isVerifyingBatch
-              ? "Verifying..."
-              : unverifiedCount > 0
-                ? `Verify Unchecked (${Math.min(50, unverifiedCount)})`
-                : "All Verified ✓"}
-          </button>
+              <input
+                type="checkbox"
+                checked={autoDeleteNoPhoneOnImport}
+                onChange={(e) =>
+                  setAutoDeleteNoPhoneOnImport(e.target.checked)
+                }
+                className="accent-[#2DD4BF] rounded cursor-pointer"
+              />
+              <span>Auto-Drop No-Phone</span>
+            </label>
+
+            {noPhoneInScopeCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!armedPurgeNoPhone) {
+                    setArmedPurgeNoPhone(true);
+                    return;
+                  }
+                  setArmedPurgeNoPhone(false);
+                  purgeNoPhoneLeads({ listName: listFilter });
+                  setCurrentPage(1);
+                }}
+                title="Remove leads missing a valid 10-digit phone number from the current list view"
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                  armedPurgeNoPhone
+                    ? "bg-rose-500 text-white border-rose-400 animate-pulse"
+                    : "bg-rose-500/12 hover:bg-rose-500/22 border-rose-500/35 text-rose-300"
+                }`}
+              >
+                <PhoneOff className="w-3 h-3" />
+                <span>
+                  {armedPurgeNoPhone
+                    ? `Confirm Purge (${noPhoneInScopeCount.toLocaleString()})?`
+                    : `Purge No-Phone (${noPhoneInScopeCount.toLocaleString()})`}
+                </span>
+              </button>
+            )}
+
+            {duplicateScanPreview.duplicateCount > 0 ? (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setDupePreviewModalOpen(true)}
+                  className="bg-amber-500/12 hover:bg-amber-500/20 border border-amber-400/35 text-amber-200 text-[11px] font-semibold px-2.5 py-1 rounded-lg cursor-pointer"
+                  title="Inspect duplicate groups before merging & removing"
+                >
+                  Inspect ({duplicateScanPreview.duplicateCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    scanAndCleanDuplicates({ listName: listFilter })
+                  }
+                  className="bg-amber-400 hover:bg-amber-300 text-[#0B0D10] text-[11px] font-extrabold px-2.5 py-1 rounded-lg cursor-pointer"
+                  title="Smart-merges missing socials/emails onto primary cards & deletes duplicate rows before PhoneValidator"
+                >
+                  Clean Dupes ({duplicateScanPreview.duplicateCount}) · Save $
+                  {duplicateScanPreview.estimatedVerifySavingsUsd.toFixed(3)}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={prospects.length === 0}
+                onClick={() => scanAndCleanDuplicates({ listName: listFilter })}
+                className="bg-[#0B0D10] hover:bg-[#1A2027] border border-white/12 text-slate-300 hover:text-white text-[11px] font-semibold px-2.5 py-1 rounded-lg cursor-pointer disabled:opacity-35"
+                title="Run full duplicate scan across phone, email & website domain"
+              >
+                Dedupe (0) ✓
+              </button>
+            )}
+
+            {!isVerifyingBatch ? (
+              <div className="inline-flex flex-wrap items-center gap-1 bg-[#0B0D10] border border-white/12 rounded-xl p-0.5 pl-1.5">
+                <span className="font-mono text-[10px] uppercase text-slate-400 pr-0.5">
+                  Batch:
+                </span>
+                {(
+                  [
+                    { id: "50", label: "50" },
+                    { id: "100", label: "100" },
+                    { id: "250", label: "250" },
+                    { id: "500", label: "500" },
+                    {
+                      id: "all",
+                      label: `All (${unverifiedCount.toLocaleString()})`,
+                    },
+                    { id: "custom", label: "Custom" },
+                  ] as { id: VerifyPreset; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setVerifyPreset(opt.id)}
+                    className={`px-2 py-0.5 rounded-lg font-mono text-[10px] font-bold transition-colors cursor-pointer ${
+                      verifyPreset === opt.id
+                        ? "bg-[#2DD4BF] text-[#0B0D10]"
+                        : "text-slate-300 hover:text-white hover:bg-white/6"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+
+                {verifyPreset === "custom" && (
+                  <input
+                    type="number"
+                    min={1}
+                    max={50000}
+                    value={customVerifyCount}
+                    onChange={(e) => setCustomVerifyCount(e.target.value)}
+                    placeholder="#"
+                    className="w-16 rounded-lg bg-[#11151A] border border-[#2DD4BF]/45 px-2 py-0.5 font-mono text-[11px] font-bold text-white text-center outline-none tabular-nums"
+                  />
+                )}
+
+                {selectedIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void verifyProspectsBatch({
+                        ids: selectedIds,
+                        maxCount: selectedIds.length,
+                      })
+                    }
+                    className="bg-[#1A2027] hover:bg-[#232B35] border border-white/12 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg cursor-pointer"
+                  >
+                    Verify Selected ({selectedIds.length.toLocaleString()})
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={unverifiedCount === 0}
+                  onClick={() =>
+                    void verifyProspectsBatch({
+                      maxCount: resolvedVerifyTargetCount,
+                      listName: listFilter !== "All" ? listFilter : undefined,
+                    })
+                  }
+                  className="bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-35 text-[#0B0D10] text-[11px] font-extrabold px-3 py-1 rounded-lg cursor-pointer"
+                >
+                  {unverifiedCount > 0
+                    ? `Verify ${resolvedVerifyTargetCount.toLocaleString()} ($${(
+                        resolvedVerifyTargetCount * 0.004
+                      ).toFixed(2)} max)`
+                    : "All Verified ✓"}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={cancelBatchVerification}
+                className="inline-flex items-center gap-1.5 bg-rose-500 hover:bg-rose-600 text-white text-xs font-extrabold px-3 py-1 rounded-lg cursor-pointer"
+              >
+                <Square className="w-3 h-3 fill-white" />
+                <span>Stop Batch Verify</span>
+              </button>
+            )}
+          </div>
         </div>
+
+        {isVerifyingBatch && batchVerifyProgress && (
+          <div className="pt-1.5 border-t border-white/8 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-2 font-mono text-slate-200">
+              <Loader2 className="w-3.5 h-3.5 text-[#2DD4BF] animate-spin shrink-0" />
+              <span>
+                Verifying 50-number chunks:{" "}
+                <strong className="text-white">
+                  {batchVerifyProgress.processed.toLocaleString()} /{" "}
+                  {batchVerifyProgress.total.toLocaleString()}
+                </strong>
+              </span>
+              <span className="text-[#2DD4BF]">
+                · {batchVerifyProgress.cacheHits.toLocaleString()} cached ($0)
+              </span>
+              <span className="text-slate-400">
+                · {batchVerifyProgress.liveLookups.toLocaleString()} live ($
+                {batchVerifyProgress.estimatedCostUsd.toFixed(3)})
+              </span>
+            </div>
+
+            <div className="w-full sm:w-64 h-2 rounded-full bg-[#0B0D10] border border-white/10 overflow-hidden shrink-0">
+              <div
+                className="h-full bg-[#2DD4BF] transition-all duration-200"
+                style={{
+                  width: `${Math.max(
+                    4,
+                    Math.round(
+                      (batchVerifyProgress.processed /
+                        Math.max(1, batchVerifyProgress.total)) *
+                        100
+                    )
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* 3. PINNED LIVE SOCIAL MEDIA & CHANNEL SEGMENTATION PILLS (`shrink-0`) */}
+      {/* 3. PINNED LIVE SOCIAL MEDIA, NO-WEBSITE & UNVERIFIED SEGMENTATION PILLS (`shrink-0`) */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar shrink-0">
         {SEGMENT_PILLS.map((pill) => {
           const active = segment === pill.id;
@@ -1548,11 +2055,25 @@ export default function ProspectsPage() {
             </button>
           );
         })}
+
+        {segment === "no_website" && noWebsiteCount > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              sweepAndTagNoWebsiteLeads();
+              setListFilter(NO_WEBSITE_PITCH_LIST_NAME);
+              setCurrentPage(1);
+            }}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-orange-500/18 hover:bg-orange-500/28 border border-orange-400/45 text-orange-200 text-xs font-extrabold whitespace-nowrap cursor-pointer"
+            title="Ensure every lead missing a website in this cell is grouped inside 'No Website · Pitch List'"
+          >
+            <span>Sync All → &ldquo;{NO_WEBSITE_PITCH_LIST_NAME}&rdquo;</span>
+          </button>
+        )}
       </div>
 
       {/* 4. MAIN FIXED-FRAME TABLE SHELL (`flex-1 min-h-0 flex flex-col`) */}
       <div className="flex-1 min-h-0 bg-[#11151A] border border-white/10 rounded-2xl overflow-hidden flex flex-col">
-        {/* PINNED FILTER, SELECT ALL & DELETE ALL BAR (`shrink-0`) */}
         <div className="px-4 py-2.5 border-b border-white/8 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shrink-0">
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
             {STATUS_TABS.map((tab) => {
@@ -1593,13 +2114,14 @@ export default function ProspectsPage() {
                 <optgroup label="Master Uploaded Lists">
                   {availableLists.masterLists.map((ml) => (
                     <option key={ml} value={ml}>
-                      List: {ml}
+                      List: {ml} (
+                      {(masterListLeadCounts.get(ml) || 0).toLocaleString()})
                     </option>
                   ))}
                 </optgroup>
               )}
               {availableLists.channelSubLists.length > 0 && (
-                <optgroup label="Auto-Segmented Channel Lists (Blitz Ready)">
+                <optgroup label="Auto-Segmented Channel & No-Website Lists">
                   {availableLists.channelSubLists.map((cl) => (
                     <option key={cl} value={cl}>
                       {cl}
@@ -1608,6 +2130,18 @@ export default function ProspectsPage() {
                 </optgroup>
               )}
             </select>
+
+            {availableLists.masterLists.length > 0 && (
+              <button
+                type="button"
+                onClick={openMergeListsModal}
+                title="Merge multiple lists into one clean Master List or rename messy list titles"
+                className="inline-flex items-center gap-1 rounded-lg bg-[#0B0D10] hover:bg-[#1A2027] border border-white/12 px-2.5 py-1.5 text-xs font-semibold text-[#2DD4BF] cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Merge Lists</span>
+              </button>
+            )}
 
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1706,7 +2240,6 @@ export default function ProspectsPage() {
           </div>
         </div>
 
-        {/* GMAIL-STYLE CROSS-PAGE BULK SELECTION BANNER */}
         {(allPageSelected || selectedIds.length > 0) &&
           filteredProspects.length > paginatedProspects.length && (
             <div className="px-4 py-2 bg-[#0E1618] border-b border-[#2DD4BF]/25 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
@@ -1767,7 +2300,6 @@ export default function ProspectsPage() {
             </div>
           )}
 
-        {/* PINNED TOP PAGINATION BAR */}
         <ProspectsPaginationBar
           position="top"
           totalItems={filteredProspects.length}
@@ -1783,7 +2315,6 @@ export default function ProspectsPage() {
           onPageChange={setCurrentPage}
         />
 
-        {/* INDEPENDENTLY SCROLLING PROSPECTS DATA TABLE ONLY */}
         <div className="flex-1 min-h-0 overflow-auto">
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-20 bg-[#0E1217] shadow-xs">
@@ -1826,7 +2357,7 @@ export default function ProspectsPage() {
                       onClick={() => setScrapeDrawerOpen(true)}
                       className="text-[#2DD4BF] font-bold hover:underline cursor-pointer"
                     >
-                      Scrape List &amp; Notes
+                      Scrape Lists &amp; Notes
                     </button>
                     <span>, or</span>
                     <button
@@ -1842,6 +2373,7 @@ export default function ProspectsPage() {
               ) : (
                 paginatedProspects.map((p, idx) => {
                   const s = p.socials || {};
+                  const hasRealSite = hasRealBusinessWebsite(p.website);
                   const notesCount =
                     (p.noteHistory?.length || 0) +
                     (p.touchpoints?.length || 0) +
@@ -1914,10 +2446,18 @@ export default function ProspectsPage() {
                               Bad #
                             </span>
                           )}
-                          {p.lineType === "unverified" && p.phone && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-white/6 text-slate-400">
-                              <HelpCircle className="w-3 h-3" />
-                              Unchecked
+                          {(p.lineType === "unverified" || !p.lineType) &&
+                            hasValid10DigitPhone(p.phone) &&
+                            !p.validatedAt && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-yellow-500/12 text-yellow-200 border border-yellow-400/30">
+                                <HelpCircle className="w-3 h-3" />
+                                Unverified
+                              </span>
+                            )}
+                          {!hasValid10DigitPhone(p.phone) && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-rose-500/10 text-rose-300 border border-rose-500/25">
+                              <PhoneOff className="w-3 h-3" />
+                              No Phone
                             </span>
                           )}
                         </div>
@@ -1970,10 +2510,14 @@ export default function ProspectsPage() {
                               MAIL
                             </span>
                           )}
-                          {p.website && (
+                          {hasRealSite ? (
                             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 text-[10px] font-bold">
                               <Globe className="w-2.5 h-2.5" />
                               WEB
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-400/35 text-orange-200 text-[10px] font-extrabold">
+                              NO WEB · PITCH
                             </span>
                           )}
                         </div>
@@ -2075,7 +2619,6 @@ export default function ProspectsPage() {
           </table>
         </div>
 
-        {/* PINNED BOTTOM PAGINATION BAR */}
         <ProspectsPaginationBar
           position="bottom"
           totalItems={filteredProspects.length}
@@ -2093,25 +2636,24 @@ export default function ProspectsPage() {
       </div>
 
       {/* =========================================================
-          SLIDE-OVER DRAWER: 40,000-LEAD MASTER SCRAPE LIST & DAILY NOTES
+          SLIDE-OVER DRAWER: ORDERED SCRAPE LISTS (#1 -> #N) & MULTI-NOTE VAULT
           ========================================================= */}
       {scrapeDrawerOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex justify-end">
           <div className="w-full max-w-2xl bg-[#0E1217] border-l border-white/12 h-full flex flex-col shadow-2xl">
-            {/* Drawer Header */}
             <div className="px-6 py-4 border-b border-white/10 flex items-start justify-between gap-3 shrink-0">
               <div>
                 <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF]">
-                  40,000-Lead Engine · {dailyTargetLeads.toLocaleString()}/Day
-                  Reusable City Blueprint
+                  40,000-Lead Engine · Synced With Offer Nucleus &amp; AI Chloe
                 </span>
                 <h3 className="text-lg font-bold text-white mt-0.5">
-                  AI Master Scrape Planner &amp; Daily Rep Scratchpad
+                  Custom Ordered Scrape Lists &amp; Multi-Note Vault
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Run the standardized 8-query pack (1,350–1,750+ leads/city) or
-                  AI Nucleus queries across 30 metros, plus save your daily
-                  notes ({scrapePlanner.updatedAtLabel}).
+                  Switch or create named scrape lists, reorder queries{" "}
+                  <code className="text-[#2DD4BF]">#1 → #N</code> for AI Chloe,
+                  and manage unlimited pinned sprint notes (
+                  {scrapePlanner.updatedAtLabel}).
                 </p>
               </div>
               <button
@@ -2123,7 +2665,6 @@ export default function ProspectsPage() {
               </button>
             </div>
 
-            {/* Scrollable Drawer Body */}
             <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
               {/* 1. 40,000-Lead Progress Meter */}
               <div className="rounded-2xl bg-[#11151A] border border-white/10 p-4 space-y-2.5">
@@ -2155,12 +2696,12 @@ export default function ProspectsPage() {
                 </div>
               </div>
 
-              {/* 2. Reusable 30-Metro Selector + Custom City/State Input */}
+              {/* 2. Reusable 30-Metro Selector */}
               <div className="rounded-2xl bg-[#11151A] border border-white/10 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-bold text-white">
-                    1. Pick Active Metro / State (Days 1–7 Match Your Local
-                    Caller IDs)
+                    1. Pick Active Metro / State (Synced Across Nucleus &amp; AI
+                    Chloe)
                   </span>
                   <span className="font-mono text-[10px] text-[#2DD4BF]">
                     {completedInActiveCityCount} of {activeScrapeRows.length}{" "}
@@ -2206,24 +2747,24 @@ export default function ProspectsPage() {
                 </div>
               </div>
 
-              {/* 3. Query Pack Switcher + Checklist + 1-Click Maps & IG X-Ray Launchers */}
+              {/* 3. Custom Named Ordered Scrape Lists (#1 -> #N) */}
               <div className="rounded-2xl bg-[#11151A] border border-white/10 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-bold text-white">
-                    2. Run Queries in Chrome Extractor (Set Target: 300 +
-                    Enricher ON)
+                    2. Ordered Scrape List (AI Chloe Runs #1 → #
+                    {activeScrapeRows.length})
                   </span>
                   <div className="inline-flex items-center gap-1 bg-[#0B0D10] border border-white/10 rounded-xl p-1">
                     <button
                       type="button"
-                      onClick={() => setScrapeMode("city_8pack")}
+                      onClick={() => setScrapeMode("saved_list")}
                       className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold cursor-pointer ${
-                        scrapeMode === "city_8pack"
+                        scrapeMode === "saved_list"
                           ? "bg-[#2DD4BF] text-[#0B0D10]"
                           : "text-slate-400 hover:text-white"
                       }`}
                     >
-                      1,350+ City 8-Pack
+                      Saved Ordered Lists
                     </button>
                     <button
                       type="button"
@@ -2239,8 +2780,112 @@ export default function ProspectsPage() {
                   </div>
                 </div>
 
+                {scrapeMode === "saved_list" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={activeScrapeList.id}
+                      onChange={(e) =>
+                        ctx.setActiveScrapeListId?.(e.target.value)
+                      }
+                      className="flex-1 min-w-48 bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs font-bold text-white outline-none focus:border-[#2DD4BF]"
+                    >
+                      {scrapeLists.map((sl) => (
+                        <option key={sl.id} value={sl.id}>
+                          {sl.name} ({sl.queries.length} ordered queries)
+                        </option>
+                      ))}
+                    </select>
+
+                    {typeof ctx.saveCustomScrapeList === "function" && (
+                      <button
+                        type="button"
+                        onClick={() => setCreatingScrapeList((v) => !v)}
+                        className="rounded-xl bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 px-3 py-2 text-xs font-extrabold text-[#2DD4BF] cursor-pointer"
+                      >
+                        + New List
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleDispatchOrderedListToExtractor}
+                      title="Send all queries in exact #1 → #N order straight to Voicel Chrome Extractor"
+                      className="rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold text-xs px-3 py-2 cursor-pointer"
+                    >
+                      Auto-Scrape List →
+                    </button>
+
+                    {scrapeLists.length > 1 &&
+                      typeof ctx.deleteCustomScrapeList === "function" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            ctx.deleteCustomScrapeList(activeScrapeList.id)
+                          }
+                          title="Delete selected scrape list"
+                          className="p-2 rounded-xl bg-[#0B0D10] border border-white/10 text-slate-400 hover:text-rose-300 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                  </div>
+                )}
+
+                {creatingScrapeList && (
+                  <form
+                    onSubmit={handleCreateNamedScrapeList}
+                    className="rounded-xl bg-[#0B0D10] border border-[#2DD4BF]/40 p-3.5 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-[#2DD4BF]">
+                        Create Custom Named Scrape List
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCreatingScrapeList(false)}
+                        className="text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={newScrapeListName}
+                      onChange={(e) => setNewScrapeListName(e.target.value)}
+                      placeholder="List Name (e.g. Texas Storm Roofers Pack)"
+                      className="w-full bg-[#11151A] border border-white/12 rounded-lg px-3 py-2 text-xs font-bold text-white outline-none focus:border-[#2DD4BF]"
+                      required
+                    />
+                    <textarea
+                      rows={4}
+                      value={newScrapeListQueries}
+                      onChange={(e) => setNewScrapeListQueries(e.target.value)}
+                      placeholder={
+                        "roofing contractor\nwater damage restoration\ngutter installation"
+                      }
+                      className="w-full bg-[#11151A] border border-white/12 rounded-lg p-2.5 font-mono text-[11px] text-slate-200 outline-none focus:border-[#2DD4BF]"
+                      required
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCreatingScrapeList(false)}
+                        className="px-3 py-1.5 rounded-lg bg-[#1A2027] text-slate-300 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-lg bg-[#2DD4BF] text-[#0B0D10] font-extrabold cursor-pointer"
+                      >
+                        Save Ordered List
+                      </button>
+                    </div>
+                  </form>
+                )}
+
                 <div className="space-y-2">
-                  {activeScrapeRows.map((row) => {
+                  {activeScrapeRows.map((row, idx) => {
                     const fullQuery =
                       `${row.keyword} ${scrapePlanner.activeCity}`.trim();
                     const checkKey = `${scrapePlanner.activeCity}::${row.keyword}`;
@@ -2256,7 +2901,7 @@ export default function ProspectsPage() {
 
                     return (
                       <div
-                        key={checkKey}
+                        key={`${checkKey}-${idx}`}
                         className={`rounded-xl border px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 transition-colors ${
                           isDone
                             ? "bg-emerald-500/8 border-emerald-500/35"
@@ -2272,6 +2917,9 @@ export default function ProspectsPage() {
                             }
                             className="accent-[#2DD4BF] w-4 h-4 rounded cursor-pointer"
                           />
+                          <span className="w-5 h-5 rounded-md bg-[#11151A] border border-white/10 font-mono text-[10px] font-bold text-[#2DD4BF] flex items-center justify-center shrink-0">
+                            {row.orderNum}
+                          </span>
                           <div>
                             <div
                               className={`font-mono text-xs font-bold ${
@@ -2293,7 +2941,43 @@ export default function ProspectsPage() {
                           </div>
                         </label>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1 shrink-0">
+                          {scrapeMode === "saved_list" &&
+                            typeof ctx.moveScrapeListQuery === "function" && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() =>
+                                    ctx.moveScrapeListQuery(
+                                      activeScrapeList.id,
+                                      idx,
+                                      "up"
+                                    )
+                                  }
+                                  title="Move up in execution order"
+                                  className="p-1.5 rounded-lg bg-[#11151A] hover:bg-white/10 disabled:opacity-25 border border-white/10 text-slate-300 cursor-pointer"
+                                >
+                                  <ArrowUp className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === activeScrapeRows.length - 1}
+                                  onClick={() =>
+                                    ctx.moveScrapeListQuery(
+                                      activeScrapeList.id,
+                                      idx,
+                                      "down"
+                                    )
+                                  }
+                                  title="Move down in execution order"
+                                  className="p-1.5 rounded-lg bg-[#11151A] hover:bg-white/10 disabled:opacity-25 border border-white/10 text-slate-300 cursor-pointer"
+                                >
+                                  <ArrowDown className="w-3 h-3" />
+                                </button>
+                              </>
+                            )}
+
                           <button
                             type="button"
                             onClick={async () => {
@@ -2336,14 +3020,16 @@ export default function ProspectsPage() {
                             <ExternalLink className="w-2.5 h-2.5" />
                           </a>
 
-                          {row.tier === "Custom Query" && (
+                          {scrapeMode === "saved_list" && (
                             <button
                               type="button"
                               onClick={() =>
-                                handleRemoveCustomScrapeQuery(row.keyword)
+                                handleRemoveQueryFromActiveScrapeList(
+                                  row.keyword
+                                )
                               }
                               className="p-1.5 text-slate-500 hover:text-rose-400 cursor-pointer"
-                              title="Remove custom keyword"
+                              title="Remove keyword from list"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -2354,51 +3040,385 @@ export default function ProspectsPage() {
                   })}
                 </div>
 
-                {/* Add Custom Niche Keyword */}
-                <form
-                  onSubmit={handleAddCustomScrapeQuery}
-                  className="flex items-center gap-2 pt-1"
-                >
-                  <input
-                    type="text"
-                    value={customQueryInput}
-                    onChange={(e) => setCustomQueryInput(e.target.value)}
-                    placeholder="Add custom keyword (e.g. commercial insurance agency, custom pool builder)..."
-                    className="flex-1 bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!customQueryInput.trim()}
-                    className="rounded-xl bg-white hover:bg-slate-100 disabled:opacity-40 text-[#0B0D10] font-extrabold text-xs px-3.5 py-2 cursor-pointer"
+                {scrapeMode === "saved_list" && (
+                  <form
+                    onSubmit={handleAddQueryToActiveScrapeList}
+                    className="flex items-center gap-2 pt-1"
                   >
-                    + Add Keyword
-                  </button>
-                </form>
+                    <input
+                      type="text"
+                      value={customQueryInput}
+                      onChange={(e) => setCustomQueryInput(e.target.value)}
+                      placeholder={`Add ordered keyword to "${activeScrapeList.name}"...`}
+                      className="flex-1 bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!customQueryInput.trim()}
+                      className="rounded-xl bg-white hover:bg-slate-100 disabled:opacity-40 text-[#0B0D10] font-extrabold text-xs px-3.5 py-2 cursor-pointer"
+                    >
+                      + Add Keyword
+                    </button>
+                  </form>
+                )}
               </div>
 
-              {/* 4. Persistent Daily Rep Scratchpad & Notes */}
-              <div className="rounded-2xl bg-[#11151A] border border-white/10 p-4 space-y-2.5">
-                <div className="flex items-center justify-between">
+              {/* 4. UNLIMITED MULTI-NOTE VAULT + QUICK DAILY SCRATCHPAD */}
+              <div className="rounded-2xl bg-[#11151A] border border-white/10 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-bold text-white inline-flex items-center gap-1.5">
                     <StickyNote className="w-3.5 h-3.5 text-[#2DD4BF]" />
-                    <span>Daily Outreach Scratchpad &amp; Sprint Notes</span>
+                    <span>
+                      Rep Multi-Note Vault ({sortedVaultNotes.length} saved) &amp;
+                      Daily Scratchpad
+                    </span>
                   </span>
-                  <span className="font-mono text-[10px] text-emerald-300">
-                    ✓ Auto-saves per account ({scrapePlanner.updatedAtLabel})
-                  </span>
+
+                  {typeof ctx.saveVaultNote === "function" && (
+                    <button
+                      type="button"
+                      onClick={openNewVaultNoteEditor}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 px-2.5 py-1 text-[11px] font-extrabold text-[#2DD4BF] cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>New Note</span>
+                    </button>
+                  )}
                 </div>
-                <textarea
-                  rows={5}
-                  value={scrapePlanner.dailyNotes}
-                  onChange={(e) =>
-                    updateScrapePlanner({ dailyNotes: e.target.value })
-                  }
-                  placeholder="Write your daily scrape targets, callback reminders, warm Founding 25 prospects, or pitch tweaks here..."
-                  className="w-full bg-[#0B0D10] border border-white/12 rounded-xl p-3 text-xs text-slate-200 leading-relaxed outline-none focus:border-[#2DD4BF]"
-                />
+
+                {noteEditorOpen && (
+                  <form
+                    onSubmit={handleCommitVaultNote}
+                    className="rounded-xl bg-[#0B0D10] border border-[#2DD4BF]/40 p-3.5 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <input
+                        type="text"
+                        value={noteTitleDraft}
+                        onChange={(e) => setNoteTitleDraft(e.target.value)}
+                        placeholder="Note title (e.g. Warm Founding 25 Callbacks)..."
+                        className="flex-1 bg-[#11151A] border border-white/12 rounded-lg px-2.5 py-1.5 text-xs font-bold text-white outline-none focus:border-[#2DD4BF]"
+                        required
+                      />
+                      <label className="inline-flex items-center gap-1 text-[11px] text-amber-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={notePinnedDraft}
+                          onChange={(e) =>
+                            setNotePinnedDraft(e.target.checked)
+                          }
+                          className="accent-[#2DD4BF]"
+                        />
+                        <span>Pin ★</span>
+                      </label>
+                    </div>
+                    <textarea
+                      rows={4}
+                      value={noteBodyDraft}
+                      onChange={(e) => setNoteBodyDraft(e.target.value)}
+                      placeholder="Write scripts, objections, warm callbacks, or scrape reminders..."
+                      className="w-full bg-[#11151A] border border-white/12 rounded-lg p-2.5 text-xs text-slate-200 outline-none focus:border-[#2DD4BF]"
+                      required
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setNoteEditorOpen(false)}
+                        className="px-3 py-1.5 rounded-lg bg-[#1A2027] text-slate-300 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-lg bg-[#2DD4BF] text-[#0B0D10] font-extrabold cursor-pointer"
+                      >
+                        Save Note
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {sortedVaultNotes.length > 0 && (
+                  <div className="space-y-2 max-h-56 overflow-y-auto">
+                    {sortedVaultNotes.map((note) => (
+                      <div
+                        key={note.id}
+                        className={`rounded-xl border p-3 space-y-1 ${
+                          note.pinned
+                            ? "bg-[#0D181B] border-[#2DD4BF]/35"
+                            : "bg-[#0B0D10] border-white/8"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openExistingVaultNoteEditor(note)}
+                            className="font-bold text-white hover:text-[#2DD4BF] text-left inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            {note.pinned && (
+                              <Pin className="w-3 h-3 text-[#2DD4BF]" />
+                            )}
+                            <span>{note.title}</span>
+                          </button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono text-[10px] text-slate-500">
+                              {note.updatedAtLabel}
+                            </span>
+                            {typeof ctx.deleteVaultNote === "function" && (
+                              <button
+                                type="button"
+                                onClick={() => ctx.deleteVaultNote(note.id)}
+                                className="text-slate-500 hover:text-rose-400 cursor-pointer"
+                                title="Delete note"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <p
+                          onClick={() => openExistingVaultNoteEditor(note)}
+                          className="text-[11px] text-slate-300 whitespace-pre-line leading-relaxed cursor-pointer"
+                        >
+                          {note.body}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-white/8 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-400 font-semibold">
+                      Quick Auto-Save Scratchpad
+                    </span>
+                    <span className="font-mono text-[10px] text-emerald-300">
+                      ✓ Auto-saves ({scrapePlanner.updatedAtLabel})
+                    </span>
+                  </div>
+                  <textarea
+                    rows={4}
+                    value={scrapePlanner.dailyNotes}
+                    onChange={(e) =>
+                      updateScrapePlanner({ dailyNotes: e.target.value })
+                    }
+                    placeholder="Quick daily scratchpad..."
+                    className="w-full bg-[#0B0D10] border border-white/12 rounded-xl p-3 text-xs text-slate-200 leading-relaxed outline-none focus:border-[#2DD4BF]"
+                  />
+                </div>
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* =========================================================
+          MODAL A: MERGE, RENAME & CONSOLIDATE LISTS + NO-WEBSITE ORGANIZER
+          ========================================================= */}
+      {mergeModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleCommitMergeLists}
+            className="bg-[#11151A] border border-white/12 rounded-2xl w-full max-w-xl max-h-[88vh] flex flex-col shadow-2xl overflow-hidden text-xs"
+          >
+            <div className="px-6 py-4 border-b border-white/10 flex items-start justify-between gap-3 shrink-0">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#2DD4BF]">
+                  List Manager · {activeCell.name}
+                </span>
+                <h3 className="text-base sm:text-lg font-bold text-white mt-0.5">
+                  Merge, Consolidate &amp; Rename Lists
+                </h3>
+                <p className="text-slate-400 mt-0.5">
+                  Combine multiple scraped/uploaded lists into one clean Master
+                  List, or select a single list to rename it across your vault.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMergeModalOpen(false)}
+                className="p-1.5 rounded-lg bg-[#0B0D10] text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {availableLists.masterLists.length === 0 ? (
+                <div className="rounded-xl bg-[#0B0D10] border border-white/8 p-4 text-center text-slate-400">
+                  No uploaded Master Lists in {activeCell.name} yet. Import a
+                  CSV or run the Chrome Extractor first.
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-white">
+                        1. Select Source List(s) to Combine or Rename (
+                        {selectedMergeLists.length} selected ·{" "}
+                        {selectedMergeLeadsTotal.toLocaleString()} leads)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedMergeLists([
+                              ...availableLists.masterLists,
+                            ])
+                          }
+                          className="text-[11px] font-bold text-[#2DD4BF] hover:underline cursor-pointer"
+                        >
+                          Select All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMergeLists([])}
+                          className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="max-h-48 overflow-y-auto space-y-1.5 rounded-xl bg-[#0B0D10] border border-white/10 p-2.5">
+                      {availableLists.masterLists.map((ln) => {
+                        const checked = selectedMergeLists.includes(ln);
+                        const count = masterListLeadCounts.get(ln) || 0;
+                        return (
+                          <label
+                            key={ln}
+                            className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border cursor-pointer transition-colors ${
+                              checked
+                                ? "bg-[#2DD4BF]/10 border-[#2DD4BF]/40 text-white"
+                                : "bg-[#11151A] border-white/6 text-slate-300 hover:border-white/15"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleMergeSourceList(ln)}
+                                className="accent-[#2DD4BF] rounded cursor-pointer"
+                              />
+                              <span className="font-semibold truncate">
+                                {ln}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[11px] text-[#2DD4BF] shrink-0">
+                              {count.toLocaleString()} leads
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="font-bold text-white block">
+                      2. Destination Master List Name (Click an existing list or
+                      type a new name)
+                    </label>
+                    {availableLists.masterLists.length > 1 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {availableLists.masterLists.slice(0, 8).map((ln) => (
+                          <button
+                            key={ln}
+                            type="button"
+                            onClick={() => setMergeTargetName(ln)}
+                            className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                              mergeTargetName === ln
+                                ? "bg-[#2DD4BF]/20 border-[#2DD4BF] text-[#2DD4BF]"
+                                : "bg-[#0B0D10] border-white/10 text-slate-300 hover:text-white"
+                            }`}
+                          >
+                            {ln}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <input
+                      type="text"
+                      value={mergeTargetName}
+                      onChange={(e) => setMergeTargetName(e.target.value)}
+                      placeholder="e.g. Las Vegas Master Agencies"
+                      className="w-full bg-[#0B0D10] border border-white/15 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white outline-none focus:border-[#2DD4BF]"
+                      required
+                    />
+                  </div>
+
+                  <label className="flex items-center gap-2.5 rounded-xl bg-[#0B0D10] border border-white/10 p-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={dedupeAfterMerge}
+                      onChange={(e) => setDedupeAfterMerge(e.target.checked)}
+                      className="accent-[#2DD4BF] w-4 h-4 rounded cursor-pointer"
+                    />
+                    <div>
+                      <div className="font-bold text-white">
+                        Smart-Dedupe Combined List Automatically
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Merges overlapping social handles/emails and removes
+                        duplicate rows across the combined lists.
+                      </div>
+                    </div>
+                  </label>
+                </>
+              )}
+
+              <div className="rounded-xl bg-[#0E1618] border border-orange-400/35 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="font-bold text-orange-200">
+                    🌐 Auto-Group Businesses With No Website (
+                    {noWebsiteCount.toLocaleString()} leads)
+                  </div>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    Tags every business missing a real standalone website into{" "}
+                    <strong className="text-white">
+                      {NO_WEBSITE_PITCH_LIST_NAME}
+                    </strong>{" "}
+                    for instant website + AI Zoe pitches.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={noWebsiteCount === 0}
+                  onClick={() => {
+                    sweepAndTagNoWebsiteLeads();
+                    setListFilter(NO_WEBSITE_PITCH_LIST_NAME);
+                    setSegment("no_website");
+                    setCurrentPage(1);
+                    setMergeModalOpen(false);
+                  }}
+                  className="rounded-xl bg-orange-400 hover:bg-orange-300 disabled:opacity-35 text-[#0B0D10] font-extrabold text-xs px-3.5 py-2 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Open No-Website List ({noWebsiteCount.toLocaleString()}) →
+                </button>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 bg-[#0E1217] border-t border-white/10 flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMergeModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-[#1A2027] hover:bg-[#232B35] text-slate-200 font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  selectedMergeLists.length === 0 || !mergeTargetName.trim()
+                }
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-35 text-[#0B0D10] font-extrabold cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>
+                  Consolidate {selectedMergeLeadsTotal.toLocaleString()} Leads
+                </span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -2420,7 +3440,8 @@ export default function ProspectsPage() {
                 </h3>
                 <p className="text-slate-400 mt-0.5">
                   Cleaning merges any extra emails, IG/FB/TikTok handles &amp;
-                  notes onto the primary Lead Card before removing duplicates—saving{" "}
+                  notes onto the primary Lead Card before removing
+                  duplicates—saving{" "}
                   <strong className="text-[#2DD4BF]">
                     ${duplicateScanPreview.estimatedVerifySavingsUsd.toFixed(3)}
                   </strong>{" "}
@@ -2501,13 +3522,17 @@ export default function ProspectsPage() {
                   )}
                 </div>
                 <h3 className="text-base sm:text-lg font-bold text-white mt-0.5">
-                  Import, Auto-Dedupe &amp; Segment Social Lists (
+                  Import, Auto-Dedupe &amp; Segment Social + No-Website Lists (
                   {activeCell.name})
                 </h3>
                 <p className="text-xs text-slate-400">
                   Automatically prevents duplicate list inflation, splits
                   multi-URL <code className="text-[#2DD4BF]">socials</code>{" "}
-                  columns, and pins a persistent receipt summary on completion.
+                  columns, and routes website-less businesses into{" "}
+                  <strong className="text-orange-200">
+                    {NO_WEBSITE_PITCH_LIST_NAME}
+                  </strong>
+                  .
                 </p>
               </div>
               <button
@@ -2571,8 +3596,7 @@ export default function ProspectsPage() {
             />
 
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
-              {/* Auto-Dedupe Guard + Optional Batch Note Bar (Visible in Both Steps) */}
-              <div className="rounded-xl bg-[#0B0D10] border border-[#2DD4BF]/30 p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-xl bg-[#0B0D10] border border-[#2DD4BF]/30 p-3.5 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                 <label className="flex items-center gap-2.5 cursor-pointer">
                   <input
                     type="checkbox"
@@ -2582,10 +3606,29 @@ export default function ProspectsPage() {
                   />
                   <div>
                     <div className="font-bold text-white">
-                      Auto-Remove &amp; Smart-Merge Duplicates on Import
+                      Auto-Dedupe &amp; Smart-Merge
                     </div>
                     <div className="text-[11px] text-slate-400">
-                      Checks phone, email &amp; domain so lists never inflate.
+                      Checks phone, email &amp; domain.
+                    </div>
+                  </div>
+                </label>
+
+                <label className="flex items-center gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoDeleteNoPhoneOnImport}
+                    onChange={(e) =>
+                      setAutoDeleteNoPhoneOnImport(e.target.checked)
+                    }
+                    className="accent-[#2DD4BF] w-4 h-4 rounded cursor-pointer"
+                  />
+                  <div>
+                    <div className="font-bold text-white">
+                      Auto-Delete No-Phone Rows
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Drops businesses missing a 10-digit phone.
                     </div>
                   </div>
                 </label>
@@ -2595,7 +3638,7 @@ export default function ProspectsPage() {
                     type="text"
                     value={importBatchNote}
                     onChange={(e) => setImportBatchNote(e.target.value)}
-                    placeholder="Optional batch note (e.g. Vegas Agencies · 20–250 reviews)..."
+                    placeholder="Optional batch note (e.g. Vegas Agencies)..."
                     className="w-full bg-[#11151A] border border-white/12 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#2DD4BF]"
                   />
                 </div>
@@ -2606,8 +3649,8 @@ export default function ProspectsPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="text-xs text-slate-400 block mb-1">
-                        Master List Name (Channel sub-lists auto-generate from
-                        this)
+                        Master List Name (Channel &amp; No-Website sub-lists
+                        auto-generate)
                       </label>
                       <input
                         type="text"
@@ -2852,7 +3895,7 @@ export default function ProspectsPage() {
                   >
                     <Zap className="w-3.5 h-3.5" />
                     <span>
-                      Import &amp; Auto-Dedupe{" "}
+                      Import &amp; Auto-Segment{" "}
                       {csvPreview.totalRows.toLocaleString()} Rows
                     </span>
                   </button>
@@ -3082,7 +4125,9 @@ export default function ProspectsPage() {
                 />
               </div>
               <div>
-                <label className="text-slate-400 block mb-1">Website</label>
+                <label className="text-slate-400 block mb-1">
+                  Website (Leave blank for No-Website list)
+                </label>
                 <input
                   type="text"
                   value={newWebsite}

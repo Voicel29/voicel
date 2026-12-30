@@ -27,7 +27,13 @@ import {
   BrainCircuit,
   RotateCcw,
 } from "lucide-react";
-import { useVoicel, type CookedMessageResult } from "@/context/VoicelContext";
+import {
+  useVoicel,
+  hasRealBusinessWebsite,
+  NO_WEBSITE_PITCH_LIST_NAME,
+  DEFAULT_NUCLEUS_PLAYBOOKS,
+  type CookedMessageResult,
+} from "@/context/VoicelContext";
 import type {
   BlitzChannel,
   BlitzStage,
@@ -138,6 +144,13 @@ function isLeadEligibleForChannel(lead: Prospect, ch: BlitzChannel): boolean {
 
 function matchesSelectedList(lead: Prospect, listFilter: string): boolean {
   if (!listFilter || listFilter === "All") return true;
+  if (listFilter === NO_WEBSITE_PITCH_LIST_NAME) {
+    return (
+      !hasRealBusinessWebsite(lead.website) ||
+      (Array.isArray(lead.channelLists) &&
+        lead.channelLists.includes(listFilter))
+    );
+  }
   if (lead.listName === listFilter) return true;
   return (
     Array.isArray(lead.channelLists) && lead.channelLists.includes(listFilter)
@@ -146,14 +159,17 @@ function matchesSelectedList(lead: Prospect, listFilter: string): boolean {
 
 function BlitzStudioInner() {
   const searchParams = useSearchParams();
+  const ctx = useVoicel();
 
   const {
     prospects,
     availableLists,
+    noWebsiteCount,
     selectedListFilter,
     setSelectedListFilter,
     activeCell,
     activeNucleus,
+    updateActiveNucleus,
     socialGuards,
     smsDevices,
     cookBlitzMessage,
@@ -168,7 +184,7 @@ function BlitzStudioInner() {
     setActiveLeadDrawerId,
     resetSocialGuardCounts,
     showToast,
-  } = useVoicel();
+  } = ctx;
 
   const urlChannel = searchParams.get("channel") as BlitzChannel | null;
   const urlList = searchParams.get("list");
@@ -184,6 +200,9 @@ function BlitzStudioInner() {
   );
   const [eligibleOnly, setEligibleOnly] = useState<boolean>(() =>
     urlLeadId ? false : true
+  );
+  const [noWebsiteOnly, setNoWebsiteOnly] = useState<boolean>(
+    () => urlList === NO_WEBSITE_PITCH_LIST_NAME
   );
   const [leadIdx, setLeadIdx] = useState<number>(() => {
     if (!urlLeadId) return 0;
@@ -214,17 +233,38 @@ function BlitzStudioInner() {
     "personal_phone" | "twilio" | null
   >(null);
 
+  const noWebsitePlaybook = useMemo(() => {
+    const list =
+      ctx.nucleusPlaybooks && ctx.nucleusPlaybooks.length > 0
+        ? ctx.nucleusPlaybooks
+        : DEFAULT_NUCLEUS_PLAYBOOKS;
+    return (
+      list.find((p) => p.id === "house_no_website_pitch") ||
+      DEFAULT_NUCLEUS_PLAYBOOKS.find((p) => p.id === "house_no_website_pitch")
+    );
+  }, [ctx.nucleusPlaybooks]);
+
+  const isNoWebsiteNucleusActive = Boolean(
+    noWebsitePlaybook &&
+      activeNucleus.coreOffer.trim() ===
+        noWebsitePlaybook.nucleus.coreOffer.trim()
+  );
+
   const queue = useMemo(() => {
     return prospects.filter((p) => {
       if (p.status === "Do not call" || p.status === "Bad number") return false;
       if (!matchesSelectedList(p, selectedList)) return false;
+      if (noWebsiteOnly && hasRealBusinessWebsite(p.website)) return false;
       if (eligibleOnly && !isLeadEligibleForChannel(p, channel)) return false;
       return true;
     });
-  }, [prospects, selectedList, eligibleOnly, channel]);
+  }, [prospects, selectedList, noWebsiteOnly, eligibleOnly, channel]);
 
   const safeIdx = queue.length > 0 ? leadIdx % queue.length : 0;
   const activeLead = queue[safeIdx] || null;
+  const activeHasWebsite = activeLead
+    ? hasRealBusinessWebsite(activeLead.website)
+    : true;
 
   const activePhoneDigits = (activeLead?.phone || "").replace(/\D/g, "");
   const activeE164 =
@@ -296,6 +336,14 @@ function BlitzStudioInner() {
     }
     return baseCooked.launchUrl;
   }, [activeLead, channel, displayBody, displaySubject, baseCooked.launchUrl]);
+
+  const handleActivateNoWebsitePlaybook = () => {
+    if (!noWebsitePlaybook) return;
+    updateActiveNucleus(noWebsitePlaybook.nucleus);
+    setAiCache({});
+    setManualEdits({});
+    showToast("Loaded $1.5k No-Website + AI Zoe Pitch Playbook into Blitz!");
+  };
 
   const handleBlitzCallViaMyPhone = () => {
     if (!activeLead?.phone) {
@@ -517,6 +565,11 @@ function BlitzStudioInner() {
               <BrainCircuit className="w-3 h-3 text-[#2DD4BF]" />
               Nucleus: {activeNucleus.businessName}
             </span>
+            {noWebsiteOnly && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-orange-500/15 border border-orange-400/40 text-orange-200 font-mono text-[10px] font-bold">
+                🌐 No-Website Filter Active
+              </span>
+            )}
             {preCookedCountInQueue > 0 && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[10px] font-bold">
                 <Sparkles className="w-3 h-3" />
@@ -525,7 +578,8 @@ function BlitzStudioInner() {
             )}
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-            Blitz Calls (My Phone $0 or Twilio), SMS, WhatsApp, Social DMs &amp; Email
+            Blitz Calls (My Phone $0 or Twilio), SMS, WhatsApp, Social DMs &amp;
+            Email
           </h1>
           <p className="text-xs text-slate-400">
             Active Cell:{" "}
@@ -584,6 +638,7 @@ function BlitzStudioInner() {
               p.status !== "Do not call" &&
               p.status !== "Bad number" &&
               matchesSelectedList(p, selectedList) &&
+              (!noWebsiteOnly || !hasRealBusinessWebsite(p.website)) &&
               isLeadEligibleForChannel(p, ch.id)
           ).length;
 
@@ -646,9 +701,9 @@ function BlitzStudioInner() {
 
       {/* MAIN BLITZ WORKBENCH */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* LEFT COLUMN (4 cols): Master + Auto-Segmented Channel Lists + Queue */}
+        {/* LEFT COLUMN (4 cols): Master + Auto-Segmented Channel Lists + No-Website Toggle + Queue */}
         <div className="lg:col-span-4 bg-[#11151A] border border-white/8 rounded-2xl p-4 flex flex-col space-y-4">
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF] inline-flex items-center gap-1.5">
                 <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -681,7 +736,7 @@ function BlitzStudioInner() {
                 </optgroup>
               )}
               {availableLists.channelSubLists.length > 0 && (
-                <optgroup label="Auto-Segmented Channel Lists">
+                <optgroup label="Auto-Segmented Channel & No-Website Lists">
                   {availableLists.channelSubLists.map((sub) => (
                     <option key={sub} value={sub}>
                       {sub}
@@ -703,6 +758,27 @@ function BlitzStudioInner() {
                 className="accent-[#2DD4BF] w-4 h-4"
               />
             </label>
+
+            <label
+              className={`flex items-center justify-between text-xs rounded-xl px-3 py-2 border cursor-pointer transition-colors ${
+                noWebsiteOnly
+                  ? "bg-orange-500/15 border-orange-400/45 text-orange-200 font-bold"
+                  : "bg-[#0B0D10] border-white/8 text-slate-300"
+              }`}
+            >
+              <span>
+                🌐 No Website Only ({noWebsiteCount.toLocaleString()} in cell)
+              </span>
+              <input
+                type="checkbox"
+                checked={noWebsiteOnly}
+                onChange={(e) => {
+                  setNoWebsiteOnly(e.target.checked);
+                  setLeadIdx(0);
+                }}
+                className="accent-[#2DD4BF] w-4 h-4"
+              />
+            </label>
           </div>
 
           {/* Queue List */}
@@ -713,7 +789,7 @@ function BlitzStudioInner() {
                   No leads match {channel.toUpperCase()} in this segment.
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  Switch channels above, uncheck the filter toggle, or import
+                  Switch channels above, uncheck a filter toggle, or import
                   leads in{" "}
                   <Link
                     href="/prospects"
@@ -729,6 +805,7 @@ function BlitzStudioInner() {
                 const selected = idx === safeIdx;
                 const itemCacheKey = `${item.id}::${channel}::${stage}::${angle}::${variationSeed}`;
                 const hasGemini = aiCache[itemCacheKey]?.source === "gemini";
+                const itemHasSite = hasRealBusinessWebsite(item.website);
 
                 return (
                   <div
@@ -755,6 +832,11 @@ function BlitzStudioInner() {
                           : item.name}
                       </span>
                       <div className="flex items-center gap-1 shrink-0">
+                        {!itemHasSite && (
+                          <span className="px-1.5 py-0.5 rounded bg-orange-500/18 border border-orange-400/35 text-orange-200 font-mono text-[9px] font-extrabold">
+                            NO WEB
+                          </span>
+                        )}
                         {hasGemini && (
                           <span
                             className="px-1.5 py-0.5 rounded bg-[#2DD4BF]/20 text-[#2DD4BF] font-mono text-[9px] font-bold"
@@ -770,7 +852,8 @@ function BlitzStudioInner() {
                     </div>
                     <div className="flex items-center justify-between mt-1 text-[11px] text-slate-400">
                       <span className="truncate">
-                        {item.name} · {item.phone || item.email || item.listName}
+                        {item.name} ·{" "}
+                        {item.phone || item.email || item.listName}
                       </span>
                       <button
                         type="button"
@@ -825,6 +908,11 @@ function BlitzStudioInner() {
                       <span className="px-2 py-0.5 rounded-full bg-white/6 border border-white/10 font-mono text-[10px] uppercase text-slate-300">
                         {activeLead.lineType}
                       </span>
+                      {!activeHasWebsite && (
+                        <span className="px-2 py-0.5 rounded-full bg-orange-500/18 border border-orange-400/40 font-mono text-[10px] font-extrabold text-orange-200">
+                          🌐 NO WEBSITE · PITCH READY
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-400 pt-0.5">
@@ -848,7 +936,7 @@ function BlitzStudioInner() {
                           {activeLead.email}
                         </a>
                       )}
-                      {activeLead.website && (
+                      {activeHasWebsite && activeLead.website && (
                         <a
                           href={
                             /^https?:\/\//i.test(activeLead.website)
@@ -915,6 +1003,27 @@ function BlitzStudioInner() {
                     </div>
                   </div>
                 </div>
+
+                {/* 1-CLICK NO-WEBSITE PLAYBOOK ACTIVATOR BANNER */}
+                {!activeHasWebsite &&
+                  noWebsitePlaybook &&
+                  !isNoWebsiteNucleusActive && (
+                    <div className="rounded-xl bg-orange-500/10 border border-orange-400/35 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-orange-100">
+                        <strong>🌐 No Website Detected:</strong> Switch Offer
+                        Nucleus to pitch your{" "}
+                        <strong>$1.5k Speed-to-Lead Website + AI Zoe</strong>{" "}
+                        bundle?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleActivateNoWebsitePlaybook}
+                        className="rounded-lg bg-orange-400 hover:bg-orange-300 text-[#0B0D10] font-extrabold text-[11px] px-3 py-1 cursor-pointer shrink-0"
+                      >
+                        Load No-Website Pitch Playbook →
+                      </button>
+                    </div>
+                  )}
 
                 {/* DUAL VOICE RUNNER: CALL VIA MY PHONE ($0) + CALL VIA TWILIO */}
                 {activeLead.phone && (

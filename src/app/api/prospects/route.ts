@@ -6,6 +6,7 @@ export const dynamic = "force-dynamic";
 const PAGE_SIZE = 1000;
 const DELETE_CHUNK_SIZE = 50;
 const UPSERT_CHUNK_SIZE = 200;
+const PATCH_PARALLEL_CHUNK_SIZE = 25;
 
 const ALLOWED_LINE_TYPES = new Set([
   "unverified",
@@ -125,6 +126,61 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function buildDbPatchFromInput(u: Record<string, unknown>): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+
+  if (typeof u.name === "string") patch.name = u.name.trim();
+  if (typeof u.company === "string") patch.company = u.company.trim();
+  if (typeof u.phone === "string") {
+    patch.phone = u.phone;
+    patch.phone_e164 = normalizeE164(u.phone);
+  }
+  if (typeof u.email === "string") patch.email = u.email.trim();
+  if (typeof u.website === "string") patch.website = u.website.trim();
+  if (typeof u.address === "string") patch.address = u.address.trim();
+  if (typeof u.street === "string") patch.street = u.street.trim();
+  if (typeof u.rating === "string") patch.rating = u.rating;
+  if (typeof u.reviewCount === "number") {
+    patch.review_count = u.reviewCount;
+  }
+  if (Array.isArray(u.openingHours)) {
+    patch.opening_hours = u.openingHours;
+  }
+  if (typeof u.status === "string") patch.status = u.status;
+  if (typeof u.campaign === "string") patch.campaign = u.campaign.trim();
+  if (typeof u.listName === "string") patch.list_name = u.listName.trim();
+  if (Array.isArray(u.channelLists)) {
+    patch.channel_lists = u.channelLists;
+  }
+  if (typeof u.nextStep === "string") patch.next_step = u.nextStep;
+  if (typeof u.leadScore === "number") patch.lead_score = u.leadScore;
+  if (typeof u.owner === "string") patch.rep_owner = u.owner;
+  if (typeof u.lastCallAt === "string") patch.last_call_at = u.lastCallAt;
+  if (typeof u.lastCallOutcome === "string") {
+    patch.last_call_outcome = u.lastCallOutcome;
+  }
+  if (typeof u.lastChannelTouched === "string") {
+    patch.last_channel_touched = u.lastChannelTouched;
+  }
+  if (typeof u.dials === "number") patch.dials = u.dials;
+  if (typeof u.notes === "string") patch.notes = u.notes;
+  if (Array.isArray(u.tags)) patch.tags = u.tags;
+  if (Array.isArray(u.touchpoints)) patch.touchpoints = u.touchpoints;
+  if (u.socials && typeof u.socials === "object") {
+    patch.socials = u.socials;
+  }
+  if (u.lineType && ALLOWED_LINE_TYPES.has(String(u.lineType))) {
+    patch.line_type = String(u.lineType);
+  }
+  if (typeof u.smsEligible === "boolean") {
+    patch.sms_eligible = u.smsEligible;
+  }
+  if (typeof u.carrier === "string") patch.carrier = u.carrier;
+  if (u.validatedAt) patch.phone_validated_at = u.validatedAt;
+
+  return patch;
 }
 
 function mapDbRowToUiProspect(
@@ -289,8 +345,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, prospects: [] });
   }
 
-  // Query notes & files directly by owner_id (and workspace_id if provided)
-  // in 1,000-row pages so large accounts never hit URL or 1,000-row caps.
   async function fetchAllChildRows(tableName: string) {
     const collected: Array<Record<string, unknown>> = [];
     let offset = 0;
@@ -390,7 +444,6 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Branch A: Append a timestamped note to cell_prospect_notes (+ touchpoints)
   if (body.action === "add_note") {
     const prospectId = String(body.prospectId || "").trim();
     const noteText = String(body.text || body.body || "").trim();
@@ -436,7 +489,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, note: insertedNote });
   }
 
-  // Branch B: Single prospect or batch CSV upsert
   const incomingList: Array<Record<string, unknown>> = Array.isArray(
     body.prospects
   )
@@ -551,7 +603,8 @@ export async function POST(req: NextRequest) {
 
 // ----------------------------------------------------------------------------
 // PATCH /api/prospects
-// Updates single prospect fields (including touchpoints) or batch carrier sync
+// Updates single prospect fields OR batch updates (Merge/Rename Lists,
+// No-Website Sweeps, Dedupe Enrichment & PhoneValidator Carrier Sync)
 // ----------------------------------------------------------------------------
 export async function PATCH(req: NextRequest) {
   const { db, userId, error } = await resolveAuthenticatedClient(req);
@@ -566,39 +619,31 @@ export async function PATCH(req: NextRequest) {
 
   if (Array.isArray(body.updates)) {
     let updatedCount = 0;
-    for (const u of body.updates) {
-      const pid = String(u.id || "");
-      if (!pid) continue;
-      const patch: Record<string, unknown> = {};
-      if (u.lineType && ALLOWED_LINE_TYPES.has(String(u.lineType))) {
-        patch.line_type = String(u.lineType);
-      }
-      if (typeof u.smsEligible === "boolean") {
-        patch.sms_eligible = u.smsEligible;
-      }
-      if (typeof u.carrier === "string") {
-        patch.carrier = u.carrier;
-      }
-      if (u.validatedAt) {
-        patch.phone_validated_at = u.validatedAt;
-      }
-      if (typeof u.status === "string") {
-        patch.status = u.status;
-      }
-      if (Array.isArray(u.channelLists)) {
-        patch.channel_lists = u.channelLists;
-      }
-      if (Object.keys(patch).length > 0) {
-        const updateQuery = db
-          .from("cell_prospects")
-          .update(patch)
-          .eq("owner_id", userId);
-        const { error: uErr } = isUuid(pid)
-          ? await updateQuery.eq("id", pid)
-          : await updateQuery.eq("client_ref_id", pid);
-        if (!uErr) updatedCount++;
-      }
+    const rawItems = body.updates as Array<Record<string, unknown>>;
+
+    for (const chunk of chunkArray(rawItems, PATCH_PARALLEL_CHUNK_SIZE)) {
+      const results = await Promise.all(
+        chunk.map(async (u) => {
+          const pid = String(u.id || "").trim();
+          if (!pid) return false;
+          const patch = buildDbPatchFromInput(u);
+          if (Object.keys(patch).length === 0) return false;
+
+          const updateQuery = db
+            .from("cell_prospects")
+            .update(patch)
+            .eq("owner_id", userId);
+
+          const { error: uErr } = isUuid(pid)
+            ? await updateQuery.eq("id", pid)
+            : await updateQuery.eq("client_ref_id", pid);
+
+          return !uErr;
+        })
+      );
+      updatedCount += results.filter(Boolean).length;
     }
+
     return NextResponse.json({ ok: true, updatedCount });
   }
 
@@ -610,55 +655,7 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  const patch: Record<string, unknown> = {};
-  if (typeof body.name === "string") patch.name = body.name.trim();
-  if (typeof body.company === "string") patch.company = body.company.trim();
-  if (typeof body.phone === "string") {
-    patch.phone = body.phone;
-    patch.phone_e164 = normalizeE164(body.phone);
-  }
-  if (typeof body.email === "string") patch.email = body.email.trim();
-  if (typeof body.website === "string") patch.website = body.website.trim();
-  if (typeof body.address === "string") patch.address = body.address.trim();
-  if (typeof body.street === "string") patch.street = body.street.trim();
-  if (typeof body.rating === "string") patch.rating = body.rating;
-  if (typeof body.reviewCount === "number") {
-    patch.review_count = body.reviewCount;
-  }
-  if (Array.isArray(body.openingHours)) {
-    patch.opening_hours = body.openingHours;
-  }
-  if (typeof body.status === "string") patch.status = body.status;
-  if (typeof body.campaign === "string") patch.campaign = body.campaign;
-  if (typeof body.listName === "string") patch.list_name = body.listName;
-  if (Array.isArray(body.channelLists)) {
-    patch.channel_lists = body.channelLists;
-  }
-  if (typeof body.nextStep === "string") patch.next_step = body.nextStep;
-  if (typeof body.leadScore === "number") patch.lead_score = body.leadScore;
-  if (typeof body.owner === "string") patch.rep_owner = body.owner;
-  if (typeof body.lastCallAt === "string") patch.last_call_at = body.lastCallAt;
-  if (typeof body.lastCallOutcome === "string") {
-    patch.last_call_outcome = body.lastCallOutcome;
-  }
-  if (typeof body.lastChannelTouched === "string") {
-    patch.last_channel_touched = body.lastChannelTouched;
-  }
-  if (typeof body.dials === "number") patch.dials = body.dials;
-  if (typeof body.notes === "string") patch.notes = body.notes;
-  if (Array.isArray(body.tags)) patch.tags = body.tags;
-  if (Array.isArray(body.touchpoints)) patch.touchpoints = body.touchpoints;
-  if (body.socials && typeof body.socials === "object") {
-    patch.socials = body.socials;
-  }
-  if (body.lineType && ALLOWED_LINE_TYPES.has(String(body.lineType))) {
-    patch.line_type = String(body.lineType);
-  }
-  if (typeof body.smsEligible === "boolean") {
-    patch.sms_eligible = body.smsEligible;
-  }
-  if (typeof body.carrier === "string") patch.carrier = body.carrier;
-  if (body.validatedAt) patch.phone_validated_at = body.validatedAt;
+  const patch = buildDbPatchFromInput(body as Record<string, unknown>);
 
   const baseQuery = db
     .from("cell_prospects")
@@ -733,7 +730,6 @@ export async function DELETE(req: NextRequest) {
     );
   }
 
-  // Resolve exact UUID row IDs owned by this user
   const resolvedUuidSet = new Set<string>();
 
   if (deleteAllWorkspaceId) {
@@ -810,7 +806,6 @@ export async function DELETE(req: NextRequest) {
     });
   }
 
-  // Delete in safe chunks of 50 so PostgREST query strings never overflow
   for (const chunk of chunkArray(targetUuids, DELETE_CHUNK_SIZE)) {
     const { data: attachedFiles } = await db
       .from("cell_prospect_files")
@@ -826,7 +821,6 @@ export async function DELETE(req: NextRequest) {
       await db.storage.from("lead-files").remove(storagePaths);
     }
 
-    // Clear child rows / unlink call logs so foreign keys never block deletion
     await db
       .from("cell_prospect_files")
       .delete()
