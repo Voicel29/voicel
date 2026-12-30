@@ -4,36 +4,30 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  Activity,
   AlertTriangle,
   ArrowLeft,
-  BarChart3,
   Bell,
   Bot,
   BrainCircuit,
-  Building2,
   Check,
   ChevronDown,
   Crown,
   ExternalLink,
   HelpCircle,
-  Home,
-  Inbox,
   Layers,
   Loader2,
   LogOut,
   MessageSquare,
   Phone,
-  PhoneCall,
   Plus,
+  Search,
   Settings,
   ShieldCheck,
   Smartphone,
   Sparkles,
-  Users,
+  UserRound,
   Wallet,
   X,
-  Zap,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
@@ -42,20 +36,6 @@ import AiChloeCopilot from "@/components/AiChloeCopilot";
 import ThemeToggle from "@/components/ThemeToggle";
 
 const FOUNDER_EMAIL = "getvoicel@gmail.com";
-
-const WORKSPACE_NAV = [
-  { href: "/dashboard", label: "Command", icon: Home },
-  { href: "/prospects", label: "Prospects", icon: Users },
-  { href: "/blitz", label: "6-Ch Blitz", icon: Zap },
-  { href: "/dialer", label: "Power Dialer", icon: PhoneCall },
-  { href: "/zoe", label: "AI Zoe <15s", icon: Bot },
-  { href: "/nucleus", label: "Nucleus", icon: BrainCircuit },
-  { href: "/agency", label: "Agency Cells", icon: Building2 },
-  { href: "/inbox", label: "Inbox", icon: Inbox },
-  { href: "/calls", label: "Calls", icon: Activity },
-  { href: "/analytics", label: "Analytics", icon: BarChart3 },
-  { href: "/settings", label: "Settings", icon: Settings },
-] as const;
 
 const KEYPAD_DIGITS = [
   "1",
@@ -117,7 +97,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     unreadNotificationsCount,
     markNotificationRead,
     markAllNotificationsRead,
-    unreadMessagesCount,
     openTicketsCount,
     dialModalOpen,
     dialModalNumber,
@@ -135,6 +114,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [cellMenuOpen, setCellMenuOpen] = useState(false);
   const [notifMenuOpen, setNotifMenuOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState("");
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [sessionEmail, setSessionEmail] = useState<string>("");
 
@@ -174,6 +156,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  useEffect(() => {
+    const handleCommandShortcut = (event: KeyboardEvent) => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.key.toLowerCase() === "k"
+      ) {
+        event.preventDefault();
+        setCommandPaletteOpen(true);
+        setAccountMenuOpen(false);
+        setNotifMenuOpen(false);
+        setCellMenuOpen(false);
+      }
+      if (event.key === "Escape") {
+        setCommandPaletteOpen(false);
+        setAccountMenuOpen(false);
+        setNotifMenuOpen(false);
+        setCellMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleCommandShortcut);
+    return () => window.removeEventListener("keydown", handleCommandShortcut);
+  }, []);
+
   const resolvedEmail = (userEmail || sessionEmail || "").trim().toLowerCase();
   const isFounder = resolvedEmail === FOUNDER_EMAIL;
   const isLiveAccount = Boolean(resolvedEmail || isCloudSynced);
@@ -182,8 +187,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const houseCell =
     clientCells.find((c) => c.type === "house") || clientCells[0];
   const isViewingClientCell = activeCell.type === "client";
-
-  const inboxBadgeTotal = unreadMessagesCount + openTicketsCount;
 
   // Routes that already manage their own outer padding / fixed viewport container
   const hasSelfManagedContainer =
@@ -248,6 +251,47 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setNewCampaignModalOpen(false);
   };
 
+  const commandItems = [
+    ...[
+      { label: "Command Overview", detail: "/dashboard", kind: "route" as const, value: "/dashboard" },
+      { label: "Analytics & Rep Quotas", detail: "/analytics", kind: "route" as const, value: "/analytics" },
+      { label: "Lead Vault", detail: "/prospects", kind: "route" as const, value: "/prospects" },
+      { label: "6-Ch Blitz", detail: "/blitz", kind: "route" as const, value: "/blitz" },
+      { label: "Live Power Dialer", detail: "/dialer", kind: "route" as const, value: "/dialer" },
+      { label: "Calls & Audio Recordings", detail: "/calls", kind: "route" as const, value: "/calls" },
+      { label: "AI Zoe <15s", detail: "/zoe", kind: "route" as const, value: "/zoe" },
+      { label: "Offer Nucleus Brain", detail: "/nucleus", kind: "route" as const, value: "/nucleus" },
+      { label: "Manage Client Cells", detail: "/agency", kind: "route" as const, value: "/agency" },
+    ],
+    ...clientCells.map((cell) => ({
+      label: `Switch to ${cell.name}`,
+      detail: cell.type === "house" ? "Living Cell" : `Client Cell · ${cell.niche}`,
+      kind: "cell" as const,
+      value: cell.id,
+    })),
+    { label: "Quick Dial", detail: "Open outbound keypad", kind: "dial" as const, value: "" },
+    { label: "+ New Campaign", detail: "Create in active cell", kind: "campaign" as const, value: "" },
+  ];
+  const filteredCommandItems = commandItems.filter((item) =>
+    `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase())
+  );
+
+  const executeCommandItem = (
+    item: (typeof commandItems)[number]
+  ) => {
+    setCommandPaletteOpen(false);
+    setCommandQuery("");
+    if (item.kind === "route") {
+      router.push(item.value);
+    } else if (item.kind === "cell") {
+      switchCell(item.value);
+    } else if (item.kind === "dial") {
+      openDialModal("");
+    } else if (item.kind === "campaign") {
+      setNewCampaignModalOpen(true);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#0B0D10] text-white flex flex-col">
       {/* AGENCY CLIENT CELL CONTEXT BAR */}
@@ -285,160 +329,209 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-40 h-15 bg-[#0B0D10]/95 backdrop-blur-md border-b border-white/10 px-4 sm:px-6 lg:px-8 flex items-center gap-3 shrink-0">
         {/* 1. STATIONARY LEFT ZONE */}
         <div className="flex items-center gap-2.5 shrink-0 pr-3 border-r border-white/10">
-          <Link
-            href="/dashboard"
-            className="flex items-center gap-2 shrink-0 group"
-          >
+          <Link href="/dashboard" className="flex items-center gap-2 shrink-0 group">
             <VoicelBrandMark className="w-7 h-7 shrink-0" />
             <span className="font-mono text-sm font-extrabold tracking-wider text-white group-hover:text-[#2DD4BF] transition-colors">
               VOICEL
             </span>
           </Link>
 
-          {/* 1-Click Agency Cell Switcher Dropdown */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setCellMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#11151A] hover:border-[#2DD4BF]/40 px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer max-w-40 sm:max-w-48 transition-colors"
-            >
-              <span
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: activeCell.accentHex }}
-              />
-              <span className="truncate">{activeCell.name}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            </button>
-
-            {cellMenuOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-40"
-                  onClick={() => setCellMenuOpen(false)}
+          <div className="flex items-center rounded-xl border border-white/12 bg-[#11151A]">
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setCellMenuOpen((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-l-xl px-2.5 py-1.5 text-xs font-semibold cursor-pointer max-w-40 sm:max-w-48 transition-colors ${
+                  pathname?.startsWith("/agency")
+                    ? "text-[#2DD4BF]"
+                    : "text-white hover:text-[#2DD4BF]"
+                }`}
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: activeCell.accentHex }}
                 />
-                <div className="absolute left-0 mt-2 w-72 rounded-2xl border border-white/12 bg-[#11151A] shadow-2xl p-2 z-50 space-y-1">
-                  <div className="px-2.5 py-1.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-slate-400">
-                    <span>1-Click Living Cell Swap</span>
-                    <Layers className="w-3.5 h-3.5 text-[#2DD4BF]" />
-                  </div>
+                <span className="truncate">{activeCell.name}</span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              </button>
 
-                  <div className="max-h-64 overflow-y-auto space-y-1">
-                    {clientCells.map((cell) => {
-                      const selected = cell.id === activeCell.id;
-                      return (
-                        <button
-                          key={cell.id}
-                          type="button"
-                          onClick={() => {
-                            switchCell(cell.id);
-                            setCellMenuOpen(false);
-                          }}
-                          className={`w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
-                            selected
-                              ? "bg-[#2DD4BF]/15 text-white border border-[#2DD4BF]/40"
-                              : "hover:bg-[#2DD4BF]/10 text-slate-300"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full shrink-0"
-                              style={{ backgroundColor: cell.accentHex }}
-                            />
-                            <div className="truncate">
-                              <div className="font-bold truncate">
-                                {cell.name}
-                              </div>
-                              <div className="text-[10px] text-slate-400 truncate">
-                                {cell.type === "house"
-                                  ? "Master House Cell"
-                                  : `Client Cell · ${cell.niche}`}
+              {cellMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setCellMenuOpen(false)} />
+                  <div className="absolute left-0 mt-2 w-72 rounded-2xl border border-white/12 bg-[#11151A] shadow-2xl p-2 z-50 space-y-1">
+                    <div className="px-2.5 py-1.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                      <span>1-Click Living Cell Swap</span>
+                      <Layers className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                    </div>
+                    <div className="max-h-64 overflow-y-auto space-y-1">
+                      {clientCells.map((cell) => {
+                        const selected = cell.id === activeCell.id;
+                        return (
+                          <button
+                            key={cell.id}
+                            type="button"
+                            onClick={() => {
+                              switchCell(cell.id);
+                              setCellMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                              selected
+                                ? "bg-[#2DD4BF]/15 text-white border border-[#2DD4BF]/40"
+                                : "hover:bg-[#2DD4BF]/10 text-slate-300"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: cell.accentHex }}
+                              />
+                              <div className="truncate">
+                                <div className="font-bold truncate">{cell.name}</div>
+                                <div className="text-[10px] text-slate-400 truncate">
+                                  {cell.type === "house" ? "Master House Cell" : `Client Cell · ${cell.niche}`}
+                                </div>
                               </div>
                             </div>
-                          </div>
-                          {selected && (
-                            <Check className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
-                          )}
-                        </button>
-                      );
-                    })}
+                            {selected && <Check className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="pt-1 border-t border-white/8 space-y-1">
+                      <Link
+                        href="/agency"
+                        onClick={() => setCellMenuOpen(false)}
+                        className="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/6"
+                      >
+                        <span>Manage All Client Cells</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </Link>
+                      <Link
+                        href="/agency"
+                        onClick={() => setCellMenuOpen(false)}
+                        className="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-[#2DD4BF] hover:bg-[#2DD4BF]/10"
+                      >
+                        <span>+ Create or Clone Client Cell</span>
+                        <Plus className="w-3.5 h-3.5" />
+                      </Link>
+                    </div>
                   </div>
-
-                  <div className="pt-1 border-t border-white/8">
-                    <Link
-                      href="/agency"
-                      onClick={() => setCellMenuOpen(false)}
-                      className="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-[#2DD4BF] hover:bg-[#2DD4BF]/10"
-                    >
-                      <span>+ Create or Clone Client Cell</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </Link>
-                  </div>
-                </div>
-              </>
-            )}
+                </>
+              )}
+            </div>
+            <Link
+              href="/nucleus"
+              className={`inline-flex items-center gap-1 border-l border-white/12 px-2.5 py-1.5 text-xs font-bold rounded-r-xl transition-colors ${
+                pathname?.startsWith("/nucleus")
+                  ? "text-[#2DD4BF] bg-[#2DD4BF]/10"
+                  : "text-slate-300 hover:text-[#2DD4BF]"
+              }`}
+            >
+              <BrainCircuit className="w-3.5 h-3.5" />
+              <span>Brain</span>
+            </Link>
           </div>
         </div>
 
-        {/* 2. HORIZONTALLY SCROLLABLE MIDDLE MENU (PLUS LOCKED FOUNDER HQ TAB) */}
-        <nav
-          aria-label="Workspace navigation"
-          className="flex-1 min-w-0 overflow-x-auto no-scrollbar"
-        >
-          <div className="flex items-center gap-1.5 w-max pr-2">
-            {WORKSPACE_NAV.map((item) => {
-              const Icon = item.icon;
-              const active =
-                pathname === item.href ||
-                (item.href !== "/dashboard" && pathname?.startsWith(item.href));
-              const showInboxBadge =
-                item.href === "/inbox" && inboxBadgeTotal > 0;
-
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
-                    active
-                      ? "bg-[#2DD4BF]/15 text-[#2DD4BF] border border-[#2DD4BF]/35"
-                      : "text-slate-400 hover:text-white border border-transparent"
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{item.label}</span>
-                  {showInboxBadge && (
-                    <span className="px-1.5 py-0.2 rounded-full bg-[#2DD4BF] text-[#0B0D10] font-mono text-[10px] font-extrabold tabular-nums">
-                      {inboxBadgeTotal}
-                    </span>
-                  )}
-                </Link>
-              );
-            })}
-
-            {/* STRICTLY RENDERED ONLY FOR getvoicel@gmail.com */}
-            {isFounder && (
+        {/* 2. CENTER CHRONOLOGICAL 5-STEP WORKFLOW */}
+        <nav aria-label="Primary workflow" className="flex-1 min-w-0 flex justify-center">
+          <div className="flex items-center justify-center gap-1 xl:gap-2">
+            <div className="relative group">
               <Link
-                href="/founder"
-                title="Founder Revenue, Tickets, Messages & Member Telemetry (getvoicel@gmail.com)"
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-extrabold whitespace-nowrap transition-colors ${
-                  pathname?.startsWith("/founder")
-                    ? "bg-amber-400/15 text-amber-300 border border-amber-400/45"
-                    : "text-amber-300/90 hover:text-amber-200 border border-amber-400/20 bg-amber-400/6"
+                href="/dashboard"
+                className={`inline-flex items-center px-2 py-1.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                  pathname?.startsWith("/dashboard") || pathname?.startsWith("/analytics")
+                    ? "text-[#2DD4BF] border-[#2DD4BF]"
+                    : "text-slate-400 border-transparent hover:text-white"
                 }`}
               >
-                <Crown className="w-3.5 h-3.5 shrink-0 text-amber-300" />
-                <span>Founder HQ</span>
-                {openTicketsCount > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full bg-amber-300 text-[#0B0D10] font-mono text-[10px] font-extrabold tabular-nums">
-                    {openTicketsCount}
-                  </span>
-                )}
+                Command
               </Link>
-            )}
+              <div className="absolute left-1/2 top-full -translate-x-1/2 hidden group-hover:block group-focus-within:block pt-2 z-50">
+                <div className="w-56 rounded-xl border border-white/12 bg-[#11151A] p-1.5 shadow-2xl">
+                  <Link href="/dashboard" className="block rounded-lg px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-[#2DD4BF]/10 hover:text-[#2DD4BF]">
+                    Command Overview
+                  </Link>
+                  <Link href="/analytics" className="block rounded-lg px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-[#2DD4BF]/10 hover:text-[#2DD4BF]">
+                    Analytics &amp; Rep Quotas
+                  </Link>
+                </div>
+              </div>
+            </div>
+
+            <Link
+              href="/prospects"
+              className={`inline-flex items-center px-2 py-1.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                pathname?.startsWith("/prospects")
+                  ? "text-[#2DD4BF] border-[#2DD4BF]"
+                  : "text-slate-400 border-transparent hover:text-white"
+              }`}
+            >
+              Lead Vault
+            </Link>
+
+            <Link
+              href="/blitz"
+              className={`inline-flex items-center px-2 py-1.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                pathname?.startsWith("/blitz")
+                  ? "text-[#2DD4BF] border-[#2DD4BF]"
+                  : "text-slate-400 border-transparent hover:text-white"
+              }`}
+            >
+              6-Ch Blitz
+            </Link>
+
+            <div className="relative group">
+              <Link
+                href="/dialer"
+                className={`inline-flex items-center px-2 py-1.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                  pathname?.startsWith("/dialer") || pathname?.startsWith("/calls")
+                    ? "text-[#2DD4BF] border-[#2DD4BF]"
+                    : "text-slate-400 border-transparent hover:text-white"
+                }`}
+              >
+                Power Dialer
+              </Link>
+              <div className="absolute left-1/2 top-full -translate-x-1/2 hidden group-hover:block group-focus-within:block pt-2 z-50">
+                <div className="w-56 rounded-xl border border-white/12 bg-[#11151A] p-1.5 shadow-2xl">
+                  <Link href="/dialer" className="block rounded-lg px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-[#2DD4BF]/10 hover:text-[#2DD4BF]">
+                    Live Power Dialer
+                  </Link>
+                  <Link href="/calls" className="block rounded-lg px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-[#2DD4BF]/10 hover:text-[#2DD4BF]">
+                    Calls &amp; Audio Recordings
+                  </Link>
+                </div>
+              </div>
+            </div>
+
+            <Link
+              href="/zoe"
+              className={`inline-flex items-center px-2 py-1.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                pathname?.startsWith("/zoe")
+                  ? "text-[#2DD4BF] border-[#2DD4BF]"
+                  : "text-slate-400 border-transparent hover:text-white"
+              }`}
+            >
+              AI Zoe &lt;15s
+            </Link>
           </div>
         </nav>
 
         {/* 3. STATIONARY RIGHT ACTION ZONE (INCLUDES NOTIFICATIONS BELL) */}
         <div className="flex items-center gap-2 shrink-0 pl-2.5 border-l border-white/10">
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            className="hidden lg:inline-flex items-center gap-2 rounded-xl border border-white/12 bg-[#11151A] hover:border-[#2DD4BF]/40 px-2.5 py-1.5 text-xs text-slate-300 cursor-pointer"
+            title="Open Command Palette (Ctrl+K or Cmd+K)"
+          >
+            <Search className="w-3.5 h-3.5 text-[#2DD4BF]" />
+            <kbd className="font-mono text-[10px] text-slate-400">
+              {typeof navigator !== "undefined" && navigator.platform.toLowerCase().includes("mac")
+                ? "⌘K"
+                : "Ctrl+K"}
+            </kbd>
+          </button>
           <Link
             href="/settings"
             title="Manage Stripe Billing & Usage Wallet"
@@ -592,8 +685,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          <ThemeToggle />
-
           <button
             type="button"
             onClick={() => openDialModal("")}
@@ -604,49 +695,106 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span className="hidden lg:inline">Dial</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setNewCampaignModalOpen(true)}
-            title="Create New Campaign"
-            className="hidden xl:inline-flex items-center gap-1 rounded-xl border border-white/12 bg-[#11151A] hover:border-[#2DD4BF]/40 text-white font-semibold text-xs px-2.5 py-1.5 cursor-pointer transition-colors"
-          >
-            <Plus className="w-3.5 h-3.5 text-[#2DD4BF]" />
-            <span>Campaign</span>
-          </button>
-
-          {isLiveAccount ? (
+          <div className="relative">
             <button
               type="button"
-              disabled={isLoggingOut}
-              onClick={() => void handleLogout()}
-              title={`Signed in${resolvedEmail ? ` as ${resolvedEmail}` : ""} — Log out`}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#11151A] hover:bg-rose-500/15 hover:border-rose-500/40 hover:text-rose-300 text-slate-300 font-semibold text-xs px-2.5 py-1.5 transition-colors cursor-pointer"
+              onClick={() => setAccountMenuOpen((open) => !open)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#11151A] hover:border-[#2DD4BF]/40 px-2 py-1.5 text-xs font-semibold text-slate-200 cursor-pointer"
             >
-              {isLoggingOut ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              {isLiveAccount ? (
+                <>
+                  <span className="w-6 h-6 rounded-lg bg-[#2DD4BF]/15 border border-[#2DD4BF]/35 text-[#2DD4BF] flex items-center justify-center font-extrabold">
+                    {(resolvedEmail[0] || "U").toUpperCase()}
+                  </span>
+                  <span className="hidden xl:inline max-w-32 truncate">{resolvedEmail}</span>
+                </>
               ) : (
-                <LogOut className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                <span className="rounded-lg bg-amber-400/10 border border-amber-400/30 px-2 py-1 font-mono text-[10px] text-amber-300">
+                  Demo
+                </span>
               )}
-              <span className="hidden sm:inline">Log out</span>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
             </button>
-          ) : (
-            <>
-              <Link
-                href="/login"
-                className="hidden sm:inline-flex items-center rounded-xl border border-[#2DD4BF]/40 bg-[#2DD4BF]/12 hover:bg-[#2DD4BF]/20 text-[#2DD4BF] font-bold text-xs px-2.5 py-1.5"
-              >
-                Sign In
-              </Link>
-              <Link
-                href="/"
-                title="Exit Demo back to Homepage"
-                className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-[#11151A] hover:border-[#2DD4BF]/40 text-slate-300 hover:text-white font-semibold text-xs px-2.5 py-1.5 transition-colors"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 text-[#2DD4BF]" />
-                <span className="hidden sm:inline">Exit Demo</span>
-              </Link>
-            </>
-          )}
+
+            {accountMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setAccountMenuOpen(false)}
+                />
+                <div className="absolute right-0 mt-2 w-64 rounded-2xl border border-white/12 bg-[#11151A] shadow-2xl p-2 z-50 space-y-1">
+                  <Link
+                    href="/settings"
+                    onClick={() => setAccountMenuOpen(false)}
+                    className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/6 hover:text-white"
+                  >
+                    <Settings className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                    Settings &amp; Number Pool
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setNewCampaignModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-[#2DD4BF]/10 hover:text-[#2DD4BF] cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    + New Campaign
+                  </button>
+                  {isFounder && (
+                    <Link
+                      href="/founder"
+                      onClick={() => setAccountMenuOpen(false)}
+                      className="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-400/10"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Crown className="w-3.5 h-3.5" />
+                        Founder HQ
+                      </span>
+                      {openTicketsCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-amber-300 text-[#0B0D10] font-mono text-[9px] font-extrabold">
+                          {openTicketsCount}
+                        </span>
+                      )}
+                    </Link>
+                  )}
+                  <div className="flex items-center justify-between rounded-xl px-3 py-2 text-xs text-slate-300 border-t border-white/8 mt-1">
+                    <span>Theme</span>
+                    <ThemeToggle />
+                  </div>
+                  <Link
+                    href="/"
+                    onClick={() => setAccountMenuOpen(false)}
+                    className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-white/6 hover:text-white"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Back to Marketing Site
+                  </Link>
+                  {isLiveAccount ? (
+                    <button
+                      type="button"
+                      disabled={isLoggingOut}
+                      onClick={() => void handleLogout()}
+                      className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      {isLoggingOut ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogOut className="w-3.5 h-3.5" />}
+                      Log out
+                    </button>
+                  ) : (
+                    <Link
+                      href="/login"
+                      onClick={() => setAccountMenuOpen(false)}
+                      className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#2DD4BF] hover:bg-[#2DD4BF]/10"
+                    >
+                      <UserRound className="w-3.5 h-3.5" />
+                      Sign In
+                    </Link>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </header>
 
@@ -660,6 +808,58 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </main>
+
+      {/* CTRL+K / CMD+K COMMAND PALETTE */}
+      {commandPaletteOpen && (
+        <div className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-xs flex items-start justify-center p-4 pt-[14vh]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Command Palette"
+            className="w-full max-w-xl rounded-2xl border border-white/12 bg-[#11151A] shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
+              <Search className="w-4 h-4 text-[#2DD4BF] shrink-0" />
+              <input
+                autoFocus
+                value={commandQuery}
+                onChange={(e) => setCommandQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && filteredCommandItems[0]) {
+                    executeCommandItem(filteredCommandItems[0]);
+                  }
+                }}
+                placeholder="Jump to a route, switch a cell, dial, or launch..."
+                className="flex-1 bg-transparent text-sm text-white outline-none placeholder:text-slate-500"
+              />
+              <kbd className="rounded border border-white/10 bg-[#0B0D10] px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                ESC
+              </kbd>
+            </div>
+            <div className="max-h-96 overflow-y-auto p-2">
+              {filteredCommandItems.length === 0 ? (
+                <div className="px-3 py-8 text-center text-xs text-slate-400">
+                  No matching commands
+                </div>
+              ) : (
+                filteredCommandItems.map((item) => (
+                  <button
+                    key={`${item.kind}-${item.value}-${item.label}`}
+                    type="button"
+                    onClick={() => executeCommandItem(item)}
+                    className="w-full flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-[#2DD4BF]/10 cursor-pointer"
+                  >
+                    <span className="text-xs font-semibold text-white">{item.label}</span>
+                    <span className="text-[10px] font-mono text-slate-500 truncate">
+                      {item.detail}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* FLOATING QUICK DIAL KEYPAD MODAL (TWILIO + MY PHONE $0) */}
       {dialModalOpen && (
