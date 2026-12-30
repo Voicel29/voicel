@@ -35,8 +35,6 @@ import LeadDetailDrawer from "@/components/LeadDetailDrawer";
 import AiChloeCopilot from "@/components/AiChloeCopilot";
 import ThemeToggle from "@/components/ThemeToggle";
 
-const FOUNDER_EMAIL = "getvoicel@gmail.com";
-
 const KEYPAD_DIGITS = [
   "1",
   "2",
@@ -92,6 +90,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     switchCell,
     wallet,
     userEmail,
+    isFounder,
     isCloudSynced,
     notifications,
     unreadNotificationsCount,
@@ -180,7 +179,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   const resolvedEmail = (userEmail || sessionEmail || "").trim().toLowerCase();
-  const isFounder = resolvedEmail === FOUNDER_EMAIL;
   const isLiveAccount = Boolean(resolvedEmail || isCloudSynced);
   const effectiveDialInput = keypadNumber || dialModalNumber;
 

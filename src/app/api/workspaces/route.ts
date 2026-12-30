@@ -41,6 +41,7 @@ async function resolveAuthenticatedClient(req: NextRequest): Promise<{
   db: SupabaseClient | null;
   userId: string | null;
   userEmail: string | null;
+  userMetadata: Record<string, unknown>;
   error?: string;
 }> {
   const { url, anonKey, serviceKey } = getSupabaseEnv();
@@ -49,6 +50,7 @@ async function resolveAuthenticatedClient(req: NextRequest): Promise<{
       db: null,
       userId: null,
       userEmail: null,
+      userMetadata: {},
       error: "Supabase environment variables are not configured.",
     };
   }
@@ -63,6 +65,7 @@ async function resolveAuthenticatedClient(req: NextRequest): Promise<{
       db: null,
       userId: null,
       userEmail: null,
+      userMetadata: {},
       error: "Missing Bearer token.",
     };
   }
@@ -81,6 +84,7 @@ async function resolveAuthenticatedClient(req: NextRequest): Promise<{
       db: null,
       userId: null,
       userEmail: null,
+      userMetadata: {},
       error: authError?.message || "Invalid or expired session.",
     };
   }
@@ -96,6 +100,7 @@ async function resolveAuthenticatedClient(req: NextRequest): Promise<{
     db,
     userId: user.id,
     userEmail: user.email ?? null,
+    userMetadata: (user.user_metadata || {}) as Record<string, unknown>,
   };
 }
 
@@ -115,7 +120,8 @@ function slugify(value: string): string {
 // Auto-provisions their default House Cell + $0.00 Wallet on first login.
 // ----------------------------------------------------------------------------
 export async function GET(req: NextRequest) {
-  const { db, userId, userEmail, error } = await resolveAuthenticatedClient(req);
+  const { db, userId, userEmail, userMetadata, error } =
+    await resolveAuthenticatedClient(req);
   if (!db || !userId) {
     return NextResponse.json(
       { ok: false, unauthenticated: true, error: error || "Unauthorized" },
@@ -141,24 +147,50 @@ export async function GET(req: NextRequest) {
 
   // Auto-provision default House Cell on first login with $0.00 starting balance
   if (cells.length === 0) {
-    const emailPrefix = userEmail ? userEmail.split("@")[0] : "Arnold";
+    const isFounder = userEmail?.trim().toLowerCase() === "getvoicel@gmail.com";
+    const companyName = String(
+      userMetadata.company_name || userMetadata.business_name || ""
+    ).trim();
+    const fullName = String(
+      userMetadata.full_name || userMetadata.name || ""
+    ).trim();
+    const emailPrefix = userEmail ? userEmail.split("@")[0] : "";
     const repLabel =
-      emailPrefix.charAt(0).toUpperCase() + emailPrefix.slice(1);
+      fullName ||
+      (emailPrefix
+        ? emailPrefix.charAt(0).toUpperCase() + emailPrefix.slice(1)
+        : "User");
+    const primaryName = isFounder
+      ? "Voicel House View"
+      : companyName ||
+        (fullName ? `${fullName}'s Cell` : "Primary Living Cell");
+
+    const customerNucleus = {
+      offerName: "Living Cell Revenue OS",
+      icp: "Your ideal local customers and high-intent decision-makers",
+      painPoint: "slow follow-up and missed customer conversations",
+      valueProp: "fast response, organized outreach, and consistent booking",
+      proofPoint: "A measurable, repeatable customer acquisition workflow",
+      tone: "Direct, professional, and helpful",
+      bookingUrl: "",
+      repName: repLabel,
+    };
 
     const { data: houseCell, error: createErr } = await db
       .from("living_cells")
       .insert({
         owner_id: userId,
-        slug: "voicel-house-cell",
-        name: "Voicel House View",
-        industry: "B2B Outbound & Speed-to-Lead",
+        slug: `${slugify(primaryName)}-${Date.now().toString(36)}`,
+        name: primaryName,
+        industry: isFounder
+          ? "B2B Outbound & Speed-to-Lead"
+          : "Local Service & Growth",
         is_house: true,
         status: "active",
         plan_tier: "agency",
-        nucleus: {
-          ...DEFAULT_NUCLEUS,
-          repName: repLabel,
-        },
+        nucleus: isFounder
+          ? { ...DEFAULT_NUCLEUS, repName: repLabel }
+          : customerNucleus,
         zoe_config: DEFAULT_ZOE_CONFIG,
       })
       .select("*")
@@ -221,19 +253,30 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const hydrated = cells.map((cell) => ({
-    ...cell,
-    wallet: walletMap.get(cell.id) || {
-      workspace_id: cell.id,
-      balance_usd: 0.0,
-      auto_recharge_enabled: false,
-      recharge_threshold_usd: 25.0,
-      recharge_amount_usd: 50.0,
-      per_minute_rate_usd: 0.24,
-      rented_line_monthly_usd: 4.5,
-      minutes_used_month: 0,
-    },
-  }));
+  const hydrated = cells.map((cell) => {
+    const zoeConfig =
+      cell.zoe_config && typeof cell.zoe_config === "object"
+        ? (cell.zoe_config as Record<string, unknown>)
+        : {};
+    const cellMeta =
+      zoeConfig.cellMeta && typeof zoeConfig.cellMeta === "object"
+        ? (zoeConfig.cellMeta as Record<string, unknown>)
+        : {};
+    return {
+      ...cell,
+      cellMeta,
+      wallet: walletMap.get(cell.id) || {
+        workspace_id: cell.id,
+        balance_usd: 0.0,
+        auto_recharge_enabled: false,
+        recharge_threshold_usd: 25.0,
+        recharge_amount_usd: 50.0,
+        per_minute_rate_usd: 0.24,
+        rented_line_monthly_usd: 4.5,
+        minutes_used_month: 0,
+      },
+    };
+  });
 
   return NextResponse.json({
     ok: true,
@@ -394,8 +437,45 @@ export async function PATCH(req: NextRequest) {
   if (body.nucleus && typeof body.nucleus === "object") {
     cellPatch.nucleus = body.nucleus;
   }
-  if (body.zoe_config && typeof body.zoe_config === "object") {
-    cellPatch.zoe_config = body.zoe_config;
+
+  const { data: existingCell } = await db
+    .from("living_cells")
+    .select("nucleus, zoe_config")
+    .eq("id", workspaceId)
+    .eq("owner_id", userId)
+    .maybeSingle();
+
+  const existingZoe =
+    existingCell?.zoe_config &&
+    typeof existingCell.zoe_config === "object"
+      ? (existingCell.zoe_config as Record<string, unknown>)
+      : {};
+  const existingMeta =
+    existingZoe.cellMeta && typeof existingZoe.cellMeta === "object"
+      ? (existingZoe.cellMeta as Record<string, unknown>)
+      : {};
+  const incomingZoe =
+    body.zoe_config && typeof body.zoe_config === "object"
+      ? (body.zoe_config as Record<string, unknown>)
+      : {};
+  const incomingMeta =
+    body.cellMeta && typeof body.cellMeta === "object"
+      ? (body.cellMeta as Record<string, unknown>)
+      : incomingZoe.cellMeta &&
+          typeof incomingZoe.cellMeta === "object"
+        ? (incomingZoe.cellMeta as Record<string, unknown>)
+        : {};
+
+  if (body.zoe_config || body.cellMeta) {
+    cellPatch.zoe_config = {
+      ...DEFAULT_ZOE_CONFIG,
+      ...existingZoe,
+      ...incomingZoe,
+      cellMeta: {
+        ...existingMeta,
+        ...incomingMeta,
+      },
+    };
   }
 
   let updatedCell = null;
@@ -498,6 +578,40 @@ export async function DELETE(req: NextRequest) {
       { ok: false, error: "Your primary House Cell cannot be deleted." },
       { status: 400 }
     );
+  }
+
+  // Clean up workspace-scoped child data and object-storage files before removal.
+  const childTables = [
+    "prospects",
+    "call_records",
+    "calls",
+    "zoe_leads",
+    "chloe_missions",
+    "scheduled_missions",
+  ];
+  for (const table of childTables) {
+    for (const column of ["workspace_id", "cell_id"]) {
+      try {
+        await db.from(table).delete().eq(column, workspaceId);
+      } catch {
+        // Ignore optional table/column schemas that may not exist.
+      }
+    }
+  }
+
+  for (const bucket of ["prospect-attachments", "attachments", "voicel-attachments"]) {
+    try {
+      const { data: objects } = await db.storage
+        .from(bucket)
+        .list(workspaceId, { limit: 1000 });
+      if (objects && objects.length > 0) {
+        await db.storage
+          .from(bucket)
+          .remove(objects.map((object) => `${workspaceId}/${object.name}`));
+      }
+    } catch {
+      // Optional Storage buckets should not block workspace deletion.
+    }
   }
 
   const { error: delErr } = await db

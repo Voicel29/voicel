@@ -18,6 +18,8 @@ import {
   Bot,
   Zap,
   Dna,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
 
@@ -31,6 +33,8 @@ export default function AgencyPage() {
     switchCell,
     createClientCell,
     cloneClientCell,
+    updateClientCell,
+    deleteClientCell,
   } = useVoicel();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -52,6 +56,18 @@ export default function AgencyPage() {
   // 10-Second Blueprint Clone modal state
   const [cloneSourceId, setCloneSourceId] = useState<string | null>(null);
   const [cloneName, setCloneName] = useState("");
+  const [editCellId, setEditCellId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editNiche, setEditNiche] = useState("");
+  const [editRetainer, setEditRetainer] = useState("0");
+  const [editStatus, setEditStatus] = useState<
+    "Active" | "Onboarding" | "Paused"
+  >("Active");
+  const [editContactName, setEditContactName] = useState("");
+  const [editContactEmail, setEditContactEmail] = useState("");
+  const [syncBusinessName, setSyncBusinessName] = useState(true);
+  const [deleteCellId, setDeleteCellId] = useState<string | null>(null);
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
 
   const agencyStats = useMemo(() => {
     const clients = clientCells.filter((c) => c.type === "client");
@@ -131,6 +147,44 @@ export default function AgencyPage() {
     setCloneName("");
     switchCell(cloned.id);
     router.push("/dashboard");
+  };
+
+  const openEditCell = (cellId: string) => {
+    const cell = clientCells.find((item) => item.id === cellId);
+    if (!cell) return;
+    setEditCellId(cellId);
+    setEditName(cell.name);
+    setEditNiche(cell.niche);
+    setEditRetainer(String(cell.monthlyRetainerUsd));
+    setEditStatus(cell.status);
+    setEditContactName("");
+    setEditContactEmail("");
+    setSyncBusinessName(true);
+  };
+
+  const handleEditCell = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editCellId) return;
+    await updateClientCell({
+      cellId: editCellId,
+      name: editName,
+      niche: editNiche,
+      monthlyRetainerUsd: Number(editRetainer) || 0,
+      status: editStatus,
+      contactName: editContactName,
+      contactEmail: editContactEmail,
+      syncBusinessNameToNucleus: syncBusinessName,
+    });
+    setEditCellId(null);
+  };
+
+  const handleDeleteCell = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deleteCellId) return;
+    if (deleteConfirmation !== "DELETE") return;
+    await deleteClientCell(deleteCellId);
+    setDeleteCellId(null);
+    setDeleteConfirmation("");
   };
 
   return (
@@ -322,18 +376,42 @@ export default function AgencyPage() {
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCloneSourceId(cell.id);
-                      setCloneName(`${cell.name} — Territory 2`);
-                    }}
-                    title="10-Second Cell Blueprint Clone"
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-[11px] font-semibold text-slate-300 hover:text-white cursor-pointer shrink-0"
-                  >
-                    <Copy className="w-3 h-3 text-[#2DD4BF]" />
-                    <span>Clone</span>
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openEditCell(cell.id)}
+                      title="Edit / Rename Cell"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-[11px] font-semibold text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3 text-[#2DD4BF]" />
+                      <span>Edit / Rename</span>
+                    </button>
+                    {cell.type !== "house" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteCellId(cell.id);
+                          setDeleteConfirmation("");
+                        }}
+                        title="Delete Client Cell"
+                        className="inline-flex items-center px-2 py-1 rounded-lg bg-[#0B0D10] hover:bg-rose-500/10 border border-white/10 hover:border-rose-500/30 text-[11px] font-semibold text-rose-300 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCloneSourceId(cell.id);
+                        setCloneName(`${cell.name} — Territory 2`);
+                      }}
+                      title="10-Second Cell Blueprint Clone"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 text-[11px] font-semibold text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3 text-[#2DD4BF]" />
+                      <span>Clone</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Nucleus Offer Snapshot */}
@@ -547,6 +625,78 @@ export default function AgencyPage() {
               >
                 Create &amp; Enter Client Cell →
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* EDIT / RENAME CELL MODAL */}
+      {editCellId && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleEditCell}
+            className="bg-[#11151A] border border-white/10 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">Edit / Rename Cell</h3>
+              <button type="button" onClick={() => setEditCellId(null)} className="text-slate-400 hover:text-white cursor-pointer">
+                ✕
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="text-slate-400">
+                Cell / Business Name
+                <input value={editName} onChange={(e) => setEditName(e.target.value)} required className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]" />
+              </label>
+              <label className="text-slate-400">
+                Niche / Industry
+                <input value={editNiche} onChange={(e) => setEditNiche(e.target.value)} required className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]" />
+              </label>
+              <label className="text-slate-400">
+                Monthly Retainer ($)
+                <input type="number" min="0" value={editRetainer} onChange={(e) => setEditRetainer(e.target.value)} className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]" />
+              </label>
+              <label className="text-slate-400">
+                Status
+                <select value={editStatus} onChange={(e) => setEditStatus(e.target.value as "Active" | "Onboarding" | "Paused")} className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]">
+                  <option value="Active">Active</option>
+                  <option value="Onboarding">Onboarding</option>
+                  <option value="Paused">Paused</option>
+                </select>
+              </label>
+              <label className="text-slate-400">
+                Contact Name
+                <input value={editContactName} onChange={(e) => setEditContactName(e.target.value)} className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]" />
+              </label>
+              <label className="text-slate-400">
+                Contact Email
+                <input type="email" value={editContactEmail} onChange={(e) => setEditContactEmail(e.target.value)} className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]" />
+              </label>
+            </div>
+            <label className="flex items-center gap-2 rounded-xl border border-white/8 bg-[#0B0D10] px-3 py-2 text-slate-300 cursor-pointer">
+              <input type="checkbox" checked={syncBusinessName} onChange={(e) => setSyncBusinessName(e.target.checked)} className="accent-[#2DD4BF]" />
+              Sync Cell Name to Offer Nucleus Business Name
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEditCellId(null)} className="px-4 py-2 text-slate-300 hover:text-white cursor-pointer">Cancel</button>
+              <button type="submit" className="bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold px-4 py-2 rounded-xl cursor-pointer">Save Changes</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* DELETE CLIENT CELL CONFIRMATION */}
+      {deleteCellId && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={handleDeleteCell} className="bg-[#11151A] border border-rose-500/25 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4 text-xs">
+            <h3 className="text-base font-bold text-rose-300">Delete Client Cell</h3>
+            <p className="text-slate-400 leading-relaxed">
+              This permanently removes the cell and its workspace data. Type <strong className="text-white">DELETE</strong> to confirm.
+            </p>
+            <input value={deleteConfirmation} onChange={(e) => setDeleteConfirmation(e.target.value)} placeholder="DELETE" className="w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3.5 py-2 text-white outline-none focus:border-rose-400" />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setDeleteCellId(null)} className="px-4 py-2 text-slate-300 hover:text-white cursor-pointer">Cancel</button>
+              <button type="submit" disabled={deleteConfirmation !== "DELETE"} className="bg-rose-500 hover:bg-rose-400 disabled:opacity-40 text-white font-extrabold px-4 py-2 rounded-xl cursor-pointer">Delete Cell</button>
             </div>
           </form>
         </div>

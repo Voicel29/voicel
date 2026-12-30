@@ -89,7 +89,8 @@ const DEFAULT_SETTINGS: ClientTelegramSettings = {
 };
 
 export default function TelegramAlertsCard() {
-  const { showToast, isFounderUser } = useVoicel();
+  const { showToast, isFounderUser, isFounder } = useVoicel();
+  const founderFlag = isFounderUser || isFounder;
 
   const [settings, setSettings] =
     useState<ClientTelegramSettings>(DEFAULT_SETTINGS);
@@ -352,7 +353,7 @@ export default function TelegramAlertsCard() {
     {
       key: "notifyDmsTickets",
       label: "1-on-1 DMs & Support Tickets",
-      sub: isFounderUser
+      sub: founderFlag
         ? "Client DMs, new tickets & replies across all members"
         : "Direct replies from Arnold & ticket status updates",
       icon: <MessageSquare className="w-3.5 h-3.5 text-amber-300" />,
@@ -360,7 +361,7 @@ export default function TelegramAlertsCard() {
     {
       key: "notifyBilling",
       label: "Usage Wallet & Billing Alerts",
-      sub: isFounderUser
+      sub: founderFlag
         ? "Stripe subscriptions, wallet loads & low-balance alerts"
         : "Wallet top-ups, auto-recharges & low-balance warnings",
       icon: <Wallet className="w-3.5 h-3.5 text-indigo-300" />,

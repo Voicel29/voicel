@@ -1,9 +1,16 @@
 {
   "manifest_version": 3,
-  "name": "Voicel Lead Extractor — Maps, IG, TikTok & FB",
+  "name": "Voicel Lead Extractor & Contact Enricher",
   "short_name": "Voicel Extractor",
-  "version": "1.0.0",
-  "description": "Extract and enrich leads from Google Maps, Instagram, TikTok, and Facebook Pages directly into Voicel Living Cells with zero CSV mapping.",
+  "version": "1.0.1",
+  "homepage_url": "https://voicel.xyz",
+  "description": "Extract public business contact details and enrich websites directly into your Voicel Living Cells with zero CSV mapping.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "permissions": [
     "storage",
     "tabs",
@@ -18,7 +25,12 @@
   },
   "action": {
     "default_title": "Voicel Lead Extractor",
-    "default_popup": "popup.html"
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+    }
   },
   "content_scripts": [
     {
@@ -33,8 +45,7 @@
         "https://www.facebook.com/*",
         "https://web.facebook.com/*",
         "https://voicel.xyz/*",
-        "https://www.voicel.xyz/*",
-        "http://localhost:3000/*"
+        "https://www.voicel.xyz/*"
       ],
       "js": [
         "content.js"

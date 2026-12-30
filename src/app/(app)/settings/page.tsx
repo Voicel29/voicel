@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  BellRing,
   Phone,
   Plus,
   Search,
@@ -23,7 +24,10 @@ import {
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
+import TelegramAlertsCard from "@/components/TelegramAlertsCard";
 import type { BlitzChannel, WorkspaceGoals } from "@/lib/types";
+
+type SettingsTab = "overview" | "diagnostics" | "telegram";
 
 interface AvailableTwilioNumber {
   phoneNumber: string;
@@ -110,6 +114,13 @@ export default function SettingsPage() {
   // Full-stack API diagnostic pings
   const [isPinging, setIsPinging] = useState(false);
   const [diagnostics, setDiagnostics] = useState<EndpointDiag[]>([]);
+  const [tab, setTab] = useState<SettingsTab>(() => {
+    if (typeof window === "undefined") return "overview";
+    const requestedTab = new URLSearchParams(window.location.search).get("tab");
+    return requestedTab === "diagnostics" || requestedTab === "telegram"
+      ? requestedTab
+      : "overview";
+  });
 
   const isUuidCell = isUuid(activeCell.id);
 
@@ -134,6 +145,18 @@ export default function SettingsPage() {
       cancelled = true;
     };
   }, [refreshCloudWorkspace, showToast]);
+
+  const handleSettingsTab = (nextTab: SettingsTab) => {
+    setTab(nextTab);
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (nextTab === "overview") {
+      url.searchParams.delete("tab");
+    } else {
+      url.searchParams.set("tab", nextTab);
+    }
+    window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+  };
 
   const handleSaveRepGoals = (e: React.FormEvent) => {
     e.preventDefault();
@@ -471,6 +494,32 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar rounded-2xl border border-white/8 bg-[#11151A] p-1.5">
+        {(
+          [
+            { id: "overview", label: "All Settings" },
+            { id: "diagnostics", label: "API & Carrier Setup" },
+            { id: "telegram", label: "Telegram Mobile Alerts" },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => handleSettingsTab(item.id)}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              tab === item.id
+                ? "bg-[#2DD4BF]/15 border border-[#2DD4BF]/35 text-[#2DD4BF]"
+                : "border border-transparent text-slate-400 hover:text-white"
+            }`}
+          >
+            {item.id === "telegram" && <BellRing className="w-3.5 h-3.5" />}
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "overview" && (
+        <>
       {/* =========================================================
           ROW 1: TWILIO RENTED LOCAL CELL PROVISIONER (7 COLS) + WALLET & BILLING PORTAL (5 COLS)
           ========================================================= */}
@@ -1018,6 +1067,68 @@ export default function SettingsPage() {
           </p>
         </div>
       </div>
+        </>
+      )}
+
+      {tab === "telegram" && (
+        <TelegramAlertsCard />
+      )}
+
+      {tab === "diagnostics" && (
+        <div className="space-y-6">
+          <TelegramAlertsCard />
+
+          <div className="bg-[#11151A] border border-white/8 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+                <Activity className="w-3.5 h-3.5" />
+                API &amp; Carrier Route Health
+              </span>
+              <button
+                type="button"
+                disabled={isPinging}
+                onClick={() => void handleRunSystemDiagnostics()}
+                className="inline-flex items-center gap-1 bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 text-[#2DD4BF] font-mono text-[10px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer"
+              >
+                {isPinging ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3 h-3" />
+                )}
+                <span>Ping All Routes</span>
+              </button>
+            </div>
+
+            {diagnostics.length === 0 ? (
+              <div className="bg-[#0B0D10] border border-white/8 rounded-xl p-4 text-xs text-slate-400 leading-relaxed">
+                Verify Twilio, Voice TwiML, SMS Compliance, AI Zoe, Vapi, and
+                Stripe webhook routes before going live.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {diagnostics.map((d) => (
+                  <div
+                    key={d.path}
+                    className="flex items-center justify-between gap-2 bg-[#0B0D10] border border-white/8 rounded-xl px-3 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-white truncate">{d.label}</div>
+                      <div className="font-mono text-[10px] text-slate-400 truncate">
+                        {d.detail}
+                      </div>
+                    </div>
+                    {d.ok ? (
+                      <CheckCircle2 className="w-4 h-4 text-[#2DD4BF] shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -353,6 +353,7 @@ interface VoicelContextValue {
   isCloudSynced: boolean;
   isSyncingCloud: boolean;
   userEmail: string | null;
+  isFounder: boolean;
   isFounderUser: boolean;
   refreshCloudWorkspace: () => Promise<void>;
 
@@ -372,6 +373,17 @@ interface VoicelContextValue {
     bookingLink?: string;
   }) => ClientCell;
   cloneClientCell: (sourceCellId: string, newName: string) => ClientCell;
+  updateClientCell: (input: {
+    cellId: string;
+    name?: string;
+    niche?: string;
+    monthlyRetainerUsd?: number;
+    status?: "Active" | "Onboarding" | "Paused";
+    contactName?: string;
+    contactEmail?: string;
+    syncBusinessNameToNucleus?: boolean;
+  }) => Promise<ClientCell | null>;
+  deleteClientCell: (cellId: string) => Promise<boolean>;
 
   prospects: Prospect[];
   allProspects: Prospect[];
@@ -838,7 +850,8 @@ const DEFAULT_BOILERPLATE_CTA =
   "do mornings or afternoons work better for a quick 15-minute walkthrough?";
 
 const LEGACY_UNSCOPED_STORAGE_KEY = "voicel_v3_unicorn_workspace";
-const SCOPED_STORAGE_PREFIX = "voicel_v4_account_";
+const LEGACY_SCOPED_STORAGE_PREFIX = "voicel_v4_account_";
+const SCOPED_STORAGE_PREFIX = "voicel_v4_workspace_";
 
 function getScopedStorageKey(userId: string): string {
   return `${SCOPED_STORAGE_PREFIX}${userId}`;
@@ -1048,6 +1061,42 @@ export const DEFAULT_NUCLEUS_PLAYBOOKS: NucleusPlaybookItem[] = [
         "Does tomorrow morning or afternoon work better for a quick 10-minute slot?",
       brandTone: "Casual Peer",
     },
+  },
+];
+
+export const CUSTOMER_STARTER_PLAYBOOKS: NucleusPlaybookItem[] = [
+  {
+    id: "customer_local_growth",
+    badge: "LOCAL GROWTH",
+    title: "Customer · Local Growth Cell",
+    subtitle: "Fast follow-up and priority consultation booking",
+    suggestedCellName: "Primary Living Cell",
+    suggestedRetainerUsd: 0,
+    scrapeQueries: ["local service business", "customer inquiries"],
+    nucleus: {
+      businessName: "Your Business",
+      niche: "Local Customer Growth",
+      icpSummary: "Local customers and high-intent decision-makers",
+      coreOffer: "fast response and a priority consultation",
+      painPointSolved: "slow follow-up and missed customer conversations",
+      proofPoint: "Consistent, measurable response and booking",
+      bookingLink: "",
+      ctaQuestion: "Would a quick 15-minute conversation be helpful?",
+      brandTone: "Casual Peer",
+    },
+  },
+];
+
+export const CUSTOMER_STARTER_SCRAPE_LISTS: CustomScrapeList[] = [
+  {
+    id: "customer-local-prospects",
+    name: "Local Prospects",
+    queries: [
+      "local service business",
+      "home services",
+      "professional services",
+    ],
+    updatedAtLabel: "Customer Starter",
   },
 ];
 
@@ -2025,6 +2074,14 @@ function purgeLegacyUnscopedStorage(): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.removeItem(LEGACY_UNSCOPED_STORAGE_KEY);
+    const prefixesToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key?.startsWith(LEGACY_SCOPED_STORAGE_PREFIX)) {
+        prefixesToRemove.push(key);
+      }
+    }
+    prefixesToRemove.forEach((key) => window.localStorage.removeItem(key));
   } catch {
     // Ignore storage access warnings
   }
@@ -2038,19 +2095,34 @@ function readScopedWorkspace(userId: string | null): PersistedWorkspaceState {
     const raw = window.localStorage.getItem(getScopedStorageKey(userId));
     if (!raw) return DEFAULT_WORKSPACE_STATE;
     const parsed = JSON.parse(raw);
+    const dummyCellNames = new Set([
+      "Silver State Roofing",
+      "Alamo Luxe MedSpa",
+      "Vegas Desert Home Buyers",
+    ]);
+    const authenticatedCells = Array.isArray(parsed.clientCells)
+      ? parsed.clientCells.filter(
+          (cell: ClientCell) => !dummyCellNames.has(String(cell.name || "").trim())
+        )
+      : [];
+    const authenticatedProspects = Array.isArray(parsed.allProspects)
+      ? parsed.allProspects.filter(
+          (prospect: Prospect) => !Boolean((prospect as { clientRefId?: string }).clientRefId)
+        )
+      : [];
     return {
       clientCells:
-        Array.isArray(parsed.clientCells) && parsed.clientCells.length > 0
-          ? parsed.clientCells
+        authenticatedCells.length > 0
+          ? authenticatedCells
           : DEFAULT_WORKSPACE_STATE.clientCells,
       activeCellId:
         typeof parsed.activeCellId === "string"
           ? parsed.activeCellId
           : DEFAULT_WORKSPACE_STATE.activeCellId,
       allProspects: Array.isArray(parsed.allProspects)
-        ? parsed.allProspects
+        ? authenticatedProspects
         : [],
-      allCalls: Array.isArray(parsed.allCalls) ? parsed.allCalls : [],
+      allCalls: [],
       allPoolNumbers:
         Array.isArray(parsed.allPoolNumbers) &&
         parsed.allPoolNumbers.length > 0
@@ -2067,7 +2139,7 @@ function readScopedWorkspace(userId: string | null): PersistedWorkspaceState {
       allCampaigns: Array.isArray(parsed.allCampaigns)
         ? parsed.allCampaigns
         : [],
-      allZoeLeads: Array.isArray(parsed.allZoeLeads) ? parsed.allZoeLeads : [],
+      allZoeLeads: [],
       zoeConfig: parsed.zoeConfig
         ? { ...DEFAULT_WORKSPACE_STATE.zoeConfig, ...parsed.zoeConfig }
         : DEFAULT_WORKSPACE_STATE.zoeConfig,
@@ -2485,8 +2557,21 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         const wWallet = (w.wallet as Record<string, unknown> | undefined) || {};
         const nucleusObj =
           (w.nucleus as Record<string, unknown> | undefined) || {};
+        const zoeObj =
+          (w.zoe_config as Record<string, unknown> | undefined) || {};
+        const cellMetaObj =
+          (w.cellMeta as Record<string, unknown> | undefined) ||
+          (zoeObj.cellMeta as Record<string, unknown> | undefined) ||
+          {};
         const cellName = String(w.name || "Living Cell");
-        const industry = String(w.industry || "General Outbound");
+        const industry = String(
+          cellMetaObj.industry || w.industry || "General Outbound"
+        );
+        const mappedRetainer = Number(
+          cellMetaObj.monthlyRetainerUsd ??
+            nucleusObj.monthlyRetainerUsd ??
+            (isHouse ? 0 : 2500)
+        );
 
         return {
           id: String(w.id),
@@ -2499,9 +2584,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
                 nucleusObj.accentHex ||
                   CELL_PALETTE[(index + 1) % CELL_PALETTE.length]
               ),
-          monthlyRetainerUsd: Number(
-            nucleusObj.monthlyRetainerUsd ?? (isHouse ? 0 : 2500)
-          ),
+          monthlyRetainerUsd: mappedRetainer,
           status:
             w.status === "paused"
               ? "Paused"
@@ -3265,6 +3348,126 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       return cloned;
     },
     [clientCells, activeCell, goals.repName, showToast]
+  );
+
+  const updateClientCell = useCallback(
+    async (input: {
+      cellId: string;
+      name?: string;
+      niche?: string;
+      monthlyRetainerUsd?: number;
+      status?: "Active" | "Onboarding" | "Paused";
+      contactName?: string;
+      contactEmail?: string;
+      syncBusinessNameToNucleus?: boolean;
+    }): Promise<ClientCell | null> => {
+      const target = storeRef.current.clientCells.find(
+        (cell) =>
+          cell.id === input.cellId ||
+          (input.cellId === "house" && cell.type === "house")
+      );
+      if (!target) return null;
+
+      const cleanName = input.name?.trim() || target.name;
+      const cleanNiche = input.niche?.trim() || target.niche;
+      const status = input.status || target.status;
+      const monthlyRetainer =
+        typeof input.monthlyRetainerUsd === "number"
+          ? input.monthlyRetainerUsd
+          : target.monthlyRetainerUsd;
+      const nucleus: OfferNucleus = {
+        ...target.nucleus,
+        ...(input.syncBusinessNameToNucleus
+          ? { businessName: cleanName }
+          : {}),
+        niche: cleanNiche,
+      };
+
+      const updated: ClientCell = {
+        ...target,
+        name: cleanName,
+        niche: cleanNiche,
+        monthlyRetainerUsd: monthlyRetainer,
+        status,
+        nucleus,
+      };
+
+      setStore((prev) => ({
+        ...prev,
+        clientCells: prev.clientCells.map((cell) =>
+          cell.id === target.id ? updated : cell
+        ),
+      }));
+      showToast(`Saved changes for ${cleanName}`);
+
+      if (isUuid(target.id)) {
+        const token = await getAccessToken();
+        if (token) {
+          await fetch("/api/workspaces", {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              workspaceId: target.id,
+              name: cleanName,
+              industry: cleanNiche,
+              status: status.toLowerCase(),
+              nucleus: {
+                ...mapUiNucleusToDbPayload(nucleus, goals.repName),
+                accentHex: target.accentHex,
+                monthlyRetainerUsd: monthlyRetainer,
+              },
+              cellMeta: {
+                contactName: input.contactName?.trim() || "",
+                contactEmail: input.contactEmail?.trim() || "",
+                monthlyRetainerUsd: monthlyRetainer,
+              },
+            }),
+          });
+        }
+      }
+
+      return updated;
+    },
+    [goals.repName, showToast]
+  );
+
+  const deleteClientCell = useCallback(
+    async (cellId: string): Promise<boolean> => {
+      const target = storeRef.current.clientCells.find(
+        (cell) => cell.id === cellId && cell.type !== "house"
+      );
+      if (!target) return false;
+
+      setStore((prev) => {
+        const remaining = prev.clientCells.filter((cell) => cell.id !== cellId);
+        const house = remaining.find((cell) => cell.type === "house") || remaining[0];
+        return {
+          ...prev,
+          clientCells: remaining,
+          activeCellId:
+            prev.activeCellId === cellId ? house?.id || "" : prev.activeCellId,
+          allProspects: prev.allProspects.filter(
+            (prospect) => prospect.workspaceId !== cellId
+          ),
+        };
+      });
+      showToast(`Deleted Client Cell "${target.name}"`);
+
+      if (isUuid(target.id)) {
+        const token = await getAccessToken();
+        if (token) {
+          await fetch(`/api/workspaces?workspaceId=${encodeURIComponent(target.id)}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${token}` },
+          });
+        }
+      }
+      return true;
+    },
+    [showToast]
   );
 
   const openDialModal = useCallback((prefillPhone = "") => {
@@ -4919,15 +5122,27 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
 
   const scrapeLists = useMemo<CustomScrapeList[]>(() => {
     const raw = scrapePlanner?.scrapeLists;
-    return Array.isArray(raw) && raw.length > 0 ? raw : DEFAULT_SCRAPE_LISTS;
-  }, [scrapePlanner?.scrapeLists]);
+    const founderLists = Array.isArray(raw) && raw.length > 0
+      ? raw
+      : DEFAULT_SCRAPE_LISTS;
+    if (isFounderUser) return founderLists;
+    const filtered = founderLists.filter(
+      (list) =>
+        ![
+          "list-agency-4k",
+          "list-medspa-1500",
+          "list-roofing-1500",
+        ].includes(list.id)
+    );
+    return filtered.length > 0 ? filtered : CUSTOMER_STARTER_SCRAPE_LISTS;
+  }, [isFounderUser, scrapePlanner?.scrapeLists]);
 
   const activeScrapeList = useMemo<CustomScrapeList>(() => {
     const targetId = scrapePlanner?.activeScrapeListId;
     return (
       scrapeLists.find((l) => l.id === targetId) ||
       scrapeLists[0] ||
-      DEFAULT_SCRAPE_LISTS[0]
+      CUSTOMER_STARTER_SCRAPE_LISTS[0]
     );
   }, [scrapeLists, scrapePlanner?.activeScrapeListId]);
 
@@ -5121,10 +5336,17 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
 
   const nucleusPlaybooks = useMemo<NucleusPlaybookItem[]>(() => {
     const raw = scrapePlanner?.playbooks;
-    return Array.isArray(raw) && raw.length > 0
+    const available = Array.isArray(raw) && raw.length > 0
       ? raw
       : DEFAULT_NUCLEUS_PLAYBOOKS;
-  }, [scrapePlanner?.playbooks]);
+    if (isFounderUser) return available;
+    const filtered = available.filter(
+      (playbook) =>
+        !["agency_4k", "medspa_1500", "roofing_1500"].includes(playbook.id) &&
+        !playbook.nucleus.bookingLink.includes("voicel.xyz/founding")
+    );
+    return filtered.length > 0 ? filtered : CUSTOMER_STARTER_PLAYBOOKS;
+  }, [isFounderUser, scrapePlanner?.playbooks]);
 
   const saveNucleusPlaybook = useCallback(
     (
@@ -5200,12 +5422,18 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       scrapePlanner: {
         ...(prev.scrapePlanner || DEFAULT_SCRAPE_PLANNER),
-        playbooks: DEFAULT_NUCLEUS_PLAYBOOKS,
+        playbooks: isFounderUser
+          ? DEFAULT_NUCLEUS_PLAYBOOKS
+          : CUSTOMER_STARTER_PLAYBOOKS,
         updatedAtLabel: `Reset ${formatNowShort()}`,
       },
     }));
-    showToast("Restored default Voicel Nucleus Playbooks");
-  }, [showToast]);
+    showToast(
+      isFounderUser
+        ? "Restored default Voicel Nucleus Playbooks"
+        : "Restored customer starter playbooks"
+    );
+  }, [isFounderUser, showToast]);
 
   // ==========================================================================
   // DIRECT MESSAGING, CLIENT/FOUNDER SUPPORT TICKETS & BROADCASTS (CLOUD SYNCED)
@@ -7049,6 +7277,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         isCloudSynced,
         isSyncingCloud,
         userEmail,
+        isFounder: isFounderUser,
         isFounderUser,
         refreshCloudWorkspace,
         clientCells,
@@ -7060,6 +7289,8 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         updateCellNucleus,
         createClientCell,
         cloneClientCell,
+        updateClientCell,
+        deleteClientCell,
         prospects,
         allProspects,
         calls,

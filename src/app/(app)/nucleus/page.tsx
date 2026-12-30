@@ -328,6 +328,7 @@ export default function NucleusPage() {
     saveNucleusPlaybook,
     deleteNucleusPlaybook,
     resetDefaultNucleusPlaybooks,
+    isFounder,
     showToast,
   } = useVoicel();
 
@@ -868,15 +869,17 @@ export default function NucleusPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={resetDefaultNucleusPlaybooks}
-              title="Restore the 5 official Voicel default playbooks"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 px-3 py-2 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5 text-[#2DD4BF]" />
-              <span>Restore Defaults</span>
-            </button>
+            {isFounder && (
+              <button
+                type="button"
+                onClick={resetDefaultNucleusPlaybooks}
+                title="Restore the 5 official Voicel default playbooks"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B0D10] hover:bg-[#1A2027] border border-white/10 px-3 py-2 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                <span>Restore Defaults</span>
+              </button>
+            )}
 
             <button
               type="button"
