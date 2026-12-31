@@ -34,6 +34,7 @@ import { getBrowserSupabase } from "@/lib/supabase";
 import LeadDetailDrawer from "@/components/LeadDetailDrawer";
 import AiChloeCopilot from "@/components/AiChloeCopilot";
 import ThemeToggle from "@/components/ThemeToggle";
+import { useWhiteLabel } from "@/context/WhiteLabelContext";
 
 const KEYPAD_DIGITS = [
   "1",
@@ -84,6 +85,9 @@ function VoicelBrandMark({ className = "w-7 h-7" }: { className?: string }) {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { brand, isWhiteLabeled } = useWhiteLabel();
+  const shellAccent =
+    isWhiteLabeled && brand ? brand.accentHex : "#2DD4BF";
   const {
     clientCells,
     activeCell,
@@ -91,6 +95,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     wallet,
     userEmail,
     isFounder,
+    viewerRole,
+    memberPermissions,
     isCloudSynced,
     notifications,
     unreadNotificationsCount,
@@ -312,6 +318,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </span>
           </div>
 
+          {viewerRole === "owner" && (
           <button
             type="button"
             onClick={() => switchCell(houseCell.id)}
@@ -320,6 +327,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to House View</span>
           </button>
+          )}
         </div>
       )}
 
@@ -328,9 +336,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* 1. STATIONARY LEFT ZONE */}
         <div className="flex items-center gap-2.5 shrink-0 pr-3 border-r border-white/10">
           <Link href="/dashboard" className="flex items-center gap-2 shrink-0 group">
-            <VoicelBrandMark className="w-7 h-7 shrink-0" />
+            {isWhiteLabeled && brand?.logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={brand.logoUrl} alt={brand.brandName} className="w-7 h-7 rounded-lg object-contain shrink-0" />
+            ) : (
+              <VoicelBrandMark className="w-7 h-7 shrink-0" />
+            )}
             <span className="font-mono text-sm font-extrabold tracking-wider text-white group-hover:text-[#2DD4BF] transition-colors">
-              VOICEL
+              {isWhiteLabeled && brand ? brand.brandName : "VOICEL"}
             </span>
           </Link>
 
@@ -362,7 +375,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       <Layers className="w-3.5 h-3.5 text-[#2DD4BF]" />
                     </div>
                     <div className="max-h-64 overflow-y-auto space-y-1">
-                      {clientCells.map((cell) => {
+                      {clientCells
+                        .filter((cell) =>
+                          viewerRole === "owner"
+                            ? true
+                            : cell.type === "client"
+                        )
+                        .map((cell) => {
                         const selected = cell.id === activeCell.id;
                         return (
                           <button
@@ -395,6 +414,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         );
                       })}
                     </div>
+                    {viewerRole === "owner" && (
                     <div className="pt-1 border-t border-white/8 space-y-1">
                       <Link
                         href="/agency"
@@ -413,10 +433,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         <Plus className="w-3.5 h-3.5" />
                       </Link>
                     </div>
+                    )}
                   </div>
                 </>
               )}
             </div>
+            {viewerRole === "owner" && (
             <Link
               href="/nucleus"
               className={`inline-flex items-center gap-1 border-l border-white/12 px-2.5 py-1.5 text-xs font-bold rounded-r-xl transition-colors ${
@@ -428,15 +450,60 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <BrainCircuit className="w-3.5 h-3.5" />
               <span>Brain</span>
             </Link>
+            )}
           </div>
         </div>
 
         {/* 2. CENTER CHRONOLOGICAL 5-STEP WORKFLOW */}
         <nav aria-label="Primary workflow" className="flex-1 min-w-0 flex justify-center">
           <div className="flex items-center justify-center gap-1 xl:gap-2">
+            {viewerRole !== "owner" ? (
+              <>
+                <Link href="/dashboard" className="inline-flex items-center px-2 py-1.5 text-xs font-semibold text-slate-300 hover:text-[#2DD4BF]">
+                  Dashboard
+                </Link>
+                <Link href="/zoe" className="inline-flex items-center px-2 py-1.5 text-xs font-semibold text-slate-300 hover:text-[#2DD4BF]">
+                  AI Zoe
+                </Link>
+                <Link href="/prospects" className="inline-flex items-center px-2 py-1.5 text-xs font-semibold text-slate-300 hover:text-[#2DD4BF]">
+                  Prospects
+                </Link>
+                <Link href="/inbox" className="inline-flex items-center px-2 py-1.5 text-xs font-semibold text-slate-300 hover:text-[#2DD4BF]">
+                  Inbox / Support
+                </Link>
+                {viewerRole === "agency_team" && (
+                  <>
+                    <Link href="/blitz" className="inline-flex items-center px-2 py-1.5 text-xs font-semibold text-slate-300 hover:text-[#2DD4BF]">
+                      6-Ch Blitz
+                    </Link>
+                    <Link href="/dialer" className="inline-flex items-center px-2 py-1.5 text-xs font-semibold text-slate-300 hover:text-[#2DD4BF]">
+                      Power Dialer
+                    </Link>
+                  </>
+                )}
+                {viewerRole === "client_viewer" && memberPermissions.allowOutbound && (
+                  <>
+                    <Link href="/blitz" className="inline-flex items-center px-2 py-1.5 text-xs font-semibold text-slate-300 hover:text-[#2DD4BF]">
+                      6-Ch Blitz
+                    </Link>
+                    <Link href="/dialer" className="inline-flex items-center px-2 py-1.5 text-xs font-semibold text-slate-300 hover:text-[#2DD4BF]">
+                      Power Dialer
+                    </Link>
+                  </>
+                )}
+              </>
+            ) : (
+              <>
             <div className="relative group">
               <Link
                 href="/dashboard"
+                style={
+                  isWhiteLabeled &&
+                  (pathname?.startsWith("/dashboard") ||
+                    pathname?.startsWith("/analytics"))
+                    ? { color: shellAccent, borderColor: shellAccent }
+                    : undefined
+                }
                 className={`inline-flex items-center px-2 py-1.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
                   pathname?.startsWith("/dashboard") || pathname?.startsWith("/analytics")
                     ? "text-[#2DD4BF] border-[#2DD4BF]"
@@ -459,6 +526,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <Link
               href="/prospects"
+              style={
+                isWhiteLabeled && pathname?.startsWith("/prospects")
+                  ? { color: shellAccent, borderColor: shellAccent }
+                  : undefined
+              }
               className={`inline-flex items-center px-2 py-1.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
                 pathname?.startsWith("/prospects")
                   ? "text-[#2DD4BF] border-[#2DD4BF]"
@@ -470,6 +542,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <Link
               href="/blitz"
+              style={
+                isWhiteLabeled && pathname?.startsWith("/blitz")
+                  ? { color: shellAccent, borderColor: shellAccent }
+                  : undefined
+              }
               className={`inline-flex items-center px-2 py-1.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
                 pathname?.startsWith("/blitz")
                   ? "text-[#2DD4BF] border-[#2DD4BF]"
@@ -482,6 +559,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="relative group">
               <Link
                 href="/dialer"
+                style={
+                  isWhiteLabeled &&
+                  (pathname?.startsWith("/dialer") ||
+                    pathname?.startsWith("/calls"))
+                    ? { color: shellAccent, borderColor: shellAccent }
+                    : undefined
+                }
                 className={`inline-flex items-center px-2 py-1.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
                   pathname?.startsWith("/dialer") || pathname?.startsWith("/calls")
                     ? "text-[#2DD4BF] border-[#2DD4BF]"
@@ -504,6 +588,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <Link
               href="/zoe"
+              style={
+                isWhiteLabeled && pathname?.startsWith("/zoe")
+                  ? { color: shellAccent, borderColor: shellAccent }
+                  : undefined
+              }
               className={`inline-flex items-center px-2 py-1.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
                 pathname?.startsWith("/zoe")
                   ? "text-[#2DD4BF] border-[#2DD4BF]"
@@ -512,6 +601,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               AI Zoe &lt;15s
             </Link>
+              </>
+            )}
           </div>
         </nav>
 
@@ -530,6 +621,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 : "Ctrl+K"}
             </kbd>
           </button>
+          {viewerRole === "owner" && (
           <Link
             href="/settings"
             title="Manage Stripe Billing & Usage Wallet"
@@ -538,6 +630,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Wallet className="w-3.5 h-3.5 text-[#2DD4BF]" />
             <span className="tabular-nums">${wallet.balanceUsd.toFixed(2)}</span>
           </Link>
+          )}
 
           {/* NOTIFICATIONS BELL & DROPDOWN POPOVER */}
           <div className="relative">
@@ -683,6 +776,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
+          {(viewerRole !== "client_viewer" || memberPermissions.allowOutbound) && (
           <button
             type="button"
             onClick={() => openDialModal("")}
@@ -692,6 +786,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Phone className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">Dial</span>
           </button>
+          )}
 
           <div className="relative">
             <button
@@ -721,6 +816,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   onClick={() => setAccountMenuOpen(false)}
                 />
                 <div className="absolute right-0 mt-2 w-64 rounded-2xl border border-white/12 bg-[#11151A] shadow-2xl p-2 z-50 space-y-1">
+                  {viewerRole === "owner" && (
                   <Link
                     href="/settings"
                     onClick={() => setAccountMenuOpen(false)}
@@ -729,6 +825,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <Settings className="w-3.5 h-3.5 text-[#2DD4BF]" />
                     Settings &amp; Number Pool
                   </Link>
+                  )}
+                  {viewerRole === "owner" && (
                   <button
                     type="button"
                     onClick={() => {
@@ -740,7 +838,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <Plus className="w-3.5 h-3.5" />
                     + New Campaign
                   </button>
-                  {isFounder && (
+                  )}
+                  {isFounder && !isWhiteLabeled && (
                     <Link
                       href="/founder"
                       onClick={() => setAccountMenuOpen(false)}
@@ -1045,7 +1144,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <LeadDetailDrawer />
 
       {/* FLOATING AI CHLOE AUTONOMOUS OPERATOR PILL & SCHEDULER */}
-      <AiChloeCopilot />
+      {viewerRole === "owner" && <AiChloeCopilot />}
 
       {/* GLOBAL TOAST NOTIFICATION (OFFSET ABOVE BOTTOM-RIGHT FOR AI CHLOE PILL) */}
       {toastMessage && (

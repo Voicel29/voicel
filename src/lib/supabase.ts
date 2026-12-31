@@ -34,6 +34,10 @@ export function getServerSupabaseAdmin(): SupabaseClient | null {
   });
 }
 
+export function getSupabaseAdmin(): SupabaseClient | null {
+  return getServerSupabaseAdmin();
+}
+
 export function extractBearerToken(authHeader: string | null): string | null {
   if (!authHeader) return null;
   const trimmed = authHeader.trim();

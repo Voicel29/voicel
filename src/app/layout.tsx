@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import { WhiteLabelProvider } from "@/context/WhiteLabelContext";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -31,7 +32,7 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased bg-[#0B0D10] text-[#E2E8F0]`}
       >
-        {children}
+        <WhiteLabelProvider>{children}</WhiteLabelProvider>
       </body>
     </html>
   );

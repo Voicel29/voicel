@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { resolveCellAccess } from "@/lib/cellAccess";
 
 export const dynamic = "force-dynamic";
 
 const PAGE_SIZE = 1000;
+const MAX_PAGINATED_ROWS = 50_000;
 const DELETE_CHUNK_SIZE = 50;
 const UPSERT_CHUNK_SIZE = 200;
 const PATCH_PARALLEL_CHUNK_SIZE = 25;
@@ -45,6 +47,7 @@ function getSupabaseEnv() {
 async function resolveAuthenticatedClient(req: NextRequest): Promise<{
   db: SupabaseClient | null;
   userId: string | null;
+  userEmail: string | null;
   error?: string;
 }> {
   const { url, anonKey, serviceKey } = getSupabaseEnv();
@@ -52,6 +55,7 @@ async function resolveAuthenticatedClient(req: NextRequest): Promise<{
     return {
       db: null,
       userId: null,
+      userEmail: null,
       error: "Supabase environment variables are not configured.",
     };
   }
@@ -62,7 +66,12 @@ async function resolveAuthenticatedClient(req: NextRequest): Promise<{
     : "";
 
   if (!token) {
-    return { db: null, userId: null, error: "Missing Bearer token." };
+    return {
+      db: null,
+      userId: null,
+      userEmail: null,
+      error: "Missing Bearer token.",
+    };
   }
 
   const verifyClient = createClient(url, serviceKey || anonKey, {
@@ -78,6 +87,7 @@ async function resolveAuthenticatedClient(req: NextRequest): Promise<{
     return {
       db: null,
       userId: null,
+      userEmail: null,
       error: authError?.message || "Invalid or expired session.",
     };
   }
@@ -89,7 +99,7 @@ async function resolveAuthenticatedClient(req: NextRequest): Promise<{
         global: { headers: { Authorization: `Bearer ${token}` } },
       });
 
-  return { db, userId: user.id };
+  return { db, userId: user.id, userEmail: user.email ?? null };
 }
 
 function normalizeE164(raw: string): string | null {
@@ -299,7 +309,8 @@ function mapDbRowToUiProspect(
 // Paginates in 1,000-row .range() chunks so 1,000+ leads never get truncated
 // ----------------------------------------------------------------------------
 export async function GET(req: NextRequest) {
-  const { db, userId, error } = await resolveAuthenticatedClient(req);
+  const { db, userId, userEmail, error } =
+    await resolveAuthenticatedClient(req);
   if (!db || !userId) {
     return NextResponse.json(
       { ok: false, unauthenticated: true, error: error || "Unauthorized" },
@@ -309,21 +320,60 @@ export async function GET(req: NextRequest) {
 
   const workspaceId = req.nextUrl.searchParams.get("workspaceId") || "";
   const filterByWorkspace = Boolean(workspaceId && isUuid(workspaceId));
+  let effectiveOwnerId = userId;
+  let memberWorkspaceIds: string[] = [];
+  let memberOwnerIds: string[] = [];
+  if (filterByWorkspace) {
+    const access = await resolveCellAccess(userId, userEmail, workspaceId);
+    if (!access.authorized) {
+      return NextResponse.json(
+        { ok: false, error: "You cannot access this workspace." },
+        { status: 403 }
+      );
+    }
+    effectiveOwnerId = access.effectiveOwnerId;
+  } else if (userEmail) {
+    const { data: ownedCells } = await db
+      .from("living_cells")
+      .select("id")
+      .eq("owner_id", userId)
+      .limit(1);
+    if (ownedCells && ownedCells.length > 0) {
+      // Direct owner: keep normal owner-scoped access.
+    } else {
+    const normalizedEmail = userEmail.trim().toLowerCase();
+    const { data: memberships } = await db
+      .from("cell_members")
+      .select("agency_owner_id, workspace_id")
+      .eq("status", "active")
+      .or(`member_user_id.eq.${userId},member_email.ilike.${normalizedEmail}`);
+    memberWorkspaceIds = (memberships || [])
+      .map((row) => String(row.workspace_id || "").trim())
+      .filter(Boolean);
+    memberOwnerIds = (memberships || [])
+      .map((row) => String(row.agency_owner_id || "").trim())
+      .filter(Boolean);
+    }
+  }
 
   const prospectRows: Array<Record<string, unknown>> = [];
   let from = 0;
 
-  while (true) {
+  while (prospectRows.length < MAX_PAGINATED_ROWS) {
     let query = db
       .from("cell_prospects")
       .select("*")
-      .eq("owner_id", userId)
+      .eq("owner_id", effectiveOwnerId)
       .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
+      .order("id", { ascending: true })
       .range(from, from + PAGE_SIZE - 1);
 
     if (filterByWorkspace) {
       query = query.eq("workspace_id", workspaceId);
+    } else if (memberWorkspaceIds.length > 0 && memberOwnerIds.length > 0) {
+      query = query
+        .in("workspace_id", memberWorkspaceIds)
+        .in("owner_id", memberOwnerIds);
     }
 
     const { data: rows, error: rowsErr } = await query;
@@ -348,13 +398,13 @@ export async function GET(req: NextRequest) {
   async function fetchAllChildRows(tableName: string) {
     const collected: Array<Record<string, unknown>> = [];
     let offset = 0;
-    while (true) {
+    while (collected.length < MAX_PAGINATED_ROWS) {
       let q = db!
         .from(tableName)
         .select("*")
-        .eq("owner_id", userId!)
+        .eq("owner_id", effectiveOwnerId)
         .order("created_at", { ascending: false })
-        .order("id", { ascending: false })
+        .order("id", { ascending: true })
         .range(offset, offset + PAGE_SIZE - 1);
 
       if (filterByWorkspace) {
@@ -734,12 +784,13 @@ export async function DELETE(req: NextRequest) {
 
   if (deleteAllWorkspaceId) {
     let from = 0;
-    while (true) {
+    while (from < MAX_PAGINATED_ROWS) {
       const { data: wsRows, error: wsErr } = await db
         .from("cell_prospects")
         .select("id")
         .eq("owner_id", userId)
         .eq("workspace_id", deleteAllWorkspaceId)
+        .order("created_at", { ascending: false })
         .order("id", { ascending: true })
         .range(from, from + PAGE_SIZE - 1);
 

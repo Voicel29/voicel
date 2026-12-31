@@ -355,6 +355,11 @@ interface VoicelContextValue {
   userEmail: string | null;
   isFounder: boolean;
   isFounderUser: boolean;
+  viewerRole: "owner" | "agency_team" | "client_viewer";
+  memberPermissions: {
+    allowOutbound: boolean;
+    allowWalletTopup: boolean;
+  };
   refreshCloudWorkspace: () => Promise<void>;
 
   clientCells: ClientCell[];
@@ -2070,6 +2075,37 @@ function parseMappedCsvToProspects(params: {
   };
 }
 
+function saveScopedWorkspaceSnapshot(
+  storageKey: string,
+  snapshot: PersistedWorkspaceState,
+  isCloudSynced: boolean
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify(snapshot));
+  } catch (error) {
+    const isQuotaError =
+      error instanceof DOMException &&
+      (error.name === "QuotaExceededError" ||
+        error.name === "NS_ERROR_DOM_QUOTA_REACHED");
+    if (!isQuotaError || !isCloudSynced) return;
+
+    const recentProspects = [...snapshot.allProspects].slice(0, 500);
+    try {
+      window.localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          ...snapshot,
+          allProspects: recentProspects,
+          allCalls: snapshot.allCalls.slice(0, 500),
+        })
+      );
+    } catch {
+      // Keep React memory intact; local cache remains optional.
+    }
+  }
+}
+
 function purgeLegacyUnscopedStorage(): void {
   if (typeof window === "undefined") return;
   try {
@@ -2229,6 +2265,13 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [viewerRole, setViewerRole] = useState<
+    "owner" | "agency_team" | "client_viewer"
+  >("owner");
+  const [memberPermissions, setMemberPermissions] = useState({
+    allowOutbound: false,
+    allowWalletTopup: false,
+  });
 
   const currentUserIdRef = useRef<string | null>(null);
   const pendingDeletedTokensRef = useRef<Set<string>>(new Set());
@@ -2503,6 +2546,11 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     if (!token || !uid) {
       currentUserIdRef.current = null;
       setCurrentUserId(null);
+      setViewerRole("owner");
+      setMemberPermissions({
+        allowOutbound: false,
+        allowWalletTopup: false,
+      });
       setIsCloudSynced(false);
       setStore(DEFAULT_WORKSPACE_STATE);
       return;
@@ -2550,6 +2598,25 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       const wsJson = await wsRes.json();
       const dbWorkspaces: Array<Record<string, unknown>> =
         wsJson.workspaces || [];
+      const hydratedViewerRole =
+        wsJson.viewerRole === "agency_team" ||
+        wsJson.viewerRole === "client_viewer"
+          ? wsJson.viewerRole
+          : "owner";
+      const hydratedMemberPermissions =
+        wsJson.memberPermissions &&
+        typeof wsJson.memberPermissions === "object"
+          ? {
+              allowOutbound:
+                (wsJson.memberPermissions as Record<string, unknown>)
+                  .allowOutbound === true,
+              allowWalletTopup:
+                (wsJson.memberPermissions as Record<string, unknown>)
+                  .allowWalletTopup === true,
+            }
+          : { allowOutbound: false, allowWalletTopup: false };
+      setViewerRole(hydratedViewerRole);
+      setMemberPermissions(hydratedMemberPermissions);
       if (dbWorkspaces.length === 0) return;
 
       const mappedCells: ClientCell[] = dbWorkspaces.map((w, index) => {
@@ -2694,9 +2761,14 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       }
 
       setStore((prev) => {
-        const keepActive = mappedCells.some((c) => c.id === prev.activeCellId)
-          ? prev.activeCellId
-          : houseCell.id;
+        const keepActive =
+          hydratedViewerRole !== "owner"
+            ? (mappedCells.find((c) => c.type === "client")?.id ||
+              mappedCells[0]?.id ||
+              prev.activeCellId)
+            : mappedCells.some((c) => c.id === prev.activeCellId)
+              ? prev.activeCellId
+              : houseCell.id;
 
         const activeDb =
           dbWorkspaces.find((w) => String(w.id) === keepActive) || houseDb;
@@ -2711,7 +2783,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
               : item
           );
 
-        return {
+        const nextStore: PersistedWorkspaceState = {
           ...prev,
           clientCells: mappedCells,
           activeCellId: keepActive,
@@ -2756,6 +2828,8 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
             minutesUsedThisMonth: Number(activeWallet.minutes_used_month ?? 0),
           },
         };
+        storeRef.current = nextStore;
+        return nextStore;
       });
 
       setIsCloudSynced(true);
@@ -2806,6 +2880,11 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       } else {
         currentUserIdRef.current = null;
         setCurrentUserId(null);
+        setViewerRole("owner");
+        setMemberPermissions({
+          allowOutbound: false,
+          allowWalletTopup: false,
+        });
         pendingDeletedTokensRef.current.clear();
         purgeLegacyUnscopedStorage();
         setIsCloudSynced(false);
@@ -2826,15 +2905,12 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
   // 3. Mirror workspace cache ONLY into user-ID-scoped localStorage key
   useEffect(() => {
     if (!hydrated || !currentUserId) return;
-    try {
-      window.localStorage.setItem(
-        getScopedStorageKey(currentUserId),
-        JSON.stringify(store)
-      );
-    } catch {
-      // Ignore storage quota warnings
-    }
-  }, [hydrated, currentUserId, store]);
+    saveScopedWorkspaceSnapshot(
+      getScopedStorageKey(currentUserId),
+      store,
+      isCloudSynced
+    );
+  }, [hydrated, currentUserId, store, isCloudSynced]);
 
   const setBannerVisible = useCallback((visible: boolean) => {
     setStore((prev) => ({ ...prev, bannerVisible: visible }));
@@ -4759,9 +4835,9 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       // 1. Read live storeRef first (never stale after AI Chloe finishes scraping)
       let candidates = pickCandidates(storeRef.current.allProspects);
 
-      // 2. If 0 candidates in memory right after extension cloud import, pull fresh from /api/prospects
+      // 2. Sync fresh cloud rows into the live ref before candidate selection.
       const token = await getAccessToken();
-      if (candidates.length === 0 && token) {
+      if (token) {
         try {
           const freshRes = await fetch("/api/prospects", {
             headers: { Authorization: `Bearer ${token}` },
@@ -4798,6 +4874,10 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
                         }),
                 })
               );
+              storeRef.current = {
+                ...storeRef.current,
+                allProspects: hydratedFresh,
+              };
               setStore((prev) => ({
                 ...prev,
                 allProspects: hydratedFresh,
@@ -7279,6 +7359,8 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         userEmail,
         isFounder: isFounderUser,
         isFounderUser,
+        viewerRole,
+        memberPermissions,
         refreshCloudWorkspace,
         clientCells,
         activeCellId: activeCell.id,

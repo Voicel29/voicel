@@ -119,6 +119,28 @@ function normalizeWorkspaceRows(
   return mapped.length > 0 ? mapped : DEFAULT_WORKSPACES;
 }
 
+function normalizeMemberWorkspaceRows(
+  rows: Record<string, unknown>[]
+): ExtensionWorkspaceOption[] {
+  return rows.map((row, index) => {
+    const nucleus =
+      row.nucleus && typeof row.nucleus === "object"
+        ? (row.nucleus as Record<string, unknown>)
+        : {};
+    return {
+      id: String(row.id || ""),
+      name: String(row.name || nucleus.businessName || "Client Cell"),
+      kind: (Boolean(row.is_house) ? "house" : "client") as
+        | "house"
+        | "client",
+      industry: String(row.industry || nucleus.niche || "General Outbound"),
+      accentHex:
+        String(nucleus.accentHex || "") ||
+        CELL_PALETTE[(index + 1) % CELL_PALETTE.length],
+    };
+  }).filter((row) => Boolean(row.id));
+}
+
 async function loadUserWorkspaces(
   client: SupabaseClient
 ): Promise<Record<string, unknown>[]> {
@@ -204,14 +226,76 @@ export async function GET(req: NextRequest) {
 
     // Query with user-scoped RLS client first; fall back to service role if needed
     let rows = await loadUserWorkspaces(authClient);
+    const adminClient = serviceRoleKey
+      ? createClient(supabaseUrl, serviceRoleKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        })
+      : authClient;
+
+    let viewerRole: "owner" | "agency_team" | "client_viewer" = "owner";
+    let memberPermissions = {
+      allowOutbound: false,
+      allowWalletTopup: false,
+    };
+
+    if (rows.length === 0) {
+      const normalizedEmail = (user.email || "").trim().toLowerCase();
+      const { data: memberships } = await adminClient
+        .from("cell_members")
+        .select("agency_owner_id, workspace_id, role, permissions, status")
+        .eq("status", "active")
+        .or(
+          `member_user_id.eq.${user.id},member_email.ilike.${normalizedEmail}`
+        );
+
+      if (memberships && memberships.length > 0) {
+        const workspaceIds = Array.from(
+          new Set(
+            memberships
+              .map((row) => String(row.workspace_id || "").trim())
+              .filter(Boolean)
+          )
+        );
+        if (workspaceIds.length > 0) {
+          const { data: scopedRows } = await adminClient
+            .from("living_cells")
+            .select("*")
+            .in("id", workspaceIds)
+            .order("created_at", { ascending: true });
+          rows = (scopedRows || []) as Record<string, unknown>[];
+        }
+        viewerRole = memberships.some((row) => row.role === "agency_team")
+          ? "agency_team"
+          : "client_viewer";
+        memberPermissions = memberships.reduce<{
+          allowOutbound: boolean;
+          allowWalletTopup: boolean;
+        }>(
+          (acc, row) => {
+            const permissions =
+              row.permissions && typeof row.permissions === "object"
+                ? (row.permissions as Record<string, unknown>)
+                : {};
+            return {
+              allowOutbound:
+                acc.allowOutbound || permissions.allowOutbound === true,
+              allowWalletTopup:
+                acc.allowWalletTopup || permissions.allowWalletTopup === true,
+            };
+          },
+          { allowOutbound: false, allowWalletTopup: false }
+        );
+      }
+    }
+
     if (rows.length === 0 && serviceRoleKey) {
-      const adminClient = createClient(supabaseUrl, serviceRoleKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      });
       rows = await loadUserWorkspaces(adminClient);
     }
 
-    const workspaces = normalizeWorkspaceRows(rows, user.id);
+    const workspaces =
+      viewerRole === "owner"
+        ? normalizeWorkspaceRows(rows, user.id)
+        : normalizeMemberWorkspaceRows(rows);
     const meta = (user.user_metadata || {}) as Record<string, unknown>;
     const displayName = String(
       meta.full_name ||
@@ -231,6 +315,8 @@ export async function GET(req: NextRequest) {
           name: displayName,
         },
         workspaces,
+        viewerRole,
+        memberPermissions,
         capabilities: EXTENSION_CAPABILITIES,
       },
       { status: 200, headers }

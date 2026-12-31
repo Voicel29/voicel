@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { resolveCellAccess } from "@/lib/cellAccess";
 
 export const dynamic = "force-dynamic";
 
@@ -129,6 +130,35 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const normalizedEmail = userEmail?.trim().toLowerCase() || "";
+
+  // Link active memberships created by an agency owner before the user had
+  // signed in for the first time.
+  if (normalizedEmail) {
+    await db
+      .from("cell_members")
+      .update({ member_user_id: userId })
+      .eq("member_email", normalizedEmail)
+      .eq("status", "active")
+      .is("member_user_id", null);
+  }
+
+  let memberRows: Array<Record<string, unknown>> = [];
+  if (normalizedEmail) {
+    const { data: rows } = await db
+      .from("cell_members")
+      .select("agency_owner_id, workspace_id, role, permissions, status")
+      .eq("status", "active")
+      .or(`member_user_id.eq.${userId},member_email.ilike.${normalizedEmail}`);
+    memberRows = (rows || []) as Array<Record<string, unknown>>;
+  }
+
+  let viewerRole: "owner" | "agency_team" | "client_viewer" = "owner";
+  let memberPermissions = {
+    allowOutbound: false,
+    allowWalletTopup: false,
+  };
+
   const { data: existingCells, error: listErr } = await db
     .from("living_cells")
     .select("*")
@@ -145,8 +175,50 @@ export async function GET(req: NextRequest) {
 
   let cells = existingCells || [];
 
+  if (cells.length === 0 && memberRows.length > 0) {
+    const memberWorkspaceIds = Array.from(
+      new Set(
+        memberRows
+          .map((row) => String(row.workspace_id || "").trim())
+          .filter(Boolean)
+      )
+    );
+    if (memberWorkspaceIds.length > 0) {
+      const { data: scopedCells } = await db
+        .from("living_cells")
+        .select("*")
+        .in("id", memberWorkspaceIds)
+        .order("is_house", { ascending: false })
+        .order("created_at", { ascending: true });
+      cells = (scopedCells || []) as typeof cells;
+    }
+
+    const hasAgencyTeam = memberRows.some(
+      (row) => row.role === "agency_team"
+    );
+    viewerRole = hasAgencyTeam ? "agency_team" : "client_viewer";
+    memberPermissions = memberRows.reduce<{
+      allowOutbound: boolean;
+      allowWalletTopup: boolean;
+    }>(
+      (acc, row) => {
+        const permissions =
+          row.permissions && typeof row.permissions === "object"
+            ? (row.permissions as Record<string, unknown>)
+            : {};
+        return {
+          allowOutbound:
+            acc.allowOutbound || permissions.allowOutbound === true,
+          allowWalletTopup:
+            acc.allowWalletTopup || permissions.allowWalletTopup === true,
+        };
+      },
+      { allowOutbound: false, allowWalletTopup: false }
+    );
+  }
+
   // Auto-provision default House Cell on first login with $0.00 starting balance
-  if (cells.length === 0) {
+  if (cells.length === 0 && viewerRole === "owner") {
     const isFounder = userEmail?.trim().toLowerCase() === "getvoicel@gmail.com";
     const companyName = String(
       userMetadata.company_name || userMetadata.business_name || ""
@@ -225,7 +297,6 @@ export async function GET(req: NextRequest) {
   const { data: wallets } = await db
     .from("cell_wallets")
     .select("*")
-    .eq("owner_id", userId)
     .in("workspace_id", cellIds);
 
   const walletMap = new Map(
@@ -234,7 +305,7 @@ export async function GET(req: NextRequest) {
 
   // Ensure every cell has a wallet record defaulting to $0.00
   for (const cell of cells) {
-    if (!walletMap.has(cell.id)) {
+    if (!walletMap.has(cell.id) && viewerRole === "owner") {
       const { data: createdWallet } = await db
         .from("cell_wallets")
         .upsert(
@@ -281,6 +352,8 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     ok: true,
     workspaces: hydrated,
+    viewerRole,
+    memberPermissions,
   });
 }
 
@@ -289,12 +362,28 @@ export async function GET(req: NextRequest) {
 // Creates or clones a new Agency Client Cell (+ isolated $0.00 Usage Wallet)
 // ----------------------------------------------------------------------------
 export async function POST(req: NextRequest) {
-  const { db, userId, error } = await resolveAuthenticatedClient(req);
+  const { db, userId, userEmail, error } = await resolveAuthenticatedClient(req);
   if (!db || !userId) {
     return NextResponse.json(
       { ok: false, error: error || "Unauthorized" },
       { status: 401 }
     );
+  }
+
+  const normalizedEmail = userEmail?.trim().toLowerCase() || "";
+  if (normalizedEmail) {
+    const { data: memberRows } = await db
+      .from("cell_members")
+      .select("role,status")
+      .eq("status", "active")
+      .or(`member_user_id.eq.${userId},member_email.ilike.${normalizedEmail}`)
+      .limit(1);
+    if (memberRows && memberRows.length > 0) {
+      return NextResponse.json(
+        { ok: false, error: "Members cannot create workspaces." },
+        { status: 403 }
+      );
+    }
   }
 
   const body = await req.json().catch(() => ({}));
@@ -403,7 +492,8 @@ export async function POST(req: NextRequest) {
 // Updates a Living Cell's Offer Nucleus, Zoe Config, Status, Name, or Wallet
 // ----------------------------------------------------------------------------
 export async function PATCH(req: NextRequest) {
-  const { db, userId, error } = await resolveAuthenticatedClient(req);
+  const { db, userId, userEmail, error } =
+    await resolveAuthenticatedClient(req);
   if (!db || !userId) {
     return NextResponse.json(
       { ok: false, error: error || "Unauthorized" },
@@ -418,6 +508,27 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json(
       { ok: false, error: "workspaceId is required." },
       { status: 400 }
+    );
+  }
+
+  const access = await resolveCellAccess(
+    userId,
+    userEmail,
+    workspaceId
+  );
+  if (!access.authorized) {
+    return NextResponse.json(
+      { ok: false, error: "You cannot access this workspace." },
+      { status: 403 }
+    );
+  }
+  if (
+    access.role === "client_viewer" &&
+    (body.nucleus || body.zoe_config || body.name || body.industry || body.status)
+  ) {
+    return NextResponse.json(
+      { ok: false, error: "Client viewers cannot edit this workspace." },
+      { status: 403 }
     );
   }
 
@@ -539,7 +650,8 @@ export async function PATCH(req: NextRequest) {
 // Deletes a non-house Agency Client Cell (House Cell is protected)
 // ----------------------------------------------------------------------------
 export async function DELETE(req: NextRequest) {
-  const { db, userId, error } = await resolveAuthenticatedClient(req);
+  const { db, userId, userEmail, error } =
+    await resolveAuthenticatedClient(req);
   if (!db || !userId) {
     return NextResponse.json(
       { ok: false, error: error || "Unauthorized" },
@@ -556,6 +668,18 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json(
       { ok: false, error: "workspaceId query param is required." },
       { status: 400 }
+    );
+  }
+
+  const access = await resolveCellAccess(
+    userId,
+    userEmail,
+    workspaceId
+  );
+  if (access.role !== "owner") {
+    return NextResponse.json(
+      { ok: false, error: "Only workspace owners can delete cells." },
+      { status: 403 }
     );
   }
 

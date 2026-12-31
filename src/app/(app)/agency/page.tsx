@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Building2,
@@ -22,6 +22,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
+import { getBrowserSupabase } from "@/lib/supabase";
 
 export default function AgencyPage() {
   const router = useRouter();
@@ -35,6 +36,8 @@ export default function AgencyPage() {
     cloneClientCell,
     updateClientCell,
     deleteClientCell,
+    showToast,
+    viewerRole,
   } = useVoicel();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -68,6 +71,104 @@ export default function AgencyPage() {
   const [syncBusinessName, setSyncBusinessName] = useState(true);
   const [deleteCellId, setDeleteCellId] = useState<string | null>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [whiteLabelOpen, setWhiteLabelOpen] = useState(true);
+  const [whiteLabelSlug, setWhiteLabelSlug] = useState("");
+  const [whiteLabelName, setWhiteLabelName] = useState("");
+  const [whiteLabelLogo, setWhiteLabelLogo] = useState("");
+  const [whiteLabelAccent, setWhiteLabelAccent] = useState("#2DD4BF");
+  const [whiteLabelSupportEmail, setWhiteLabelSupportEmail] = useState("");
+  const [whiteLabelWalletTopup, setWhiteLabelWalletTopup] =
+    useState(false);
+  const [savingWhiteLabel, setSavingWhiteLabel] = useState(false);
+  const [memberModalCellId, setMemberModalCellId] = useState<string | null>(null);
+  const [memberRole, setMemberRole] =
+    useState<"client_viewer" | "agency_team">("client_viewer");
+  const [memberName, setMemberName] = useState("");
+  const [memberEmail, setMemberEmail] = useState("");
+  const [memberPassword, setMemberPassword] = useState("");
+  const [memberAllowOutbound, setMemberAllowOutbound] = useState(false);
+  const [memberAllowWalletTopup, setMemberAllowWalletTopup] =
+    useState(false);
+  const [memberInviteUrl, setMemberInviteUrl] = useState("");
+  const [memberCredentials, setMemberCredentials] = useState("");
+  const [cellMembers, setCellMembers] = useState<
+    Array<{
+      id: string;
+      member_name?: string | null;
+      member_email: string;
+      role: "agency_team" | "client_viewer";
+      status: "invited" | "active" | "revoked";
+      permissions?: Record<string, unknown>;
+    }>
+  >([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const sb = getBrowserSupabase();
+        const session = sb ? await sb.auth.getSession() : null;
+        const token = session?.data.session?.access_token;
+        if (!token || cancelled) return;
+        try {
+          const response = await fetch("/api/white-label/config", {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+          });
+          const data = (await response.json().catch(() => ({}))) as {
+            config?: {
+              slug?: string;
+              brand_name?: string;
+              logo_url?: string | null;
+              accent_hex?: string;
+              support_email?: string | null;
+              allow_client_wallet_topup?: boolean;
+            } | null;
+          };
+          if (cancelled || !data.config) return;
+          setWhiteLabelSlug(data.config.slug || "");
+          setWhiteLabelName(data.config.brand_name || "");
+          setWhiteLabelLogo(data.config.logo_url || "");
+          setWhiteLabelAccent(data.config.accent_hex || "#2DD4BF");
+          setWhiteLabelSupportEmail(data.config.support_email || "");
+          setWhiteLabelWalletTopup(
+            Boolean(data.config.allow_client_wallet_topup)
+          );
+        } catch {
+          // Optional setup remains usable even if migration is not installed.
+        }
+      })();
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!memberModalCellId) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const sb = getBrowserSupabase();
+        const session = sb ? await sb.auth.getSession() : null;
+        const token = session?.data.session?.access_token;
+        if (!token || cancelled) return;
+        const response = await fetch(
+          `/api/white-label/members?workspaceId=${encodeURIComponent(memberModalCellId)}`,
+          { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }
+        );
+        const data = (await response.json().catch(() => ({}))) as {
+          members?: typeof cellMembers;
+        };
+        if (!cancelled) setCellMembers(data.members || []);
+      })();
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [memberModalCellId]);
 
   const agencyStats = useMemo(() => {
     const clients = clientCells.filter((c) => c.type === "client");
@@ -149,6 +250,154 @@ export default function AgencyPage() {
     router.push("/dashboard");
   };
 
+  const handleSaveWhiteLabel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingWhiteLabel(true);
+    try {
+      const sb = getBrowserSupabase();
+      const session = sb ? await sb.auth.getSession() : null;
+      const token = session?.data.session?.access_token;
+      if (!token) {
+        showToast("Sign in to save your white-label portal");
+        return;
+      }
+      const response = await fetch("/api/white-label/config", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          slug: whiteLabelSlug,
+          brandName: whiteLabelName,
+          logoUrl: whiteLabelLogo,
+          accentHex: whiteLabelAccent,
+          supportEmail: whiteLabelSupportEmail,
+          allowClientWalletTopup: whiteLabelWalletTopup,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        config?: { slug?: string };
+      };
+      if (!response.ok || !data.ok) {
+        showToast(data.error || "Unable to save white-label settings");
+        return;
+      }
+      if (data.config?.slug) setWhiteLabelSlug(data.config.slug);
+      showToast("White-label portal saved");
+    } finally {
+      setSavingWhiteLabel(false);
+    }
+  };
+
+  const portalLoginUrl = whiteLabelSlug
+    ? `https://${whiteLabelSlug}.voicel.xyz/login`
+    : "";
+
+  const handleCopyPortalUrl = async () => {
+    if (!portalLoginUrl) return;
+    try {
+      await navigator.clipboard.writeText(portalLoginUrl);
+      showToast("Portal login URL copied");
+    } catch {
+      showToast(portalLoginUrl);
+    }
+  };
+
+  const handleProvisionMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!memberModalCellId) return;
+    const sb = getBrowserSupabase();
+    const session = sb ? await sb.auth.getSession() : null;
+    const token = session?.data.session?.access_token;
+    if (!token) {
+      showToast("Sign in to provision members");
+      return;
+    }
+    const response = await fetch("/api/white-label/members", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        workspaceId: memberModalCellId,
+        memberName,
+        memberEmail,
+        role: memberRole,
+        tempPassword: memberPassword || undefined,
+        permissions: {
+          allowOutbound:
+            memberRole === "agency_team" || memberAllowOutbound,
+          allowWalletTopup: memberAllowWalletTopup,
+        },
+      }),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      member?: (typeof cellMembers)[number];
+      inviteUrl?: string | null;
+      credentialsPassword?: string | null;
+    };
+    if (!response.ok || !data.ok) {
+      showToast(data.error || "Unable to provision member");
+      return;
+    }
+    setMemberInviteUrl(data.inviteUrl || "");
+    const portalUrl =
+      data.inviteUrl ||
+      (whiteLabelSlug
+        ? `https://${whiteLabelSlug}.voicel.xyz/login`
+        : "https://voicel.xyz/login");
+    const password = data.credentialsPassword || memberPassword;
+    setMemberCredentials(
+      [
+        `Portal: ${portalUrl}`,
+        `Email: ${memberEmail}`,
+        password ? `Temporary Password: ${password}` : "Invite: Tap the link above",
+      ].join("\n")
+    );
+    if (data.member) {
+      setCellMembers((members) => [
+        data.member!,
+        ...members.filter((member) => member.id !== data.member!.id),
+      ]);
+    }
+    showToast(
+      data.inviteUrl
+        ? "Magic invite link created"
+        : "Member login created"
+    );
+  };
+
+  const handleCopyMemberCredentials = async () => {
+    if (!memberCredentials) return;
+    try {
+      await navigator.clipboard.writeText(memberCredentials);
+      showToast("Member credentials copied");
+    } catch {
+      showToast(memberCredentials);
+    }
+  };
+
+  const handleRevokeMember = async (memberId: string) => {
+    const sb = getBrowserSupabase();
+    const session = sb ? await sb.auth.getSession() : null;
+    const token = session?.data.session?.access_token;
+    if (!token) return;
+    await fetch(`/api/white-label/members?memberId=${encodeURIComponent(memberId)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    setCellMembers((members) =>
+      members.filter((member) => member.id !== memberId)
+    );
+  };
+
+
   const openEditCell = (cellId: string) => {
     const cell = clientCells.find((item) => item.id === cellId);
     if (!cell) return;
@@ -186,6 +435,14 @@ export default function AgencyPage() {
     setDeleteCellId(null);
     setDeleteConfirmation("");
   };
+
+  if (viewerRole !== "owner") {
+    return (
+      <div className="rounded-2xl border border-white/10 bg-[#11151A] p-6 text-sm text-slate-300">
+        Agency white-label administration is restricted to workspace owners.
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -231,6 +488,134 @@ export default function AgencyPage() {
             <span>Spin Up Client Cell</span>
           </button>
         </div>
+      </div>
+
+      <div className="bg-[#11151A] border border-white/8 rounded-2xl overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setWhiteLabelOpen((open) => !open)}
+          className="w-full flex items-center justify-between gap-3 px-5 py-4 text-left cursor-pointer"
+        >
+          <div>
+            <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#2DD4BF]">
+              White-Label Portal
+            </span>
+            <p className="text-sm font-bold text-white mt-0.5">
+              {whiteLabelSlug
+                ? `${whiteLabelSlug}.voicel.xyz`
+                : "Configure your agency subdomain"}
+            </p>
+          </div>
+          <span className="text-xs text-slate-400">
+            {whiteLabelOpen ? "Collapse" : "Expand"}
+          </span>
+        </button>
+
+        {whiteLabelOpen && (
+          <form
+            onSubmit={handleSaveWhiteLabel}
+            className="border-t border-white/8 p-5 grid grid-cols-1 md:grid-cols-2 gap-3"
+          >
+            <label className="text-xs text-slate-400">
+              Subdomain Slug
+              <input
+                value={whiteLabelSlug}
+                onChange={(e) =>
+                  setWhiteLabelSlug(
+                    e.target.value
+                      .toLowerCase()
+                      .replace(/[^a-z0-9-]/g, "")
+                      .replace(/-+/g, "-")
+                  )
+                }
+                placeholder="thrivefuel"
+                className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+              />
+              {whiteLabelSlug && (
+                <span className="mt-1 block font-mono text-[10px] text-slate-500">
+                  {whiteLabelSlug}.voicel.xyz
+                </span>
+              )}
+            </label>
+            <label className="text-xs text-slate-400">
+              Agency Display Name
+              <input
+                value={whiteLabelName}
+                onChange={(e) => setWhiteLabelName(e.target.value)}
+                placeholder="ThriveFuel Agency"
+                className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+              />
+            </label>
+            <label className="text-xs text-slate-400">
+              Logo URL
+              <input
+                value={whiteLabelLogo}
+                onChange={(e) => setWhiteLabelLogo(e.target.value)}
+                placeholder="https://cdn.example.com/logo.png"
+                className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+              />
+            </label>
+            <label className="text-xs text-slate-400">
+              Accent Hex
+              <input
+                value={whiteLabelAccent}
+                onChange={(e) => setWhiteLabelAccent(e.target.value)}
+                placeholder="#2DD4BF"
+                className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 font-mono text-white outline-none focus:border-[#2DD4BF]"
+              />
+            </label>
+            <label className="text-xs text-slate-400">
+              Support Email
+              <input
+                type="email"
+                value={whiteLabelSupportEmail}
+                onChange={(e) => setWhiteLabelSupportEmail(e.target.value)}
+                placeholder="support@agency.com"
+                className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white outline-none focus:border-[#2DD4BF]"
+              />
+            </label>
+            <label className="flex items-center gap-2 text-xs text-slate-300 md:self-end rounded-xl border border-white/8 bg-[#0B0D10] px-3 py-2">
+              <input
+                type="checkbox"
+                checked={whiteLabelWalletTopup}
+                onChange={(e) =>
+                  setWhiteLabelWalletTopup(e.target.checked)
+                }
+                className="accent-[#2DD4BF]"
+              />
+              Allow Client Wallet Top-Up
+            </label>
+            <div className="md:col-span-2 flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={!portalLoginUrl}
+                onClick={() => void handleCopyPortalUrl()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#0B0D10] px-3 py-2 text-xs font-semibold text-slate-200 disabled:opacity-40 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Copy Portal Login URL
+              </button>
+              <a
+                href={whiteLabelSlug ? `/?wl=${encodeURIComponent(whiteLabelSlug)}` : "#"}
+                target={whiteLabelSlug ? "_blank" : undefined}
+                rel="noopener noreferrer"
+                onClick={(event) => {
+                  if (!whiteLabelSlug) event.preventDefault();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#0B0D10] px-3 py-2 text-xs font-semibold text-slate-200"
+              >
+                Preview Locally (?wl=...)
+              </a>
+              <button
+                type="submit"
+                disabled={savingWhiteLabel}
+                className="rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-50 px-4 py-2 text-xs font-extrabold text-[#0B0D10] cursor-pointer"
+              >
+                {savingWhiteLabel ? "Saving..." : "Save White-Label"}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {/* AGENCY PORTFOLIO KPI STRIP */}
@@ -377,6 +762,26 @@ export default function AgencyPage() {
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {cell.type !== "house" && viewerRole === "owner" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMemberModalCellId(cell.id);
+                          setMemberName("");
+                          setMemberEmail("");
+                          setMemberPassword("");
+                          setMemberRole("client_viewer");
+                          setMemberAllowOutbound(false);
+                          setMemberAllowWalletTopup(false);
+                          setMemberInviteUrl("");
+                          setMemberCredentials("");
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B0D10] hover:bg-[#2DD4BF]/10 border border-white/10 text-[11px] font-semibold text-slate-300 hover:text-[#2DD4BF] cursor-pointer"
+                      >
+                        <Users className="w-3 h-3" />
+                        <span>Logins &amp; Client View</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openEditCell(cell.id)}
@@ -627,6 +1032,108 @@ export default function AgencyPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* CELL MEMBER PROVISIONING + ACTIVE MEMBERS */}
+      {memberModalCellId && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#11151A] border border-white/10 rounded-2xl w-full max-w-2xl p-6 shadow-2xl space-y-5 text-xs">
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="font-mono text-[10px] uppercase tracking-wider text-[#2DD4BF]">
+                  Logins &amp; Client View
+                </span>
+                <h3 className="text-base font-bold text-white mt-0.5">
+                  {clientCells.find((cell) => cell.id === memberModalCellId)?.name}
+                </h3>
+              </div>
+              <button type="button" onClick={() => setMemberModalCellId(null)} className="text-slate-400 hover:text-white cursor-pointer">
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleProvisionMember} className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <label className="text-slate-400">
+                Login Type
+                <select
+                  value={memberRole}
+                  onChange={(e) =>
+                    setMemberRole(
+                      e.target.value as "client_viewer" | "agency_team"
+                    )
+                  }
+                  className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white"
+                >
+                  <option value="client_viewer">Client-View Portal</option>
+                  <option value="agency_team">Team Rep</option>
+                </select>
+              </label>
+              <label className="text-slate-400">
+                Name
+                <input value={memberName} onChange={(e) => setMemberName(e.target.value)} required className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white" />
+              </label>
+              <label className="text-slate-400">
+                Email
+                <input type="email" value={memberEmail} onChange={(e) => setMemberEmail(e.target.value)} required className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white" />
+              </label>
+              <label className="text-slate-400">
+                Optional Instant Password
+                <input type="text" value={memberPassword} onChange={(e) => setMemberPassword(e.target.value)} placeholder="Leave blank to generate invite link" className="mt-1 w-full bg-[#0B0D10] border border-white/10 rounded-xl px-3 py-2 text-white" />
+              </label>
+              <label className="flex items-center gap-2 rounded-xl border border-white/8 bg-[#0B0D10] px-3 py-2 text-slate-300">
+                <input type="checkbox" checked={memberAllowOutbound} onChange={(e) => setMemberAllowOutbound(e.target.checked)} disabled={memberRole === "agency_team"} className="accent-[#2DD4BF]" />
+                Allow Outbound / Dialer
+              </label>
+              <label className="flex items-center gap-2 rounded-xl border border-white/8 bg-[#0B0D10] px-3 py-2 text-slate-300">
+                <input type="checkbox" checked={memberAllowWalletTopup} onChange={(e) => setMemberAllowWalletTopup(e.target.checked)} className="accent-[#2DD4BF]" />
+                Allow Wallet Top-Up
+              </label>
+              <div className="md:col-span-2 flex justify-end gap-2">
+                {memberCredentials && (
+                  <button type="button" onClick={() => void handleCopyMemberCredentials()} className="rounded-xl border border-[#2DD4BF]/35 bg-[#2DD4BF]/10 px-4 py-2 font-extrabold text-[#2DD4BF] cursor-pointer">
+                    1-Click Copy Credentials
+                  </button>
+                )}
+                <button type="submit" className="rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] px-4 py-2 font-extrabold text-[#0B0D10] cursor-pointer">
+                  {memberPassword ? "Create Instant Login" : "Generate Invite Link"}
+                </button>
+              </div>
+            </form>
+
+            {memberInviteUrl && (
+              <div className="rounded-xl border border-[#2DD4BF]/25 bg-[#0B0D10] px-3 py-2 font-mono text-[10px] text-[#2DD4BF] break-all">
+                {memberInviteUrl}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                Active &amp; Invited Members
+              </span>
+              {cellMembers.length === 0 ? (
+                <div className="rounded-xl border border-white/8 bg-[#0B0D10] px-3 py-3 text-slate-500">
+                  No members assigned to this Cell.
+                </div>
+              ) : (
+                cellMembers.map((member) => (
+                  <div key={member.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#0B0D10] px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">
+                        {member.member_name || member.member_email}
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        {member.member_email} · {member.role} · {member.status}
+                      </div>
+                    </div>
+                    <button type="button" onClick={() => void handleRevokeMember(member.id)} className="rounded-lg border border-rose-500/25 px-2 py-1 text-[10px] font-bold text-rose-300 hover:bg-rose-500/10 cursor-pointer">
+                      Revoke
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
         </div>
       )}
 

@@ -6,6 +6,11 @@ const DEFAULT_SETTINGS = {
   voicelBaseUrl: "https://voicel.xyz",
   voicelToken: "",
   voicelUser: null,
+  viewerRole: "owner",
+  memberPermissions: {
+    allowOutbound: false,
+    allowWalletTopup: false,
+  },
   voicelMode: "local_bridge",
   voicelConnected: false,
   voicelWorkspaces: [
@@ -328,6 +333,12 @@ async function syncVoicelSession(overrideBaseUrl) {
       voicelConnected: Boolean(data.connected),
       voicelMode: data.mode || (token ? "cloud" : "local_bridge"),
       voicelUser: data.user || null,
+      viewerRole: data.viewerRole || "owner",
+      memberPermissions:
+        data.memberPermissions &&
+        typeof data.memberPermissions === "object"
+          ? data.memberPermissions
+          : { allowOutbound: false, allowWalletTopup: false },
       voicelWorkspaces: workspaces,
       selectedWorkspaceId: validSelected,
     };
@@ -1199,6 +1210,24 @@ async function notifyLocalVoicelTabsIfBridge(baseUrl, importPayload) {
 
 async function importLeadsToVoicel(payload) {
   const state = await chrome.storage.local.get(DEFAULT_SETTINGS);
+  if (
+    state.viewerRole === "client_viewer"
+  ) {
+    return {
+      ok: false,
+      error: "Client View users cannot import scraped leads.",
+    };
+  }
+  if (
+    state.viewerRole === "agency_team" &&
+    state.memberPermissions &&
+    state.memberPermissions.allowOutbound !== true
+  ) {
+    return {
+      ok: false,
+      error: "Outbound scraping is not enabled for this team member.",
+    };
+  }
   const baseUrl = (state.voicelBaseUrl || "https://voicel.xyz")
     .trim()
     .replace(/\/$/, "");

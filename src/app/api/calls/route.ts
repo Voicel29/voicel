@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { resolveCellAccess } from "@/lib/cellAccess";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,7 @@ function getSupabaseEnv() {
 async function resolveAuthenticatedClient(req: NextRequest): Promise<{
   db: SupabaseClient | null;
   userId: string | null;
+  userEmail: string | null;
   error?: string;
 }> {
   const { url, anonKey, serviceKey } = getSupabaseEnv();
@@ -23,6 +25,7 @@ async function resolveAuthenticatedClient(req: NextRequest): Promise<{
     return {
       db: null,
       userId: null,
+      userEmail: null,
       error: "Supabase environment variables are not configured.",
     };
   }
@@ -33,7 +36,12 @@ async function resolveAuthenticatedClient(req: NextRequest): Promise<{
     : "";
 
   if (!token) {
-    return { db: null, userId: null, error: "Missing Bearer token." };
+    return {
+      db: null,
+      userId: null,
+      userEmail: null,
+      error: "Missing Bearer token.",
+    };
   }
 
   const verifyClient = createClient(url, serviceKey || anonKey, {
@@ -49,6 +57,7 @@ async function resolveAuthenticatedClient(req: NextRequest): Promise<{
     return {
       db: null,
       userId: null,
+      userEmail: null,
       error: authError?.message || "Invalid or expired session.",
     };
   }
@@ -60,7 +69,7 @@ async function resolveAuthenticatedClient(req: NextRequest): Promise<{
         global: { headers: { Authorization: `Bearer ${token}` } },
       });
 
-  return { db, userId: user.id };
+  return { db, userId: user.id, userEmail: user.email ?? null };
 }
 
 function isUuid(value: string | null | undefined): value is string {
@@ -70,21 +79,6 @@ function isUuid(value: string | null | undefined): value is string {
         value
       )
   );
-}
-
-async function verifyWorkspaceOwnership(
-  db: SupabaseClient,
-  workspaceId: string,
-  userId: string
-): Promise<boolean> {
-  if (!isUuid(workspaceId)) return false;
-  const { data } = await db
-    .from("living_cells")
-    .select("id")
-    .eq("id", workspaceId)
-    .eq("owner_id", userId)
-    .maybeSingle();
-  return Boolean(data?.id);
 }
 
 function normalizeRecordingSource(
@@ -134,7 +128,8 @@ function mapDbRowToCallRecord(row: Record<string, unknown>) {
 // Hydrates Twilio, Vapi, & Personal Phone call logs + recordings across Cells
 // ----------------------------------------------------------------------------
 export async function GET(req: NextRequest) {
-  const { db, userId, error } = await resolveAuthenticatedClient(req);
+  const { db, userId, userEmail, error } =
+    await resolveAuthenticatedClient(req);
   if (!db || !userId) {
     return NextResponse.json(
       { ok: false, unauthenticated: true, error: error || "Unauthorized" },
@@ -143,16 +138,63 @@ export async function GET(req: NextRequest) {
   }
 
   const workspaceId = req.nextUrl.searchParams.get("workspaceId") || "";
+  let effectiveOwnerId = userId;
+  if (workspaceId && isUuid(workspaceId)) {
+    const access = await resolveCellAccess(userId, userEmail, workspaceId);
+    if (!access.authorized) {
+      return NextResponse.json(
+        { ok: false, error: "You cannot access this workspace." },
+        { status: 403 }
+      );
+    }
+    if (
+      access.role === "client_viewer" &&
+      !access.permissions.allowOutbound
+    ) {
+      return NextResponse.json(
+        { ok: false, error: "Outbound calling is not enabled for this member." },
+        { status: 403 }
+      );
+    }
+    effectiveOwnerId = access.effectiveOwnerId;
+  }
+  let memberWorkspaceIds: string[] = [];
+  let memberOwnerIds: string[] = [];
+  if (!workspaceId && userEmail) {
+    const { data: ownedCells } = await db
+      .from("living_cells")
+      .select("id")
+      .eq("owner_id", userId)
+      .limit(1);
+    if (!ownedCells || ownedCells.length === 0) {
+      const normalizedEmail = userEmail.trim().toLowerCase();
+      const { data: memberships } = await db
+        .from("cell_members")
+        .select("agency_owner_id, workspace_id")
+        .eq("status", "active")
+        .or(`member_user_id.eq.${userId},member_email.ilike.${normalizedEmail}`);
+      memberWorkspaceIds = (memberships || [])
+        .map((row) => String(row.workspace_id || "").trim())
+        .filter(Boolean);
+      memberOwnerIds = (memberships || [])
+        .map((row) => String(row.agency_owner_id || "").trim())
+        .filter(Boolean);
+    }
+  }
 
   let query = db
     .from("cell_call_logs")
     .select("*")
-    .eq("owner_id", userId)
+    .eq("owner_id", effectiveOwnerId)
     .order("created_at", { ascending: false })
     .limit(1000);
 
   if (workspaceId && isUuid(workspaceId)) {
     query = query.eq("workspace_id", workspaceId);
+  } else if (memberWorkspaceIds.length > 0 && memberOwnerIds.length > 0) {
+    query = query
+      .in("workspace_id", memberWorkspaceIds)
+      .in("owner_id", memberOwnerIds);
   }
 
   const { data, error: rowsErr } = await query;
@@ -176,7 +218,8 @@ export async function GET(req: NextRequest) {
 // Persists Twilio, Vapi, or My Phone ($0) call disposition + audio recording
 // ----------------------------------------------------------------------------
 export async function POST(req: NextRequest) {
-  const { db, userId, error } = await resolveAuthenticatedClient(req);
+  const { db, userId, userEmail, error } =
+    await resolveAuthenticatedClient(req);
   if (!db || !userId) {
     return NextResponse.json(
       { ok: false, error: error || "Unauthorized" },
@@ -190,10 +233,11 @@ export async function POST(req: NextRequest) {
     call.workspaceId || body.workspaceId || ""
   ).trim();
 
-  if (!(await verifyWorkspaceOwnership(db, workspaceId, userId))) {
+  const access = await resolveCellAccess(userId, userEmail, workspaceId);
+  if (!access.authorized) {
     return NextResponse.json(
-      { ok: false, error: "Valid workspaceId owned by user is required." },
-      { status: 400 }
+      { ok: false, error: "Valid accessible workspace is required." },
+      { status: 403 }
     );
   }
 
@@ -205,7 +249,7 @@ export async function POST(req: NextRequest) {
   const insertPayload = {
     workspace_id: workspaceId,
     prospect_id: validProspectId,
-    owner_id: userId,
+    owner_id: access.effectiveOwnerId,
     twilio_call_sid: call.twilioCallSid ? String(call.twilioCallSid) : null,
     lead_name: String(call.prospectName || "(direct dial)"),
     company: String(call.company || "Outbound Call"),

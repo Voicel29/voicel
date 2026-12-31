@@ -45,7 +45,8 @@
         "https://www.facebook.com/*",
         "https://web.facebook.com/*",
         "https://voicel.xyz/*",
-        "https://www.voicel.xyz/*"
+        "https://www.voicel.xyz/*",
+        "https://*.voicel.xyz/*"
       ],
       "js": [
         "content.js"

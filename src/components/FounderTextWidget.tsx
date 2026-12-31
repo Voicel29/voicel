@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { X, QrCode, Copy, Check, Smartphone } from "lucide-react";
+import { useWhiteLabel } from "@/context/WhiteLabelContext";
 
 const FOUNDER_PHONE_E164 = "+17028612056";
 const FOUNDER_PHONE_DISPLAY = "(702) 861-2056";
@@ -14,6 +15,7 @@ const AVATAR_CANDIDATES = [
 ];
 
 export default function FounderTextWidget() {
+  const { isWhiteLabeled } = useWhiteLabel();
   const [open, setOpen] = useState(false);
   const [visitorName, setVisitorName] = useState("");
   const [visitorPhone, setVisitorPhone] = useState("");
@@ -64,6 +66,7 @@ export default function FounderTextWidget() {
   };
 
   const showPhoto = avatarIdx < AVATAR_CANDIDATES.length;
+  if (isWhiteLabeled) return null;
 
   return (
     <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-3">

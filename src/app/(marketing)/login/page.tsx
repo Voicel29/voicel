@@ -18,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { getBrowserSupabase } from "@/lib/supabase";
+import { useWhiteLabel } from "@/context/WhiteLabelContext";
 
 const CELL_CHECKLIST = [
   "Offer Nucleus — 1 offer brain feeds all 6 channels & voice",
@@ -29,6 +30,10 @@ const CELL_CHECKLIST = [
 
 export default function LoginPage() {
   const router = useRouter();
+  const { brand, isWhiteLabeled } = useWhiteLabel();
+  const accent = isWhiteLabeled && brand ? brand.accentHex : "#2DD4BF";
+  const brandName =
+    isWhiteLabeled && brand ? brand.brandName : "Voicel";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -72,15 +77,25 @@ export default function LoginPage() {
         <div className="flex flex-col justify-between gap-8 border-b border-white/8 bg-[#0E1217] p-8 sm:p-10 lg:col-span-6 lg:border-b-0 lg:border-r">
           <div className="space-y-5">
             <div className="inline-flex items-center gap-2 rounded-md border border-white/15 bg-[#11151A] px-3 py-1">
-              <span className="h-2 w-2 rounded-xs bg-[#2DD4BF]" />
+              {isWhiteLabeled && brand?.logoUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={brand.logoUrl} alt={brandName} className="h-5 w-5 rounded object-contain" />
+              ) : (
+                <span
+                  className="h-6 w-6 rounded-md flex items-center justify-center text-[10px] font-black text-[#0B0D10]"
+                  style={{ backgroundColor: accent }}
+                >
+                  {brandName.slice(0, 1).toUpperCase()}
+                </span>
+              )}
               <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-white">
-                [ AUTH ] {"//"} LIVING CELL WORKSPACE
+                [ AUTH ] {"//"} {brandName} WORKSPACE
               </span>
             </div>
 
             <h1 className="font-mono text-3xl font-bold tracking-tighter text-white sm:text-4xl">
               Step back inside{" "}
-              <span className="text-[#2DD4BF]">your active Cell.</span>
+              <span style={{ color: accent }}>your active Cell.</span>
             </h1>
 
             <p className="text-sm leading-relaxed text-slate-400">
@@ -126,17 +141,19 @@ export default function LoginPage() {
               Workspace Sign In
             </p>
             <h2 className="font-mono text-2xl font-bold tracking-tight text-white">
-              Log in to Voicel
+              Log in to {brandName}
             </h2>
-            <p className="text-xs text-slate-400">
-              Don&apos;t have a Cell yet?{" "}
-              <Link
-                href="/signup"
-                className="font-semibold text-[#2DD4BF] hover:underline"
-              >
-                Create your workspace →
-              </Link>
-            </p>
+            {!isWhiteLabeled && (
+              <p className="text-xs text-slate-400">
+                Don&apos;t have a Cell yet?{" "}
+                <Link
+                  href="/signup"
+                  className="font-semibold text-[#2DD4BF] hover:underline"
+                >
+                  Create your workspace →
+                </Link>
+              </p>
+            )}
           </div>
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4 text-xs">
@@ -198,7 +215,8 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#2DD4BF] hover:bg-[#26bba8] disabled:opacity-50 py-3 text-xs font-extrabold text-[#0B0D10] transition-colors cursor-pointer shadow-xs"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl disabled:opacity-50 py-3 text-xs font-extrabold text-[#0B0D10] transition-colors cursor-pointer shadow-xs"
+              style={{ backgroundColor: accent }}
             >
               <span>
                 {submitting ? "Signing in..." : "Enter Workspace Cell"}
@@ -207,15 +225,15 @@ export default function LoginPage() {
             </button>
           </form>
 
-          <div className="my-5 flex items-center gap-3">
+          {!isWhiteLabeled && <div className="my-5 flex items-center gap-3">
             <div className="h-px flex-1 bg-white/8" />
             <span className="font-mono text-[10px] uppercase tracking-widest text-slate-500">
               or instant sandbox
             </span>
             <div className="h-px flex-1 bg-white/8" />
-          </div>
+          </div>}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {!isWhiteLabeled && <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => router.push("/dashboard")}
@@ -233,7 +251,7 @@ export default function LoginPage() {
               <Building2 className="h-3.5 w-3.5 text-[#2DD4BF]" />
               <span>Agency Cells Demo</span>
             </button>
-          </div>
+          </div>}
 
           <div className="mt-5 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
             <ShieldCheck className="h-3.5 w-3.5 text-[#2DD4BF]" />

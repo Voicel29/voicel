@@ -15,7 +15,7 @@
   const HOST = window.location.hostname.toLowerCase();
   const IS_VOICEL_APP =
     HOST === "voicel.xyz" ||
-    HOST === "www.voicel.xyz" ||
+    HOST.endsWith(".voicel.xyz") ||
     (HOST === "localhost" && window.location.port === "3000");
 
   // ============================================================================

@@ -24,6 +24,7 @@ import AttributionTracker, {
   readStoredAttribution,
   type SignupChannelKey,
 } from "@/components/AttributionTracker";
+import { useWhiteLabel } from "@/context/WhiteLabelContext";
 
 type PlanTierId = "growth" | "scale" | "agency";
 type BillingCycle = "monthly" | "annual";
@@ -100,10 +101,14 @@ const ATTRIBUTION_PILLS: {
 function SignupFormContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { brand, isWhiteLabeled } = useWhiteLabel();
+  const accent = isWhiteLabeled && brand ? brand.accentHex : "#2DD4BF";
+  const brandName = isWhiteLabeled && brand ? brand.brandName : "Voicel";
 
   const qPlan = (searchParams.get("plan") || "").toLowerCase().trim();
   const qBilling = (searchParams.get("billing") || "").toLowerCase().trim();
   const qEmail = searchParams.get("email") || "";
+  const qInvite = searchParams.get("invite") || "";
 
   const [selectedPlan, setSelectedPlan] = useState<PlanTierId>(() =>
     qPlan === "growth" || qPlan === "scale" || qPlan === "agency"
@@ -269,6 +274,16 @@ function SignupFormContent() {
       const sessionToken = data?.session?.access_token || null;
 
       if (sessionToken) {
+        if (qInvite) {
+          await fetch("/api/white-label/members", {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${sessionToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ inviteToken: qInvite }),
+          }).catch(() => null);
+        }
         await fetch("/api/workspaces", {
           headers: { Authorization: `Bearer ${sessionToken}` },
         }).catch(() => null);
@@ -305,7 +320,9 @@ function SignupFormContent() {
             <div>
               <h1 className="font-mono text-3xl font-bold tracking-tighter text-white sm:text-4xl">
                 Spin up your{" "}
-                <span className="text-[#2DD4BF]">Voicel Cell OS.</span>
+                <span style={{ color: accent }}>
+                  {brandName} Cell OS.
+                </span>
               </h1>
               <p className="mt-3 text-sm leading-relaxed text-slate-400">
                 One Offer Nucleus powers your 6-Channel AI Blitz Cooker,

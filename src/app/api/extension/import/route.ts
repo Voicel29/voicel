@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { escapeTelegramHtml, notifyUserTelegram } from "@/lib/telegram";
+import { resolveCellAccess } from "@/lib/cellAccess";
 
 export const dynamic = "force-dynamic";
 
 const PAGE_SIZE = 1000;
+const MAX_PAGINATED_ROWS = 50_000;
 
 export interface IncomingSocials {
   instagram?: string;
@@ -474,10 +476,25 @@ function socialDedupKey(socials: Required<IncomingSocials>): string {
 async function resolveWorkspaceId(
   client: SupabaseClient,
   userId: string,
-  requestedWorkspaceId: string
+  requestedWorkspaceId: string,
+  userEmail = ""
 ): Promise<string> {
   const target = (requestedWorkspaceId || "house").trim() || "house";
   if (target !== "house") return target;
+
+  const normalizedEmail = userEmail.toLowerCase();
+  if (normalizedEmail) {
+    const { data: memberships } = await client
+      .from("cell_members")
+      .select("workspace_id")
+      .eq("status", "active")
+      .or(`member_user_id.eq.${userId},member_email.ilike.${normalizedEmail}`)
+      .limit(1);
+    const firstMembership = memberships?.[0];
+    if (firstMembership?.workspace_id) {
+      return String(firstMembership.workspace_id);
+    }
+  }
 
   const tables = ["living_cells", "cell_workspaces", "workspaces"];
   for (const table of tables) {
@@ -736,9 +753,44 @@ export async function POST(req: NextRequest) {
         ? await resolveWorkspaceId(
             dbClient,
             userId,
-            body.workspaceId || "house"
+            body.workspaceId || "house",
+            userEmail
           )
         : (body.workspaceId || "house").trim() || "house";
+
+    let effectiveOwnerId = userId;
+    if (dbClient && userId) {
+      const access = await resolveCellAccess(
+        userId,
+        userEmail,
+        workspaceId
+      );
+      if (!access.authorized) {
+        return NextResponse.json(
+          { ok: false, error: "You cannot scrape into this workspace." },
+          { status: 403, headers: buildCorsHeaders(req) }
+        );
+      }
+      if (access.role === "client_viewer") {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "Client View users cannot import scraped leads.",
+          },
+          { status: 403, headers: buildCorsHeaders(req) }
+        );
+      }
+      if (access.role === "agency_team" && !access.permissions.allowOutbound) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "Outbound scraping is not enabled for this team member.",
+          },
+          { status: 403, headers: buildCorsHeaders(req) }
+        );
+      }
+      effectiveOwnerId = access.effectiveOwnerId;
+    }
 
     const nowIso = new Date().toISOString();
     const seenPhones = new Set<string>();
@@ -979,11 +1031,12 @@ export async function POST(req: NextRequest) {
     const existingRows: DbRow[] = [];
     let existingOffset = 0;
 
-    while (true) {
+    while (existingRows.length < MAX_PAGINATED_ROWS) {
       const pageRes = await dbClient
         .from(targetTable)
         .select(selectClause)
         .eq("workspace_id", workspaceId)
+        .order("created_at", { ascending: false })
         .order("id", { ascending: true })
         .range(existingOffset, existingOffset + PAGE_SIZE - 1);
 
@@ -1091,8 +1144,8 @@ export async function POST(req: NextRequest) {
 
       const dbRow: DbRow = {
         id: lead.id,
-        user_id: userId,
-        owner_id: userId,
+        user_id: effectiveOwnerId,
+        owner_id: effectiveOwnerId,
         workspace_id: workspaceId,
         name: lead.name,
         company: lead.company,
