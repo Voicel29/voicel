@@ -567,7 +567,7 @@ export default function PowerDialerPage() {
     setShowSmsBox((v) => !v);
   };
 
-  const handleCreateVideoConsult = async (sendSmsMode: "twilio" | "phone" | "none") => {
+  const handleCreateVideoConsult = async (sendSmsMode: "twilio" | "phone" | "copy" | "open") => {
     if (!currentLead) return;
     if (
       viewerRole === "client_viewer" ||
@@ -613,7 +613,7 @@ export default function PowerDialerPage() {
         showToast(data.error || "Unable to create video consult");
         return;
       }
-      if (data.joinUrl) {
+      if (data.joinUrl && sendSmsMode !== "twilio" && sendSmsMode !== "phone") {
         await navigator.clipboard?.writeText(data.joinUrl).catch(() => undefined);
       }
       addProspectNote(
@@ -624,7 +624,7 @@ export default function PowerDialerPage() {
       if (sendSmsMode === "phone" && data.smsHref) {
         window.location.href = data.smsHref;
       }
-      if (data.repJoinUrl) {
+      if (sendSmsMode === "open" && data.repJoinUrl) {
         window.open(data.repJoinUrl, "_blank", "noopener,noreferrer");
       }
       showToast("Video consult link copied");
@@ -1206,15 +1206,18 @@ export default function PowerDialerPage() {
                         <span>Video Consult</span>
                       </button>
                       {videoMenuOpen && (
-                        <div className="absolute right-0 mt-2 w-56 rounded-xl border border-white/12 bg-[#11151A] p-1.5 shadow-2xl z-50">
-                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("twilio"); }} className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-[#2DD4BF]/10">
-                            Text Link via Twilio
+                        <div className="absolute right-0 mt-2 w-64 rounded-xl border border-white/10 bg-[#16181C] p-2 shadow-2xl z-50">
+                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("open"); }} className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-white hover:bg-white/5">
+                            Open Host Room
                           </button>
-                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("phone"); }} className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-[#2DD4BF]/10">
+                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("copy"); }} className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/5">
+                            Copy Customer Link
+                          </button>
+                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("twilio"); }} className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/5">
+                            Send via Twilio SMS
+                          </button>
+                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("phone"); }} className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/5">
                             Text Link via My Phone ($0)
-                          </button>
-                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("none"); }} className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-[#2DD4BF]/10">
-                            Copy Link &amp; Open Host Room
                           </button>
                         </div>
                       )}

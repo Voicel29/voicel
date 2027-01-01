@@ -1,13 +1,39 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
-import { Copy, ExternalLink, Loader2, Send, Video } from "lucide-react";
+import Daily, {
+  type DailyCall,
+  type DailyParticipant,
+  type DailyEventObjectParticipants,
+} from "@daily-co/daily-js";
+import {
+  Camera,
+  CameraOff,
+  Copy,
+  ExternalLink,
+  FlipHorizontal2,
+  Loader2,
+  LockKeyhole,
+  Mic,
+  MicOff,
+  Minus,
+  MonitorUp,
+  PhoneOff,
+  ReceiptText,
+  Send,
+  Share2,
+  UserPlus,
+  Video,
+  VideoOff,
+  X,
+} from "lucide-react";
 import { getBrowserSupabase } from "@/lib/supabase";
 
 interface PublicRoom {
   slug: string;
   prospectName: string;
+  prospectPhone: string;
   dailyRoomUrl: string;
   quoteTitle: string | null;
   quoteAmountUsd: number | null;
@@ -18,6 +44,117 @@ interface PublicRoom {
   bookingLink: string | null;
 }
 
+function initialFor(name: string) {
+  return name.trim().charAt(0).toUpperCase() || "V";
+}
+
+function VideoTile({
+  participant,
+  name,
+  local = false,
+  remoteVideo = false,
+  compact = false,
+}: {
+  participant?: DailyParticipant;
+  name: string;
+  local?: boolean;
+  remoteVideo?: boolean;
+  compact?: boolean;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const track =
+    participant?.tracks?.video?.persistentTrack ||
+    participant?.tracks?.video?.track ||
+    participant?.videoTrack ||
+    undefined;
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (track) {
+      video.srcObject = new MediaStream([track]);
+    } else {
+      video.srcObject = null;
+    }
+  }, [track]);
+
+  const muted =
+    participant?.tracks?.audio?.state === "off" ||
+    participant?.tracks?.audio?.state === "blocked";
+  const hasVideo =
+    track && participant?.tracks?.video?.state !== "off";
+
+  return (
+    <div className="relative h-full w-full overflow-hidden rounded-2xl bg-[#22252A]">
+      {hasVideo ? (
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted={local}
+          data-remote-video={remoteVideo ? "true" : undefined}
+          className={`h-full w-full ${remoteVideo ? "object-cover sm:object-contain" : "object-cover"}`}
+        />
+      ) : (
+        <div className="absolute inset-0 flex items-center justify-center">
+          <div className={`${compact ? "h-12 w-12 text-lg" : "h-20 w-20 text-2xl"} flex items-center justify-center rounded-full bg-zinc-700/80 font-semibold text-white`}>
+            {initialFor(name)}
+          </div>
+        </div>
+      )}
+      <div className="absolute bottom-2 left-2 flex items-center gap-1.5 rounded-md bg-black/60 px-2.5 py-1 text-xs text-white backdrop-blur">
+        {muted && <MicOff className="h-3.5 w-3.5 text-red-400" />}
+        <span className="max-w-32 truncate">{name}</span>
+      </div>
+    </div>
+  );
+}
+
+function RemoteAudio({ participant }: { participant: DailyParticipant }) {
+  const audioRef = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    const track =
+      participant.tracks?.audio?.persistentTrack ||
+      participant.tracks?.audio?.track ||
+      participant.audioTrack ||
+      undefined;
+    if (audioRef.current) {
+      audioRef.current.srcObject = track ? new MediaStream([track]) : null;
+    }
+  }, [participant]);
+  return <audio ref={audioRef} autoPlay playsInline />;
+}
+
+function PreviewTile({
+  stream,
+  name,
+  compact = false,
+}: {
+  stream: MediaStream | null;
+  name: string;
+  compact?: boolean;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.srcObject = stream;
+  }, [stream]);
+  const hasVideo = stream?.getVideoTracks().some((track) => track.enabled);
+  return (
+    <div className="relative h-full w-full overflow-hidden rounded-2xl bg-[#22252A]">
+      {hasVideo ? (
+        <video ref={ref} autoPlay playsInline muted className="h-full w-full object-cover" />
+      ) : (
+        <div className="absolute inset-0 flex items-center justify-center">
+          <div className={`${compact ? "h-12 w-12 text-lg" : "h-20 w-20 text-2xl"} flex items-center justify-center rounded-full bg-zinc-700/80 font-semibold`}>
+            {initialFor(name)}
+          </div>
+        </div>
+      )}
+      <div className="absolute bottom-2 left-2 rounded-md bg-black/60 px-2.5 py-1 text-xs">{name}</div>
+    </div>
+  );
+}
+
 export default function VideoRoomPage() {
   const params = useParams<{ slug: string }>();
   const searchParams = useSearchParams();
@@ -25,11 +162,26 @@ export default function VideoRoomPage() {
   const slug = String(params.slug || "");
   const [room, setRoom] = useState<PublicRoom | null>(null);
   const [loading, setLoading] = useState(true);
+  const [name, setName] = useState(isHost ? "Host" : "");
+  const [inCall, setInCall] = useState(false);
+  const [cameraEnabled, setCameraEnabled] = useState(true);
+  const [micEnabled, setMicEnabled] = useState(true);
+  const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
+  const previewRef = useRef<HTMLVideoElement>(null);
+  const callRef = useRef<DailyCall | null>(null);
+  const [participants, setParticipants] = useState<DailyParticipant[]>([]);
+  const [localParticipant, setLocalParticipant] = useState<DailyParticipant | null>(null);
+  const [viewMode, setViewMode] = useState<"speaker" | "gallery">("speaker");
+  const [elapsed, setElapsed] = useState(0);
+  const [drawer, setDrawer] = useState<"invite" | "quote" | null>(null);
+  const [quoteMinimized, setQuoteMinimized] = useState(false);
   const [quoteTitle, setQuoteTitle] = useState("");
   const [quoteAmount, setQuoteAmount] = useState("");
   const [quoteLink, setQuoteLink] = useState("");
-  const [controlsOpen, setControlsOpen] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [shareActive, setShareActive] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const [callError, setCallError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -44,18 +196,18 @@ export default function VideoRoomPage() {
         };
         if (!cancelled && data.room) {
           setRoom(data.room);
-          setQuoteTitle((current) =>
-            current || data.room?.quoteTitle || ""
+          setName((current) =>
+            current === "Host" || current
+              ? current
+              : isHost
+                ? "Host"
+                : data.room?.prospectName || ""
           );
+          setQuoteTitle((current) => current || data.room?.quoteTitle || "");
           setQuoteAmount((current) =>
-            current ||
-            (typeof data.room?.quoteAmountUsd === "number"
-              ? String(data.room.quoteAmountUsd)
-              : "")
+            current || (typeof data.room?.quoteAmountUsd === "number" ? String(data.room.quoteAmountUsd) : "")
           );
-          setQuoteLink((current) =>
-            current || data.room?.quoteLinkUrl || data.room?.bookingLink || ""
-          );
+          setQuoteLink((current) => current || data.room?.quoteLinkUrl || data.room?.bookingLink || "");
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -67,14 +219,134 @@ export default function VideoRoomPage() {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [slug]);
+  }, [slug, isHost]);
 
-  const accent = room?.accentHex || "#2DD4BF";
   const brandName = room?.brandName || "Voicel";
   const customerInviteUrl = useMemo(() => {
     if (typeof window === "undefined") return "";
     return `${window.location.origin}/room/${slug}`;
   }, [slug]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const getPreview = async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user" },
+          audio: true,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        setPreviewStream(stream);
+      } catch {
+        setCameraEnabled(false);
+        setMicEnabled(false);
+      }
+    };
+    void getPreview();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (previewRef.current) previewRef.current.srcObject = previewStream;
+  }, [previewStream, inCall]);
+
+  useEffect(() => {
+    if (!inCall) return;
+    const timer = window.setInterval(() => setElapsed((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [inCall]);
+
+  useEffect(() => {
+    return () => {
+      const call = callRef.current;
+      if (call && !call.isDestroyed()) {
+        void call.leave().catch(() => undefined).finally(() => void call.destroy().catch(() => undefined));
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      previewStream?.getTracks().forEach((track) => track.stop());
+    };
+  }, [previewStream]);
+
+  const refreshParticipants = (call: DailyCall) => {
+    const all = Object.values(call.participants());
+    setParticipants(all.filter((participant) => !participant.local));
+    setLocalParticipant(all.find((participant) => participant.local) || null);
+  };
+
+  const joinCall = async () => {
+    if (!room) return;
+    setJoining(true);
+    setCallError("");
+    try {
+      if (room.dailyRoomUrl === "demo") {
+        setInCall(true);
+        return;
+      }
+
+      const existing = Daily.getCallInstance();
+      const call =
+        existing && !existing.isDestroyed()
+          ? existing
+          : Daily.createCallObject({
+              allowMultipleCallInstances: false,
+              strictMode: true,
+              videoSource: previewStream?.getVideoTracks()[0] || true,
+              audioSource: previewStream?.getAudioTracks()[0] || true,
+            });
+      callRef.current = call;
+
+      const sync = () => refreshParticipants(call);
+      call.on("joined-meeting", (event: DailyEventObjectParticipants) => {
+        const all = Object.values(event.participants);
+        setParticipants(all.filter((participant) => !participant.local));
+        setLocalParticipant(all.find((participant) => participant.local) || null);
+        setInCall(true);
+      });
+      call.on("left-meeting", () => {
+        setInCall(false);
+        setParticipants([]);
+      });
+      call.on("participant-joined", () => sync());
+      call.on("participant-updated", () => sync());
+      call.on("participant-left", () => sync());
+      call.on("track-started", () => sync());
+      call.on("track-stopped", () => sync());
+      call.on("error", () => setCallError("The call encountered an error. Please try again."));
+
+      await call.join({
+        url: room.dailyRoomUrl,
+        userName: name.trim() || (isHost ? "Host" : "Guest"),
+        startVideoOff: !cameraEnabled,
+        startAudioOff: !micEnabled,
+      });
+      previewStream?.getTracks().forEach((track) => track.stop());
+    } catch {
+      setCallError("Unable to join this call. Check your camera and microphone permissions.");
+    } finally {
+      setJoining(false);
+    }
+  };
+
+  useEffect(() => {
+    const call = callRef.current;
+    if (!call) return;
+    call.setLocalAudio(micEnabled);
+  }, [micEnabled]);
+
+  useEffect(() => {
+    const call = callRef.current;
+    if (!call) return;
+    call.setLocalVideo(cameraEnabled);
+  }, [cameraEnabled]);
 
   const handleCopyInvite = async () => {
     try {
@@ -82,16 +354,33 @@ export default function VideoRoomPage() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Clipboard can be denied on mobile browsers.
+      setCopied(false);
     }
   };
 
   const handlePersonalSms = () => {
     if (!customerInviteUrl) return;
     const firstName = room?.prospectName?.split(/\s+/)[0] || "there";
-    window.location.href = `sms:?&body=${encodeURIComponent(
+    window.location.href = `sms:${room?.prospectPhone?.replace(/[^\d+]/g, "") || ""}?&body=${encodeURIComponent(
       `Hi ${firstName}, tap here for our live video estimate (no app needed): ${customerInviteUrl}`
     )}`;
+  };
+
+  const handleTwilioSms = async () => {
+    if (!room?.prospectPhone) return;
+    const sb = getBrowserSupabase();
+    const session = sb ? await sb.auth.getSession() : null;
+    const token = session?.data.session?.access_token;
+    if (!token) return;
+    await fetch("/api/twilio/sms", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        to: room.prospectPhone,
+        body: `Hi ${room.prospectName || "there"}, tap here for our live video consultation: ${customerInviteUrl}`,
+        workspaceId: "",
+      }),
+    });
   };
 
   const handlePushQuote = async () => {
@@ -101,163 +390,295 @@ export default function VideoRoomPage() {
     if (!token) return;
     await fetch("/api/video/room", {
       method: "PATCH",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         slug,
         quoteTitle: quoteTitle.trim(),
-        quoteAmountUsd: quoteAmount.trim()
-          ? Number(quoteAmount)
-          : null,
+        quoteAmountUsd: quoteAmount.trim() ? Number(quoteAmount) : null,
         quoteLinkUrl: quoteLink.trim(),
       }),
     });
   };
 
-  const isDemo = room?.dailyRoomUrl === "demo";
-  const quoteVisible =
-    Boolean(room?.quoteTitle) ||
-    typeof room?.quoteAmountUsd === "number";
+  const toggleMic = () => {
+    const next = !micEnabled;
+    setMicEnabled(next);
+    if (previewStream) previewStream.getAudioTracks().forEach((track) => { track.enabled = next; });
+  };
+
+  const toggleCamera = () => {
+    const next = !cameraEnabled;
+    setCameraEnabled(next);
+    if (previewStream) previewStream.getVideoTracks().forEach((track) => { track.enabled = next; });
+  };
+
+  const flipCamera = async () => {
+    const call = callRef.current;
+    if (call) {
+      await call.cycleCamera({ preferDifferentFacingMode: true }).catch(() => undefined);
+      return;
+    }
+    if (!previewStream) return;
+    const current = previewStream.getVideoTracks()[0]?.getSettings().facingMode;
+    const nextFacing = current === "environment" ? "user" : "environment";
+    try {
+      const replacement = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { exact: nextFacing } },
+        audio: false,
+      });
+      previewStream.getVideoTracks().forEach((track) => track.stop());
+      previewStream.getAudioTracks().forEach((track) => track.stop());
+      setPreviewStream(replacement);
+    } catch {
+      // Facing mode may be unavailable on desktop cameras.
+    }
+  };
+
+  const toggleShare = () => {
+    const call = callRef.current;
+    if (!call) return;
+    if (shareActive) {
+      call.stopScreenShare();
+      setShareActive(false);
+    } else {
+      call.startScreenShare();
+      setShareActive(true);
+    }
+  };
+
+  const snapshotRemote = () => {
+    const video = document.querySelector<HTMLVideoElement>("video[data-remote-video='true']");
+    if (!video || video.readyState < 2) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `video-consult-${slug}-${Date.now()}.png`;
+      link.click();
+      URL.revokeObjectURL(url);
+    }, "image/png");
+  };
+
+  const leaveCall = async () => {
+    const call = callRef.current;
+    if (call && !call.isDestroyed()) {
+      await call.leave().catch(() => undefined);
+    }
+    setInCall(false);
+    setParticipants([]);
+  };
+
+  const duration = `${Math.floor(elapsed / 60).toString().padStart(2, "0")}:${(elapsed % 60).toString().padStart(2, "0")}`;
+  const remoteCount = participants.length;
+  const participantCount = remoteCount + 1;
+  const quoteVisible = Boolean(room?.quoteTitle && room?.quoteLinkUrl);
+
+  if (loading) {
+    return (
+      <main className="h-[100dvh] w-screen overflow-hidden bg-[#16171A] text-white flex items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-[#0E71EB]" />
+      </main>
+    );
+  }
+
+  if (!inCall) {
+    return (
+      <main className="h-[100dvh] w-screen overflow-hidden bg-[#16171A] text-white">
+        <div className="h-full w-full flex items-center justify-center p-5">
+          <div className="w-full max-w-5xl grid gap-5 lg:grid-cols-[minmax(0,1fr)_18rem] items-center">
+            <div className="mx-auto w-full max-w-xl">
+              <div className="aspect-video w-full overflow-hidden rounded-2xl bg-[#22252A] border border-white/10 shadow-2xl">
+                {cameraEnabled ? (
+                  <video ref={previewRef} autoPlay playsInline muted className="h-full w-full object-cover" />
+                ) : (
+                  <div className="h-full w-full flex items-center justify-center">
+                    <div className="h-24 w-24 rounded-full bg-zinc-700/80 flex items-center justify-center text-3xl font-semibold">
+                      {initialFor(name)}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div className="-mt-14 relative z-10 flex justify-center gap-2 pb-3">
+                <button type="button" onClick={toggleMic} className="h-11 px-3 rounded-xl border border-white/10 bg-[#22252A]/95 backdrop-blur flex items-center gap-2 text-xs font-medium shadow-lg">
+                  {micEnabled ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4 text-red-400" />}
+                  {micEnabled ? "Mute" : "Unmute"}
+                </button>
+                <button type="button" onClick={toggleCamera} className="h-11 px-3 rounded-xl border border-white/10 bg-[#22252A]/95 backdrop-blur flex items-center gap-2 text-xs font-medium shadow-lg">
+                  {cameraEnabled ? <Camera className="h-4 w-4" /> : <CameraOff className="h-4 w-4 text-red-400" />}
+                  {cameraEnabled ? "Stop video" : "Start video"}
+                </button>
+                <button type="button" onClick={() => void flipCamera()} className="h-11 px-3 rounded-xl border border-white/10 bg-[#22252A]/95 backdrop-blur flex items-center gap-2 text-xs font-medium shadow-lg sm:hidden">
+                  <FlipHorizontal2 className="h-4 w-4" /> Flip
+                </button>
+              </div>
+            </div>
+
+            <div className="w-full max-w-sm mx-auto space-y-4">
+              <div>
+                <label htmlFor="join-name" className="mb-2 block text-xs font-medium text-zinc-300">Name</label>
+                <input id="join-name" value={name} onChange={(event) => setName(event.target.value)} className="h-11 w-full rounded-xl border border-white/10 bg-[#22252A] px-3 text-sm text-white outline-none focus:border-[#0E71EB] focus:ring-2 focus:ring-[#0E71EB]/25" />
+              </div>
+              <button type="button" disabled={joining} onClick={() => void joinCall()} className="h-12 w-full rounded-xl bg-[#0E71EB] hover:bg-[#0B5FCC] disabled:opacity-60 font-semibold shadow-lg shadow-blue-950/20 flex items-center justify-center gap-2">
+                {joining ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />}
+                Join Video Call
+              </button>
+              <div className="flex items-center justify-center gap-2 text-xs text-zinc-400">
+                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                Camera and microphone ready
+              </div>
+              {callError && <p className="text-center text-xs text-red-400">{callError}</p>}
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   return (
-    <main
-      className="fixed inset-0 bg-[#0B0D10] text-white overflow-hidden"
-    >
-      <div className="absolute left-4 top-4 z-40 flex items-center gap-2 rounded-xl border border-white/10 bg-[#11151A]/95 px-3 py-2 shadow-xl">
-        {room?.brandName ? (
-          <span
-            className="h-2.5 w-2.5 rounded-full"
-            style={{ backgroundColor: accent }}
-          />
-        ) : null}
-        <span className="text-xs font-bold">{brandName}</span>
-      </div>
-
-      {isHost && (
-        <div className="absolute right-3 top-3 z-50 max-w-[calc(100%-1.5rem)]">
-          <button
-            type="button"
-            onClick={() => setControlsOpen((open) => !open)}
-            className="ml-auto flex rounded-xl border border-white/12 bg-[#11151A]/95 px-3 py-2 text-xs font-bold shadow-xl"
-          >
-            {controlsOpen ? "Hide Host Controls" : "Host Controls"}
+    <main className="h-[100dvh] w-screen overflow-hidden bg-[#16171A] text-white flex flex-col">
+      <header className="h-12 shrink-0 px-4 flex items-center justify-between border-b border-white/10 bg-[#1C1E22]">
+        <div className="flex items-center gap-2 min-w-0">
+          <LockKeyhole className="h-4 w-4 text-emerald-400" />
+          <span className="truncate text-sm font-semibold">{brandName} · Video Consultation</span>
+          <span className="ml-1 rounded-md bg-white/5 px-2 py-1 font-mono text-xs text-zinc-300">{duration}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setViewMode((mode) => mode === "speaker" ? "gallery" : "speaker")} className="h-8 rounded-lg border border-white/10 bg-white/5 px-3 text-xs font-medium text-zinc-200">
+            {viewMode === "speaker" ? "Gallery" : "Speaker"}
           </button>
-          {controlsOpen && (
-            <div className="mt-2 w-[min(22rem,calc(100vw-1.5rem))] rounded-2xl border border-white/12 bg-[#11151A]/95 p-3 shadow-2xl space-y-2 backdrop-blur-md">
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyInvite()}
-                  className="inline-flex items-center justify-center gap-1 rounded-xl border border-white/10 px-2 py-2 text-[11px] font-bold"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                  {copied ? "Copied" : "Copy Invite"}
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePersonalSms}
-                  className="inline-flex items-center justify-center gap-1 rounded-xl border border-white/10 px-2 py-2 text-[11px] font-bold"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  SMS via Phone
-                </button>
-              </div>
-              <input
-                value={quoteTitle}
-                onChange={(e) => setQuoteTitle(e.target.value)}
-                placeholder="Quote title"
-                className="w-full rounded-lg border border-white/10 bg-[#0B0D10] px-2.5 py-2 text-xs outline-none"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  value={quoteAmount}
-                  onChange={(e) => setQuoteAmount(e.target.value)}
-                  placeholder="Deposit USD"
-                  className="w-full rounded-lg border border-white/10 bg-[#0B0D10] px-2.5 py-2 text-xs outline-none"
-                />
-                <input
-                  value={quoteLink}
-                  onChange={(e) => setQuoteLink(e.target.value)}
-                  placeholder="Stripe / estimate URL"
-                  className="w-full rounded-lg border border-white/10 bg-[#0B0D10] px-2.5 py-2 text-xs outline-none"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => void handlePushQuote()}
-                className="w-full rounded-xl py-2 text-xs font-extrabold text-[#0B0D10]"
-                style={{ backgroundColor: accent }}
-              >
-                Push Live Quote
-              </button>
-            </div>
-          )}
+          <span className="h-8 min-w-8 rounded-lg border border-white/10 bg-white/5 px-2 flex items-center justify-center text-xs">{participantCount}</span>
         </div>
-      )}
+      </header>
 
-      {loading ? (
-        <div className="flex h-full items-center justify-center">
-          <Loader2 className="h-6 w-6 animate-spin" style={{ color: accent }} />
-        </div>
-      ) : isDemo ? (
-        <div className="flex h-full items-center justify-center px-5">
-          <div className="max-w-md rounded-3xl border border-white/12 bg-[#11151A] p-6 text-center shadow-2xl">
-            <div
-              className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border"
-              style={{ borderColor: accent, backgroundColor: `${accent}18` }}
-            >
-              <Video className="h-7 w-7" style={{ color: accent }} />
-            </div>
-            <h1 className="mt-4 text-xl font-bold">Video Consult Preview</h1>
-            <p className="mt-2 text-sm leading-relaxed text-slate-400">
-              This link is live in demo mode. Add <code>DAILY_API_KEY</code> to
-              activate real browser camera and microphone WebRTC video.
-            </p>
-          </div>
-        </div>
-      ) : (
-        <iframe
-          title={`${brandName} video consult`}
-          src={room?.dailyRoomUrl}
-          allow="camera; microphone; fullscreen; display-capture; autoplay"
-          className="h-full w-full border-0"
-        />
-      )}
-
-      {!isHost && quoteVisible && (
-        <div className="absolute bottom-4 left-1/2 z-40 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-2xl border border-white/12 bg-[#11151A]/95 p-4 shadow-2xl backdrop-blur-md animate-in slide-in-from-bottom-4">
-          <div className="text-[10px] font-mono font-bold uppercase tracking-wider" style={{ color: accent }}>
-            Live written offer
-          </div>
-          <div className="mt-1 flex items-end justify-between gap-3">
-            <div className="min-w-0">
-              <div className="truncate text-sm font-bold">
-                {room?.quoteTitle || "Approve & Pay Deposit"}
+      <div className="relative flex-1 min-h-0 flex">
+        <section className="flex-1 min-w-0 p-3 sm:p-5 overflow-hidden relative bg-[#16171A]">
+          {remoteCount === 0 ? (
+            <div className="h-full w-full relative overflow-hidden rounded-2xl border border-white/10 bg-[#22252A]">
+              {room?.dailyRoomUrl === "demo" ? (
+                <PreviewTile stream={previewStream} name={name || "You"} />
+              ) : localParticipant ? (
+                <VideoTile participant={localParticipant} name={name || "You"} local remoteVideo />
+              ) : (
+                <PreviewTile stream={previewStream} name={name || "You"} />
+              )}
+              <div className="absolute top-4 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border border-white/10 bg-black/50 px-3 py-2 text-xs text-zinc-200 backdrop-blur-xl whitespace-nowrap">
+                <span>Waiting for participant to join...</span>
+                {isHost && (
+                  <>
+                    <button type="button" onClick={() => void handleCopyInvite()} className="rounded-md border border-white/10 px-2 py-1 hover:bg-white/10">{copied ? "Copied" : "Copy Link"}</button>
+                    <button type="button" onClick={handlePersonalSms} className="rounded-md border border-white/10 px-2 py-1 hover:bg-white/10">Text Link</button>
+                  </>
+                )}
               </div>
-              {typeof room?.quoteAmountUsd === "number" && (
-                <div className="mt-0.5 font-mono text-lg font-bold">
-                  ${room.quoteAmountUsd.toFixed(2)}
-                </div>
+            </div>
+          ) : viewMode === "gallery" ? (
+            <div className="h-full w-full grid grid-cols-1 grid-rows-2 sm:grid-cols-2 sm:grid-rows-1 gap-3 sm:gap-4">
+              {participants.map((participant) => (
+                <VideoTile key={participant.session_id} participant={participant} name={participant.user_name || "Participant"} remoteVideo />
+              ))}
+              {room?.dailyRoomUrl === "demo" ? (
+                <PreviewTile stream={previewStream} name={name || "You"} />
+              ) : localParticipant ? (
+                <VideoTile participant={localParticipant} name={name || "You"} local />
+              ) : (
+                <PreviewTile stream={previewStream} name={name || "You"} />
               )}
             </div>
-            {room?.quoteLinkUrl && (
-              <a
-                href={room.quoteLinkUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 rounded-xl px-3 py-2 text-xs font-extrabold text-[#0B0D10]"
-                style={{ backgroundColor: accent }}
-              >
-                {room.quoteAmountUsd ? "Approve & Pay Deposit" : "Open Written Estimate"}
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
+          ) : (
+            <>
+              <div className="h-full w-full overflow-hidden rounded-2xl border border-white/10 bg-[#202227]">
+                <VideoTile participant={participants[0]} name={participants[0].user_name || "Participant"} remoteVideo />
+              </div>
+              <div className="absolute bottom-4 right-4 z-20 w-32 sm:w-52 aspect-video overflow-hidden rounded-xl border border-white/15 bg-[#22252A] shadow-2xl">
+                {room?.dailyRoomUrl === "demo" ? (
+                  <PreviewTile stream={previewStream} name={name || "You"} compact />
+                ) : localParticipant ? (
+                  <VideoTile participant={localParticipant} name={name || "You"} local compact />
+                ) : (
+                  <PreviewTile stream={previewStream} name={name || "You"} compact />
+                )}
+              </div>
+            </>
+          )}
+
+          {participants.map((participant) => (
+            <RemoteAudio key={`audio-${participant.session_id}`} participant={participant} />
+          ))}
+
+          {!quoteMinimized && !isHost && quoteVisible && (
+            <div className="absolute bottom-4 left-1/2 z-30 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-2xl border border-white/15 bg-[#22252A]/95 p-4 shadow-2xl backdrop-blur-xl">
+              <button type="button" onClick={() => setQuoteMinimized(true)} className="absolute right-3 top-3 text-zinc-400 hover:text-white" aria-label="Minimize quote"><Minus className="h-4 w-4" /></button>
+              <p className="pr-8 text-sm font-semibold">{room?.quoteTitle}</p>
+              {typeof room?.quoteAmountUsd === "number" && <p className="mt-1 font-mono text-lg font-bold">${room.quoteAmountUsd.toFixed(2)}</p>}
+              {room?.quoteLinkUrl && (
+                <a href={room.quoteLinkUrl} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0E71EB] px-4 text-xs font-semibold hover:bg-[#0B5FCC]">
+                  View &amp; Approve Estimate <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+            </div>
+          )}
+        </section>
+
+        {drawer && (
+          <aside className="absolute right-0 top-0 z-40 h-full w-80 sm:w-96 border-l border-white/10 bg-[#1F2227] shadow-2xl">
+            <div className="h-12 px-4 flex items-center justify-between border-b border-white/10">
+              <h2 className="text-sm font-semibold">{drawer === "invite" ? "Invite participant" : "Offer / Quote"}</h2>
+              <button type="button" onClick={() => setDrawer(null)} className="h-8 w-8 rounded-lg hover:bg-white/5 flex items-center justify-center"><X className="h-4 w-4" /></button>
+            </div>
+            {drawer === "invite" ? (
+              <div className="p-4 space-y-3">
+                <button type="button" onClick={() => void handleCopyInvite()} className="w-full h-11 rounded-xl border border-white/10 bg-white/5 px-3 flex items-center gap-2 text-sm hover:bg-white/10"><Copy className="h-4 w-4" />{copied ? "Link copied" : "Copy Link"}</button>
+                <button type="button" onClick={() => void handleTwilioSms()} className="w-full h-11 rounded-xl border border-white/10 bg-white/5 px-3 flex items-center gap-2 text-sm hover:bg-white/10"><Send className="h-4 w-4" />Twilio SMS</button>
+                <button type="button" onClick={handlePersonalSms} className="w-full h-11 rounded-xl border border-white/10 bg-white/5 px-3 flex items-center gap-2 text-sm hover:bg-white/10"><Share2 className="h-4 w-4" />$0 My Phone SMS</button>
+              </div>
+            ) : (
+              <div className="p-4 space-y-3">
+                <input value={quoteTitle} onChange={(event) => setQuoteTitle(event.target.value)} placeholder="Quote title" className="h-11 w-full rounded-xl border border-white/10 bg-[#16171A] px-3 text-sm outline-none focus:border-[#0E71EB]" />
+                <input type="number" value={quoteAmount} onChange={(event) => setQuoteAmount(event.target.value)} placeholder="Amount USD" className="h-11 w-full rounded-xl border border-white/10 bg-[#16171A] px-3 text-sm outline-none focus:border-[#0E71EB]" />
+                <input value={quoteLink} onChange={(event) => setQuoteLink(event.target.value)} placeholder="Estimate or payment URL" className="h-11 w-full rounded-xl border border-white/10 bg-[#16171A] px-3 text-sm outline-none focus:border-[#0E71EB]" />
+                <button type="button" onClick={() => void handlePushQuote()} className="h-11 w-full rounded-xl bg-[#0E71EB] text-sm font-semibold hover:bg-[#0B5FCC]">Push / Update Quote</button>
+                <button type="button" onClick={() => { setQuoteTitle(""); setQuoteAmount(""); setQuoteLink(""); void handlePushQuote(); }} className="h-11 w-full rounded-xl border border-white/10 text-sm text-zinc-300 hover:bg-white/5">Clear Quote</button>
+              </div>
             )}
-          </div>
+          </aside>
+        )}
+      </div>
+
+      <footer className="h-20 shrink-0 border-t border-white/10 bg-[#1C1E22]/95 px-4 flex items-center">
+        <div className="w-full flex items-center justify-center gap-1 sm:gap-3">
+          <button type="button" onClick={toggleMic} className="h-14 min-w-14 sm:min-w-16 rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-zinc-300 hover:bg-white/5">
+            {micEnabled ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5 text-red-400" />}<span>{micEnabled ? "Mute" : "Unmute"}</span>
+          </button>
+          <button type="button" onClick={toggleCamera} className="h-14 min-w-14 sm:min-w-16 rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-zinc-300 hover:bg-white/5">
+            {cameraEnabled ? <Video className="h-5 w-5" /> : <VideoOff className="h-5 w-5 text-red-400" />}<span>{cameraEnabled ? "Stop Video" : "Start Video"}</span>
+          </button>
+          <button type="button" onClick={() => void flipCamera()} className="h-14 min-w-14 sm:min-w-16 rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-zinc-300 hover:bg-white/5">
+            <FlipHorizontal2 className="h-5 w-5" /><span>Flip Cam</span>
+          </button>
+          <button type="button" onClick={toggleShare} className="h-14 min-w-14 sm:min-w-16 rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-zinc-300 hover:bg-white/5">
+            <MonitorUp className="h-5 w-5" /><span>{shareActive ? "Stop Share" : "Share"}</span>
+          </button>
+          {isHost && (
+            <>
+              <button type="button" onClick={snapshotRemote} className="h-14 min-w-14 sm:min-w-16 rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-zinc-300 hover:bg-white/5"><Camera className="h-5 w-5" /><span>Snapshot</span></button>
+              <button type="button" onClick={() => setDrawer(drawer === "invite" ? null : "invite")} className="h-14 min-w-14 sm:min-w-16 rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-zinc-300 hover:bg-white/5"><UserPlus className="h-5 w-5" /><span>Invite</span></button>
+              <button type="button" onClick={() => setDrawer(drawer === "quote" ? null : "quote")} className="relative h-14 min-w-14 sm:min-w-16 rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-zinc-300 hover:bg-white/5"><ReceiptText className="h-5 w-5" /><span>Offer / Quote</span></button>
+            </>
+          )}
+          {!isHost && quoteVisible && <span className="mx-1 h-2 w-2 rounded-full bg-[#0E71EB]" title="Active quote" />}
         </div>
-      )}
+        <button type="button" onClick={() => void leaveCall()} className="absolute right-4 bottom-[18px] h-10 rounded-xl bg-[#E02828] hover:bg-[#C81E1E] px-5 text-sm font-semibold flex items-center gap-2">
+          <PhoneOff className="h-4 w-4" />{isHost ? "End" : "Leave"}
+        </button>
+      </footer>
+      {callError && <div className="absolute left-1/2 top-14 z-50 -translate-x-1/2 rounded-lg bg-red-950/90 px-3 py-2 text-xs">{callError}</div>}
     </main>
   );
 }

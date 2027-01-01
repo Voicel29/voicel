@@ -289,7 +289,7 @@ export async function GET(req: NextRequest) {
   const { data: room } = await admin
     .from("video_consult_rooms")
     .select(
-      "slug,prospect_name,daily_room_url,quote_title,quote_amount_usd,quote_link_url,status,workspace_id"
+      "slug,prospect_name,prospect_phone,daily_room_url,quote_title,quote_amount_usd,quote_link_url,status,workspace_id"
     )
     .eq("slug", slug)
     .maybeSingle();
@@ -344,6 +344,7 @@ export async function GET(req: NextRequest) {
     room: {
       slug: String(room.slug),
       prospectName: String(room.prospect_name || ""),
+      prospectPhone: String(room.prospect_phone || ""),
       dailyRoomUrl: String(room.daily_room_url || "demo"),
       quoteTitle: room.quote_title ? String(room.quote_title) : null,
       quoteAmountUsd:
