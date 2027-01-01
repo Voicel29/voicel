@@ -15,9 +15,9 @@ type SignupChannelKey =
   | "founder_sms";
 
 const TIER_MRR_MAP: Record<PlanTier, number> = {
-  agency: 1997,
-  scale: 997,
-  growth: 697,
+  agency: 797,
+  scale: 497,
+  growth: 297,
   lifetime: 0,
   free: 0,
 };
@@ -376,7 +376,7 @@ export async function POST(req: NextRequest) {
         explicitLifetimeUsd !== null
           ? explicitLifetimeUsd
           : requestedTier === "lifetime" && currentLifetimeUsd === 0
-            ? 2997
+            ? 1500
             : currentLifetimeUsd;
 
       const { error: billingErr } = await adminDb

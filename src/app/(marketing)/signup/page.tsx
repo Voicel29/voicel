@@ -41,22 +41,22 @@ const PLAN_OPTIONS: PlanSummary[] = [
   {
     id: "growth",
     name: "Growth Cell",
-    monthlyUsd: 697,
-    annualMonthlyUsd: 592,
+    monthlyUsd: 297,
+    annualMonthlyUsd: 252,
     tagline: "1 Living Cell · up to 3 rep seats · AI Zoe included",
   },
   {
     id: "scale",
     name: "Scale Cell",
-    monthlyUsd: 997,
-    annualMonthlyUsd: 847,
+    monthlyUsd: 497,
+    annualMonthlyUsd: 422,
     tagline: "1 Living Cell · up to 10 rep seats · 25-Lead Batch AI Cooker",
   },
   {
     id: "agency",
     name: "Agency Multi-Cell",
-    monthlyUsd: 1997,
-    annualMonthlyUsd: 1697,
+    monthlyUsd: 797,
+    annualMonthlyUsd: 677,
     tagline: "Unlimited Isolated Client Cells · 1-Click Cell Swap & Clone",
   },
 ];

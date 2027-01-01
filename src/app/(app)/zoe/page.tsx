@@ -693,7 +693,7 @@ export default function ZoeSpeedToLeadPage() {
               href="/pricing"
               className="inline-flex items-center gap-1 text-[#2DD4BF] hover:underline font-semibold"
             >
-              <span>Plans ($697 / $997 / $1,997)</span>
+              <span>Plans ($297 / $497 / $797)</span>
               <ExternalLink className="w-3 h-3" />
             </Link>
           </div>

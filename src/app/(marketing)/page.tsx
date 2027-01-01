@@ -172,7 +172,7 @@ const HOME_FAQS = [
   },
   {
     q: "How does the Agency View work for managing multiple clients?",
-    a: "On the Agency plan ($1,997/mo), every client gets an isolated Client Cell. Clicking any client in the top bar reloads the entire Voicel interface—leads, notes, files, Offer Nucleus, Blitz Studio, Power Dialer, and AI Zoe—into that client's dedicated view, with a 1-click button to return to your internal House View anytime.",
+    a: "On the Agency plan ($797/mo), every client gets an isolated Client Cell. Clicking any client in the top bar reloads the entire Voicel interface—leads, notes, files, Offer Nucleus, Blitz Studio, Power Dialer, and AI Zoe—into that client's dedicated view, with a 1-click button to return to your internal House View anytime.",
   },
 ];
 
@@ -622,7 +622,7 @@ export default function MarketingHomePage() {
                   href="/pricing"
                   className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#0B0D10] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#1A2027]"
                 >
-                  <span>See Plans ($697 / $997 / $1,997)</span>
+                  <span>See Plans ($297 / $497 / $797)</span>
                 </Link>
               </div>
             </div>
@@ -723,8 +723,8 @@ export default function MarketingHomePage() {
             <span className="text-[#2DD4BF]">catch every inbound lead.</span>
           </h2>
           <p className="mx-auto max-w-xl text-sm sm:text-base text-slate-400">
-            Growth ($697/mo), Scale ($997/mo), and Agency Multi-Cell
-            ($1,997/mo) — with AI Zoe included and transparent pay-as-you-go
+            Growth ($297/mo), Scale ($497/mo), and Agency Multi-Cell
+            ($797/mo) — with AI Zoe included and transparent pay-as-you-go
             minutes &amp; rented local lines.
           </p>
           <div className="flex flex-wrap justify-center gap-3 pt-2">

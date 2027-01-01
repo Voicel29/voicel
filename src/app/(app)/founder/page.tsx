@@ -211,31 +211,31 @@ const PLAN_CONFIG: Record<
   }
 > = {
   agency: {
-    label: "Agency Multi-Cell ($1,997/mo)",
-    shortLabel: "Agency · $1,997",
-    mrrUsd: 1997,
+    label: "Agency Multi-Cell ($797/mo)",
+    shortLabel: "Agency · $797",
+    mrrUsd: 797,
     badgeClass:
       "bg-[#2DD4BF]/15 text-[#2DD4BF] border border-[#2DD4BF]/40",
     barColor: "#2DD4BF",
   },
   scale: {
-    label: "Scale ($997/mo)",
-    shortLabel: "Scale · $997",
-    mrrUsd: 997,
+    label: "Scale ($497/mo)",
+    shortLabel: "Scale · $497",
+    mrrUsd: 497,
     badgeClass:
       "bg-sky-400/15 text-sky-300 border border-sky-400/40",
     barColor: "#38BDF8",
   },
   growth: {
-    label: "Growth ($697/mo)",
-    shortLabel: "Growth · $697",
-    mrrUsd: 697,
+    label: "Growth ($297/mo)",
+    shortLabel: "Growth · $297",
+    mrrUsd: 297,
     badgeClass:
       "bg-indigo-400/15 text-indigo-300 border border-indigo-400/40",
     barColor: "#818CF8",
   },
   lifetime: {
-    label: "Founding Lifetime ($2,997 1x)",
+    label: "Founding Lifetime (from $1,500 1x)",
     shortLabel: "Founding Lifetime",
     mrrUsd: 0,
     badgeClass:
@@ -669,7 +669,7 @@ const DEMO_MEMBERS: FounderMemberRecord[] = [
     ],
     windows: buildScaledWindows(
       {
-        subscriptionPaidUsd: 1997,
+        subscriptionPaidUsd: 797,
         walletLoadedUsd: 800,
         zoeCalls: 412,
         zoeMinutes: 1190.5,
@@ -747,7 +747,7 @@ const DEMO_MEMBERS: FounderMemberRecord[] = [
     ],
     windows: buildScaledWindows(
       {
-        subscriptionPaidUsd: 1997,
+        subscriptionPaidUsd: 797,
         walletLoadedUsd: 700,
         zoeCalls: 528,
         zoeMinutes: 1465.0,
@@ -816,7 +816,7 @@ const DEMO_MEMBERS: FounderMemberRecord[] = [
     ],
     windows: buildScaledWindows(
       {
-        subscriptionPaidUsd: 997,
+        subscriptionPaidUsd: 497,
         walletLoadedUsd: 350,
         zoeCalls: 195,
         zoeMinutes: 534.0,
@@ -885,7 +885,7 @@ const DEMO_MEMBERS: FounderMemberRecord[] = [
     ],
     windows: buildScaledWindows(
       {
-        subscriptionPaidUsd: 697,
+        subscriptionPaidUsd: 297,
         walletLoadedUsd: 200,
         zoeCalls: 86,
         zoeMinutes: 234.0,
@@ -914,8 +914,8 @@ const DEMO_MEMBERS: FounderMemberRecord[] = [
         meetingsBooked: 22,
       },
       { day: 0.05, week: 0.29, year: 1.0, lifetime: 1.0 },
-      697,
-      697
+      297,
+      297
     ),
   },
 ];
@@ -939,8 +939,8 @@ const DEMO_LEDGER: MoneyTrailEvent[] = [
     memberName: "Priya Nair",
     company: "Velvet Clinic Growth Lab",
     category: "subscription",
-    label: "Agency Multi-Cell Monthly Renewal ($1,997/mo)",
-    grossUsd: 1997.0,
+    label: "Agency Multi-Cell Monthly Renewal ($797/mo)",
+    grossUsd: 797.0,
     stripeFeeUsd: 58.21,
     netUsd: 1938.79,
     timestamp: "Today · 8:15 AM",
@@ -1943,7 +1943,7 @@ export default function FounderHqPage() {
           const w = m.windows[timeWindow];
           return (
             w.zoeSpendUsd + w.verificationSpendUsd + w.twilioSpendUsd >= 100 ||
-            PLAN_CONFIG[m.tier].mrrUsd >= 997
+            PLAN_CONFIG[m.tier].mrrUsd >= 497
           );
         }
         if (tierFilter !== "all") {
@@ -3837,7 +3837,7 @@ export default function FounderHqPage() {
                   className="flex items-center justify-between rounded-lg border border-white/8 bg-[#0B0D10] hover:border-[#2DD4BF]/40 px-2.5 py-1 text-left cursor-pointer"
                 >
                   <span className="text-[#2DD4BF] font-bold">
-                    Agency $1,997
+                    Agency $797
                   </span>
                   <span className="font-mono font-bold text-white">
                     {analytics.tierCounts.agency.count}
@@ -3850,7 +3850,7 @@ export default function FounderHqPage() {
                   }
                   className="flex items-center justify-between rounded-lg border border-white/8 bg-[#0B0D10] hover:border-sky-400/40 px-2.5 py-1 text-left cursor-pointer"
                 >
-                  <span className="text-sky-300 font-bold">Scale $997</span>
+                  <span className="text-sky-300 font-bold">Scale $497</span>
                   <span className="font-mono font-bold text-white">
                     {analytics.tierCounts.scale.count}
                   </span>
@@ -3862,7 +3862,7 @@ export default function FounderHqPage() {
                   }
                   className="flex items-center justify-between rounded-lg border border-white/8 bg-[#0B0D10] hover:border-indigo-400/40 px-2.5 py-1 text-left cursor-pointer"
                 >
-                  <span className="text-indigo-300 font-bold">Growth $697</span>
+                  <span className="text-indigo-300 font-bold">Growth $297</span>
                   <span className="font-mono font-bold text-white">
                     {analytics.tierCounts.growth.count}
                   </span>
@@ -4447,15 +4447,15 @@ export default function FounderHqPage() {
                   { key: "all", label: `All (${members.length})` },
                   {
                     key: "agency",
-                    label: `Agency $1,997 (${analytics.tierCounts.agency.count})`,
+                    label: `Agency $797 (${analytics.tierCounts.agency.count})`,
                   },
                   {
                     key: "scale",
-                    label: `Scale $997 (${analytics.tierCounts.scale.count})`,
+                    label: `Scale $497 (${analytics.tierCounts.scale.count})`,
                   },
                   {
                     key: "growth",
-                    label: `Growth $697 (${analytics.tierCounts.growth.count})`,
+                    label: `Growth $297 (${analytics.tierCounts.growth.count})`,
                   },
                   {
                     key: "lifetime",

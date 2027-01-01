@@ -16,7 +16,6 @@ import {
   ExternalLink,
   Filter,
   Gauge,
-  Globe,
   Hash,
   Phone,
   PhoneIncoming,
@@ -156,7 +155,7 @@ const VOICE_FAQ = [
   },
   {
     q: "Can agencies isolate phone numbers and AI Zoe webhooks per client?",
-    a: "Yes. On the Agency Multi-Cell plan ($1,997/mo), every client gets an isolated Living Cell with its own dedicated inbound webhook URL, rented local number pool, Offer Nucleus, and AI Zoe booking calendar.",
+    a: "Yes. On the Agency Multi-Cell plan ($797/mo), every client gets an isolated Living Cell with its own dedicated inbound webhook URL, rented local number pool, Offer Nucleus, and AI Zoe booking calendar.",
   },
 ];
 

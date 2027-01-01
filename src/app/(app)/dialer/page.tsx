@@ -34,6 +34,7 @@ import {
   BrainCircuit,
   ExternalLink,
   Video,
+  Copy,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
@@ -166,6 +167,28 @@ export default function PowerDialerPage() {
   const [isSendingSms, setIsSendingSms] = useState<boolean>(false);
   const [isCreatingVideo, setIsCreatingVideo] = useState<boolean>(false);
   const [videoMenuOpen, setVideoMenuOpen] = useState<boolean>(false);
+  const videoMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!videoMenuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        videoMenuRef.current &&
+        !videoMenuRef.current.contains(event.target as Node)
+      ) {
+        setVideoMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setVideoMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [videoMenuOpen]);
 
   // Dialable queue (supports both Master lists and Auto-Segmented Channel Sub-Lists)
   const dialQueue = useMemo(() => {
@@ -1185,7 +1208,7 @@ export default function PowerDialerPage() {
                       </button>
                     )}
 
-                    <div className="relative">
+                    <div ref={videoMenuRef} className="relative z-[71]">
                       <button
                         type="button"
                         onClick={() => setVideoMenuOpen((open) => !open)}
@@ -1206,18 +1229,22 @@ export default function PowerDialerPage() {
                         <span>Video Consult</span>
                       </button>
                       {videoMenuOpen && (
-                        <div className="absolute right-0 mt-2 w-64 rounded-xl border border-white/10 bg-[#16181C] p-2 shadow-2xl z-50">
-                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("open"); }} className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-white hover:bg-white/5">
-                            Open Host Room
+                        <div className="absolute left-0 top-full mt-2 z-[72] w-64 min-w-[15.5rem] max-w-[calc(100vw-2rem)] origin-top-left rounded-xl border border-white/10 bg-[#16181C] p-2 shadow-2xl">
+                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("open"); }} className="flex w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-left text-xs font-semibold text-white hover:bg-white/8">
+                            <ExternalLink className="h-4 w-4 shrink-0" />
+                            <span className="whitespace-nowrap">Open Host Room</span>
                           </button>
-                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("copy"); }} className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/5">
-                            Copy Customer Link
+                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("copy"); }} className="flex w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/8">
+                            <Copy className="h-4 w-4 shrink-0" />
+                            <span className="whitespace-nowrap">Copy Customer Link</span>
                           </button>
-                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("twilio"); }} className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/5">
-                            Send via Twilio SMS
+                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("twilio"); }} className="flex w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/8">
+                            <Send className="h-4 w-4 shrink-0" />
+                            <span className="whitespace-nowrap">Send via Twilio SMS</span>
                           </button>
-                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("phone"); }} className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/5">
-                            Text Link via My Phone ($0)
+                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("phone"); }} className="flex w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/8">
+                            <Smartphone className="h-4 w-4 shrink-0" />
+                            <span className="whitespace-nowrap">Text via My Phone ($0)</span>
                           </button>
                         </div>
                       )}

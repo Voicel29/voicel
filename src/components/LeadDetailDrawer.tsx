@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   X,
@@ -183,11 +183,33 @@ export default function LeadDetailDrawer() {
   const [isDialingTwilio, setIsDialingTwilio] = useState(false);
   const [videoMenuOpen, setVideoMenuOpen] = useState(false);
   const [isCreatingVideo, setIsCreatingVideo] = useState(false);
+  const videoMenuRef = useRef<HTMLDivElement>(null);
   const [showPhoneQr, setShowPhoneQr] = useState(false);
   const [expandedZoeId, setExpandedZoeId] = useState<string | null>(null);
   const [quickOutcomeMode, setQuickOutcomeMode] = useState<
     "personal_phone" | "twilio" | null
   >(null);
+
+  useEffect(() => {
+    if (!videoMenuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        videoMenuRef.current &&
+        !videoMenuRef.current.contains(event.target as Node)
+      ) {
+        setVideoMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setVideoMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [videoMenuOpen]);
 
   const [editingLeadId, setEditingLeadId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
@@ -562,7 +584,7 @@ export default function LeadDetailDrawer() {
     touchpoints.length + noteHistory.length + callHistory.length + zoeCalls.length;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-xs">
+    <div className="fixed inset-0 z-[70] flex justify-end bg-black/70 backdrop-blur-xs">
       <button
         type="button"
         aria-label="Close Unicorn Lead Card"
@@ -735,7 +757,7 @@ export default function LeadDetailDrawer() {
               <span>Call via Twilio</span>
             </button>
 
-            <div className="relative">
+            <div ref={videoMenuRef} className="relative z-[71]">
               <button
                 type="button"
                 onClick={() => setVideoMenuOpen((open) => !open)}
@@ -756,34 +778,38 @@ export default function LeadDetailDrawer() {
                 <span>Video Consult</span>
               </button>
               {videoMenuOpen && (
-                <div className="absolute right-0 mt-2 w-64 rounded-xl border border-white/10 bg-[#16181C] p-2 shadow-2xl z-50">
+                <div className="absolute left-0 top-full mt-2 z-[72] w-64 min-w-[15.5rem] max-w-[calc(100vw-2rem)] origin-top-left rounded-xl border border-white/10 bg-[#16181C] p-2 shadow-2xl">
                   <button
                     type="button"
                     onClick={() => void handleCreateVideoConsult("open")}
-                    className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-white hover:bg-white/5"
+                    className="flex w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-left text-xs font-semibold text-white hover:bg-white/8"
                   >
-                    Open Host Room
+                    <ExternalLink className="h-4 w-4 shrink-0" />
+                    <span className="whitespace-nowrap">Open Host Room</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleCreateVideoConsult("copy")}
-                    className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/5"
+                    className="flex w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/8"
                   >
-                    Copy Customer Link
+                    <Copy className="h-4 w-4 shrink-0" />
+                    <span className="whitespace-nowrap">Copy Customer Link</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleCreateVideoConsult("twilio")}
-                    className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/5"
+                    className="flex w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/8"
                   >
-                    Send via Twilio SMS
+                    <Send className="h-4 w-4 shrink-0" />
+                    <span className="whitespace-nowrap">Send via Twilio SMS</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleCreateVideoConsult("phone")}
-                    className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/5"
+                    className="flex w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/8"
                   >
-                    Text Link via My Phone ($0)
+                    <Smartphone className="h-4 w-4 shrink-0" />
+                    <span className="whitespace-nowrap">Text via My Phone ($0)</span>
                   </button>
                 </div>
               )}

@@ -14,6 +14,7 @@ import {
   Phone,
   Radio,
   ShieldCheck,
+  Video,
   Wallet,
 } from "lucide-react";
 import { getBrowserSupabase } from "@/lib/supabase";
@@ -36,7 +37,7 @@ const PLANS: PricingPlan[] = [
   {
     id: "growth",
     name: "Growth",
-    monthlyPrice: 697,
+    monthlyPrice: 297,
     seats: "1 Living Cell · up to 3 rep seats",
     description:
       "Complete outbound & speed-to-lead Cell for solo closers and lean teams: 6-Channel AI Blitz Cooker, Power Dialer, Lead Card Vault, and AI Zoe.",
@@ -50,12 +51,14 @@ const PLANS: PricingPlan[] = [
       "Slide-over Lead Cards with socials, touch notes & 25 MB file vault",
       "PhoneValidator carrier scrub + $0 duplicate cache forever",
       "Answer-only dual call recording ($0 on unanswered rings)",
+      "1-Tap browser video consults with live quote push",
+      "Zero-CSV Chrome lead extractor",
     ],
   },
   {
     id: "scale",
     name: "Scale",
-    monthlyPrice: 997,
+    monthlyPrice: 497,
     seats: "1 Living Cell · up to 10 rep seats",
     popular: true,
     description:
@@ -70,12 +73,14 @@ const PLANS: PricingPlan[] = [
       "AI Zoe live calendar booking + missed-call SMS fallback",
       "6-Channel Membrane daily rate guards & line health pulse",
       "Editable daily rep quotas, 7-day velocity & funnel analytics",
+      "1-Tap browser video consults with live quote push",
+      "Zero-CSV Chrome lead extractor",
     ],
   },
   {
     id: "agency",
     name: "Agency Multi-Cell",
-    monthlyPrice: 1997,
+    monthlyPrice: 797,
     seats: "Unlimited Client Cells · unlimited seats",
     description:
       "Built for agencies managing multiple client accounts. Swap into any isolated Client Cell in 1 click—or jump right back to House View.",
@@ -88,6 +93,8 @@ const PLANS: PricingPlan[] = [
       "Isolated per-client local area-code number pools & webhooks",
       "Portfolio MRR, booked meetings & per-cell minute telemetry",
       "White-glove multi-tenant onboarding & direct founder channel",
+      "1-Tap browser video consults with live quote push",
+      "Zero-CSV Chrome lead extractor",
     ],
   },
 ];
@@ -131,6 +138,12 @@ const MATRIX_ROWS: MatrixRow[] = [
     agency: "Included per Client Cell",
   },
   {
+    label: "1-Tap Browser Video Consults + Live Quote Push",
+    growth: "Included ($0.05/min)",
+    scale: "Included ($0.05/min)",
+    agency: "Included ($0.05/min)",
+  },
+  {
     label: "Auto-Segmented Lists & 25 MB Cloud Lead File Vault",
     growth: true,
     scale: true,
@@ -163,14 +176,14 @@ const PRICING_FAQ = [
   },
   {
     q: "How does the Minutes & Rented Cells Usage Wallet work?",
-    a: "Your monthly subscription covers the full software OS: 6-Channel AI Blitz Cooker, Offer Nucleus, Browser WebRTC Power Dialer, 25 MB Cloud Lead File Vault, and AI Zoe. Variable telephony—rented local area-code phone numbers, outbound voice minutes, AI Zoe talk minutes, and first-time carrier checks—draws transparently from your prepaid Usage Wallet with optional off-session Stripe auto-recharge.",
+    a: "Your monthly subscription covers the full software OS: 6-Channel AI Blitz Cooker, Offer Nucleus, Browser WebRTC Power Dialer, 25 MB Cloud Lead File Vault, AI Zoe, 1-Tap Video Consults, and Zero-CSV Chrome extraction. Variable usage—rented local area-code phone numbers, AI Zoe minutes ($0.24/min), Video Consult participant-minutes ($0.05/min), and first-time carrier checks—draws transparently from your prepaid Usage Wallet with optional off-session Stripe auto-recharge.",
   },
   {
     q: "How does the $0 duplicate carrier lookup cache save money?",
     a: "Before texting or dialing an imported list, Voicel identifies Mobile vs. Landline vs. VoIP numbers at $0.004 per brand-new lookup and stores the normalized E.164 result permanently in Supabase. Whenever overlapping leads or repeat CSVs are uploaded later, cached numbers resolve instantly for $0.000.",
   },
   {
-    q: "What makes Agency Multi-Cell ($1,997/mo) different from Scale ($997/mo)?",
+    q: "What makes Agency Multi-Cell ($797/mo) different from Scale ($497/mo)?",
     a: "Scale runs one high-volume Cell for an internal sales team (up to 10 seats). Agency Multi-Cell unlocks unlimited isolated Client Cells alongside your internal House View—letting you swap between clients in 1 click, clone winning vertical Blueprints in 10 seconds, and keep every client's leads, Offer Nucleus, Blitz queues, and AI Zoe bookings completely separated.",
   },
   {
@@ -238,7 +251,7 @@ export default function PricingPage() {
 
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.url) {
-        window.location.href = String(data.url);
+        window.open(String(data.url), "_self", "noopener,noreferrer");
         return;
       }
 
@@ -272,8 +285,9 @@ export default function PricingPage() {
           </h1>
           <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-slate-400">
             6-Channel AI Blitz Cooker, Offer Nucleus, Power Dialer, Segmented
-            Lead Cards, and sub-15s AI Zoe Speed-to-Lead are included in your
-            plan—you simply cover the minutes and local cells you rent.
+            Lead Cards, 1-Tap Video Consults, Zero-CSV Chrome Lead Extraction,
+            and sub-15s AI Zoe Speed-to-Lead are included in your plan—you simply
+            cover usage and local cells.
           </p>
 
           {/* Monthly / Annual Pill Switch */}
@@ -314,6 +328,12 @@ export default function PricingPage() {
         <div className="mx-auto grid max-w-6xl gap-px overflow-hidden rounded-t-xl border border-white/12 bg-white/12 lg:grid-cols-3">
           {PLANS.map((plan) => {
             const price = calcPrice(plan.monthlyPrice, cycle);
+            const annualTotal =
+              plan.monthlyPrice === 297
+                ? 3024
+                : plan.monthlyPrice === 497
+                  ? 5064
+                  : 8124;
             const isBusy = loadingPlan === plan.id;
 
             return (
@@ -347,7 +367,7 @@ export default function PricingPage() {
                 <p className="mt-1.5 font-mono text-[11px] uppercase tracking-wider text-[#2DD4BF]">
                   {plan.seats}
                   {cycle === "annual"
-                    ? " · billed annually (-15%)"
+                    ? ` · $${annualTotal.toLocaleString()}/yr billed annually (-15%)`
                     : " · month to month"}
                 </p>
 
@@ -413,7 +433,7 @@ export default function PricingPage() {
             </div>
           </div>
 
-          <div className="grid flex-1 gap-4 sm:grid-cols-3">
+          <div className="grid flex-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-4">
               <div className="flex items-center gap-2 font-mono text-xs font-bold text-white">
                 <Bot className="h-3.5 w-3.5 text-[#2DD4BF]" />
@@ -439,6 +459,19 @@ export default function PricingPage() {
               <p className="mt-1 text-xs text-slate-400">
                 Rent real local area-code lines on demand, with $0 audio fee on
                 unanswered rings.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-white/8 bg-[#0B0D10] p-4">
+              <div className="flex items-center gap-2 font-mono text-xs font-bold text-white">
+                <Video className="h-3.5 w-3.5 text-[#2DD4BF]" />
+                <span>1-Tap Video Consults</span>
+              </div>
+              <p className="mt-2 font-mono text-lg font-bold text-[#2DD4BF]">
+                $0.05 / participant-min
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                Browser video consult minutes with live quote and estimate push.
               </p>
             </div>
 
@@ -486,11 +519,11 @@ export default function PricingPage() {
                 <thead>
                   <tr className="border-b border-white/10 bg-[#0B0D10] font-mono text-xs uppercase tracking-wider text-slate-400">
                     <th className="px-5 py-4 w-2/5">Capability</th>
-                    <th className="px-5 py-4 text-center">Growth ($697)</th>
+                    <th className="px-5 py-4 text-center">Growth ($297)</th>
                     <th className="border-x border-white/8 bg-[#2DD4BF]/8 px-5 py-4 text-center font-bold text-[#2DD4BF]">
-                      Scale ($997)
+                      Scale ($497)
                     </th>
-                    <th className="px-5 py-4 text-center">Agency ($1,997)</th>
+                    <th className="px-5 py-4 text-center">Agency ($797)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/8 text-sm">

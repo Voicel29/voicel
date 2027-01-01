@@ -103,13 +103,13 @@ function inferTierFromMonthlyUsd(monthlyUsd: number): {
   tier: PlanTier;
   mrrUsd: number;
 } {
-  if (monthlyUsd >= 1500) {
+  if ([677, 797, 1997, 8124, 20369].includes(Math.round(monthlyUsd)) || monthlyUsd >= 1500) {
     return { tier: "agency", mrrUsd: Math.round(monthlyUsd) };
   }
-  if (monthlyUsd >= 850) {
+  if ([422, 497, 997, 5064, 10169].includes(Math.round(monthlyUsd)) || monthlyUsd >= 850) {
     return { tier: "scale", mrrUsd: Math.round(monthlyUsd) };
   }
-  if (monthlyUsd >= 400) {
+  if ([252, 297, 697, 3024, 7109].includes(Math.round(monthlyUsd)) || monthlyUsd >= 400) {
     return { tier: "growth", mrrUsd: Math.round(monthlyUsd) };
   }
   return { tier: "free", mrrUsd: 0 };
@@ -317,11 +317,11 @@ async function reconcileStripeToSupabase(
       const metaTier = (sub.metadata?.plan_tier || "").trim().toLowerCase();
       const inferred =
         metaTier === "agency"
-          ? { tier: "agency" as PlanTier, mrrUsd: monthlyUsd || 1997 }
+          ? { tier: "agency" as PlanTier, mrrUsd: monthlyUsd || 797 }
           : metaTier === "scale"
-            ? { tier: "scale" as PlanTier, mrrUsd: monthlyUsd || 997 }
+            ? { tier: "scale" as PlanTier, mrrUsd: monthlyUsd || 497 }
             : metaTier === "growth"
-              ? { tier: "growth" as PlanTier, mrrUsd: monthlyUsd || 697 }
+              ? { tier: "growth" as PlanTier, mrrUsd: monthlyUsd || 297 }
               : inferTierFromMonthlyUsd(monthlyUsd);
 
       if (inferred.tier === "free") continue;

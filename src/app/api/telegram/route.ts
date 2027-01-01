@@ -369,9 +369,9 @@ export async function buildAccountExecutiveDigestHtml(opts: {
       ).length;
 
       const tierMrrMap: Record<string, number> = {
-        agency: 1997,
-        scale: 997,
-        growth: 697,
+        agency: 797,
+        scale: 497,
+        growth: 297,
       };
       let liveMrr = 0;
       let payingCount = 0;

@@ -58,7 +58,7 @@ const OPERATOR_STACK = [
   {
     icon: Zap,
     title: "Lifetime Voicel Operator OS + All Future Core Features ($0/mo Forever)",
-    value: "$11,964/yr value",
+    value: "$5,964/yr value",
     desc: "1 Living Cell, up to 5 rep seats, 6-Channel Gemini AI Blitz Cooker, WebRTC Power Dialer + Call via My Phone ($0), Zero-CSV Chrome Extractor, and sub-15s AI Zoe inbound speed-to-lead. Every future core Voicel upgrade included free for life.",
   },
   {
@@ -88,7 +88,7 @@ const OPERATOR_STACK = [
   {
     icon: Calendar,
     title: "Annual US Founder Meetup — Paid VIP Event Ticket & Hosted Meals",
-    value: "$997 value",
+    value: "$497 value",
     desc: "1 complimentary VIP admission pass + hosted founder dinners/meals at our private US Founding Partner Meetup (primary account holder; travel & lodging self-covered).",
   },
 ] as const;
@@ -97,8 +97,8 @@ const AGENCY_STACK = [
   {
     icon: Layers,
     title: "Lifetime Agency Multi-Cell OS — Unlimited Client Cells & Seats ($0/mo Forever)",
-    value: "$23,964/yr value",
-    desc: "Replaces the $1,997/mo Agency plan forever. Unlimited isolated Client Cells, 1-Click Living Cell Swap, 10-Second Vertical Blueprint Cloning, unlimited rep seats, and every future Voicel feature included free for life.",
+    value: "$9,564/yr value",
+    desc:     "Replaces the $797/mo Agency plan forever. Unlimited isolated Client Cells, 1-Click Living Cell Swap, 10-Second Vertical Blueprint Cloning, unlimited rep seats, and every future Voicel feature included free for life.",
   },
   {
     icon: Globe,
@@ -139,7 +139,7 @@ const GUARDRAIL_FAQS = [
   },
   {
     q: "How do I pay for AI Zoe minutes & local Twilio lines after my Lifetime unlock?",
-    a: "Your one-time Founding payment permanently eliminates the $697–$1,997/mo software subscription forever. Once your Lifetime Cell is active, you simply add any credit or debit card inside Workspace Settings → Usage Wallet (+$25 / +$50 / Auto-Recharge) for raw carrier numbers ($4.50/mo), AI Zoe talk minutes ($0.24/min), and first-time carrier lookups ($0.004; repeat cached lookups are $0.000).",
+    a: "Your one-time Founding payment permanently eliminates the $297–$797/mo software subscription forever. Once your Lifetime Cell is active, you simply add any credit or debit card inside Workspace Settings → Usage Wallet (+$25 / +$50 / Auto-Recharge) for raw carrier numbers ($4.50/mo), AI Zoe talk minutes ($0.24/min), 1-Tap Video Consult minutes ($0.05/participant-min), and first-time carrier lookups ($0.004; repeat cached lookups are $0.000).",
   },
   {
     q: "How quickly do my website, AI commercials, and custom extension ship?",
@@ -546,7 +546,7 @@ function FoundingPageInner() {
 
           <p className="text-sm sm:text-base text-slate-300 max-w-3xl mx-auto leading-relaxed">
             Public Voicel plans run{" "}
-            <strong className="text-white">$697 to $1,997 every month</strong>.
+            <strong className="text-white">$297 to $797 every month</strong>.
             For our first{" "}
             <strong className="text-amber-300">25 Founding Partners</strong>,
             lock in{" "}
@@ -621,7 +621,7 @@ function FoundingPageInner() {
                   Founding Operator
                 </h2>
                 <p className="text-xs text-slate-400 mt-1">
-                  Replaces $997/mo Scale Plan ($11,964/yr) — pays for itself in
+                  Replaces $497/mo Scale Plan ($5,964/yr) — pays for itself in
                   6 weeks.
                 </p>
               </div>
@@ -636,7 +636,7 @@ function FoundingPageInner() {
                   </span>
                 </div>
                 <span className="font-mono text-xs line-through text-slate-500">
-                  $17,711+ stack
+                  $5,964+ stack
                 </span>
               </div>
 
@@ -726,7 +726,7 @@ function FoundingPageInner() {
                   Founding Agency Multi-Cell
                 </h2>
                 <p className="text-xs text-slate-300 mt-1">
-                  Replaces $1,997/mo Agency OS ($23,964/yr) — equals just 2
+                  Replaces $797/mo Agency OS ($9,564/yr) — equals just 5
                   months of standard billing.
                 </p>
               </div>

@@ -971,7 +971,7 @@ export const DEFAULT_NUCLEUS_PLAYBOOKS: NucleusPlaybookItem[] = [
       painPointSolved:
         "clients waiting hours to call paid leads and blaming your agency's ads",
       proofPoint:
-        "3.4x more booked client appointments + Founding Agency lifetime spots open before Dec 31 (zero $1,997/mo software bill)",
+        "3.4x more booked client appointments + Founding Agency lifetime spots open before Dec 31 (zero $797/mo software bill)",
       bookingLink: "https://voicel.xyz/founding",
       ctaQuestion:
         "Want me to trigger a 12-second live AI Zoe test call to your cell right now?",

@@ -451,7 +451,7 @@ export default function AgencyPage() {
         <div>
           <div className="flex items-center gap-2">
             <span className="px-2 py-0.5 rounded bg-[#2DD4BF]/15 text-[#2DD4BF] text-[10px] font-extrabold uppercase tracking-wider">
-              Agency Command ($1,997/mo Tier)
+              Agency Command ($797/mo Tier)
             </span>
             <span className="text-xs text-slate-400">
               · Multi-Cell Biological Isolation

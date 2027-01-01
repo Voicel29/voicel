@@ -6,7 +6,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
-  BarChart3,
   Bot,
   Building2,
   Check,
@@ -78,7 +77,7 @@ const TEAM_MODULES = [
     bullets: [
       "Duplicates Offer Nucleus DNA, persuasion angles & Zoe rules in 1 click",
       "Onboard new retainer clients in minutes instead of days",
-      "Unlimited Client Cells & unlimited rep seats on Agency ($1,997/mo)",
+      "Unlimited Client Cells & unlimited rep seats on Agency ($797/mo)",
     ],
     icon: Copy,
   },
@@ -171,10 +170,10 @@ export default function FeaturesTeamPage() {
             </h1>
 
             <p className="mt-6 max-w-xl text-base leading-relaxed text-slate-400">
-              Run an internal sales floor on Growth ($697) or Scale ($997)—or
+              Run an internal sales floor on Growth ($297) or Scale ($497)—or
               unlock unlimited isolated{" "}
               <strong className="text-slate-200">Client Cells</strong> on Agency
-              ($1,997) to reload leads, Offer Nucleus, 6-Channel AI Blitz, and
+              ($797) to reload leads, Offer Nucleus, 6-Channel AI Blitz, and
               AI Zoe per client in one click.
             </p>
 
@@ -379,7 +378,7 @@ export default function FeaturesTeamPage() {
             },
             {
               val: "Unlimited",
-              label: "Client Cells & rep seats on the $1,997/mo Agency plan.",
+              label: "Client Cells & rep seats on the $797/mo Agency plan.",
               icon: Users,
             },
             {
@@ -507,8 +506,8 @@ export default function FeaturesTeamPage() {
             <span className="text-[#2DD4BF]">launch in minutes.</span>
           </h2>
           <p className="mx-auto mt-5 max-w-xl text-base leading-relaxed text-slate-400">
-            Growth ($697 · 3 seats), Scale ($997 · 10 seats), and Agency
-            Multi-Cell ($1,997 · Unlimited Client Cells &amp; seats).
+            Growth ($297 · 3 seats), Scale ($497 · 10 seats), and Agency
+            Multi-Cell ($797 · Unlimited Client Cells &amp; seats).
           </p>
           <div className="mt-10 flex flex-wrap justify-center gap-3">
             <Link

@@ -489,7 +489,7 @@ export default function SettingsPage() {
             href="/pricing"
             className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold text-xs px-4 py-2 rounded-xl"
           >
-            <span>Plans ($697 / $997 / $1,997)</span>
+            <span>Plans ($297 / $497 / $797)</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </Link>
         </div>

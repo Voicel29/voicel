@@ -21,9 +21,9 @@ const VOICEL_PLANS: Record<PlanTier, PlanDefinition> = {
     tier: "growth",
     name: "Voicel Growth Cell",
     description:
-      "1 Living Cell Workspace · 6-Channel AI Blitz Studio · Power Dialer · Sub-15s AI Zoe Included",
-    monthlyCents: 69700, // $697/mo
-    annualTotalCents: 710900, // ~$592.42/mo billed annually (-15%)
+      "1 Living Cell · up to 3 rep seats · 6-Channel AI Blitz · 1-Tap Video Consults · AI Zoe Included",
+    monthlyCents: 29700,
+    annualTotalCents: 302400,
     envMonthlyPriceKey: "STRIPE_PRICE_GROWTH_MONTHLY",
     envAnnualPriceKey: "STRIPE_PRICE_GROWTH_ANNUAL",
   },
@@ -31,9 +31,9 @@ const VOICEL_PLANS: Record<PlanTier, PlanDefinition> = {
     tier: "scale",
     name: "Voicel Scale Cell",
     description:
-      "High-Velocity Multi-Rep Cell · Priority Local Caller ID Pool · Batch 25 Gemini AI Cooker · AI Zoe Included",
-    monthlyCents: 99700, // $997/mo
-    annualTotalCents: 1016900, // ~$847.42/mo billed annually (-15%)
+      "1 Living Cell · up to 10 rep seats · Priority Local Caller ID Pool · 1-Tap Video Consults · AI Zoe Included",
+    monthlyCents: 49700,
+    annualTotalCents: 506400,
     envMonthlyPriceKey: "STRIPE_PRICE_SCALE_MONTHLY",
     envAnnualPriceKey: "STRIPE_PRICE_SCALE_ANNUAL",
   },
@@ -41,9 +41,9 @@ const VOICEL_PLANS: Record<PlanTier, PlanDefinition> = {
     tier: "agency",
     name: "Voicel Agency Multi-Cell OS",
     description:
-      "Unlimited Isolated Client Cells · 1-Click Cell Swap & Blueprint Cloning · Per-Client Offer Nucleus & AI Zoe",
-    monthlyCents: 199700, // $1,997/mo
-    annualTotalCents: 2036900, // ~$1,697.42/mo billed annually (-15%)
+      "Unlimited Client Cells · unlimited seats · 1-Click Cell Swap · 1-Tap Video Consults · AI Zoe Included",
+    monthlyCents: 79700,
+    annualTotalCents: 812400,
     envMonthlyPriceKey: "STRIPE_PRICE_AGENCY_MONTHLY",
     envAnnualPriceKey: "STRIPE_PRICE_AGENCY_ANNUAL",
   },

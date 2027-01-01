@@ -513,7 +513,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 1B. SaaS Plan Subscription ($697 Growth / $997 Scale / $1,997 Agency) OR Founding 25 License
+    // 1B. SaaS Plan Subscription ($297 Growth / $497 Scale / $797 Agency) OR Founding 25 License
     const isLifetimePaymentLink =
       checkoutKind === "founding_lifetime" ||
       metadata.plan_tier === "lifetime" ||
@@ -525,11 +525,17 @@ export async function POST(req: NextRequest) {
 
     const planTier = ["growth", "scale", "agency", "lifetime"].includes(rawPlan)
       ? rawPlan
-      : amountPaidUsd >= 1600
+      : [797, 8124, 1997, 20369].includes(Math.round(amountPaidUsd))
         ? "agency"
-        : amountPaidUsd >= 840
+        : [497, 5064, 997, 10169].includes(Math.round(amountPaidUsd))
           ? "scale"
-          : "growth";
+          : [297, 3024, 697, 7109].includes(Math.round(amountPaidUsd))
+            ? "growth"
+            : amountPaidUsd >= 1600
+              ? "agency"
+              : amountPaidUsd >= 840
+                ? "scale"
+                : "growth";
 
     let matchedOwnerId = info.ownerId;
 
@@ -553,9 +559,9 @@ export async function POST(req: NextRequest) {
         .eq("owner_id", matchedOwnerId);
 
       const tierMrrMap: Record<string, number> = {
-        agency: 1997,
-        scale: 997,
-        growth: 697,
+        agency: 797,
+        scale: 497,
+        growth: 297,
         lifetime: 0,
       };
 
@@ -566,7 +572,7 @@ export async function POST(req: NextRequest) {
             user_id: matchedOwnerId,
             ...(info.email ? { email: info.email } : {}),
             tier: planTier,
-            mrr_usd: tierMrrMap[planTier] ?? 697,
+            mrr_usd: tierMrrMap[planTier] ?? 297,
             ...(isLifetimePaymentLink
               ? { lifetime_license_paid_usd: amountPaidUsd }
               : {}),
@@ -603,9 +609,9 @@ export async function POST(req: NextRequest) {
     }
 
     const planDisplayMap: Record<string, string> = {
-      growth: "Growth ($697/mo)",
-      scale: "Scale ($997/mo)",
-      agency: "Agency Multi-Cell ($1,997/mo)",
+      growth: "Growth ($297/mo)",
+      scale: "Scale ($497/mo)",
+      agency: "Agency Multi-Cell ($797/mo)",
       lifetime: "Founding 25 Lifetime License",
     };
     const planLabel = planDisplayMap[planTier] || planTier.toUpperCase();
