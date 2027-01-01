@@ -30,8 +30,10 @@ import {
   Activity,
   Edit3,
   Copy,
+  Video,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
+import { getBrowserSupabase } from "@/lib/supabase";
 import type {
   CallOutcome,
   ProspectStatus,
@@ -156,6 +158,10 @@ export default function LeadDetailDrawer() {
     setSelectedListFilter,
     isCloudSynced,
     showToast,
+    activeCell,
+    activeNucleus,
+    viewerRole,
+    memberPermissions,
   } = useVoicel();
 
   const lead = useMemo(() => {
@@ -175,6 +181,8 @@ export default function LeadDetailDrawer() {
   const [noteChannel, setNoteChannel] = useState("Note");
   const [isUploading, setIsUploading] = useState(false);
   const [isDialingTwilio, setIsDialingTwilio] = useState(false);
+  const [videoMenuOpen, setVideoMenuOpen] = useState(false);
+  const [isCreatingVideo, setIsCreatingVideo] = useState(false);
   const [showPhoneQr, setShowPhoneQr] = useState(false);
   const [expandedZoeId, setExpandedZoeId] = useState<string | null>(null);
   const [quickOutcomeMode, setQuickOutcomeMode] = useState<
@@ -315,6 +323,82 @@ export default function LeadDetailDrawer() {
       setQuickOutcomeMode("twilio");
     } finally {
       setIsDialingTwilio(false);
+    }
+  };
+
+  const handleCreateVideoConsult = async (sendSmsMode: "twilio" | "phone" | "none") => {
+    if (!lead) return;
+    if (
+      viewerRole === "client_viewer" ||
+      (viewerRole === "agency_team" &&
+        !memberPermissions.allowOutbound)
+    ) {
+      showToast("Video consult requires outbound access");
+      return;
+    }
+    setIsCreatingVideo(true);
+    try {
+      const sb = getBrowserSupabase();
+      const session = sb ? await sb.auth.getSession() : null;
+      const token = session?.data.session?.access_token;
+      if (!token) {
+        showToast("Sign in to create a video consult");
+        return;
+      }
+      const response = await fetch("/api/video/room", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          workspaceId: activeCell.id,
+          prospectId: lead.id,
+          prospectName: lead.name,
+          prospectPhone: lead.phone,
+          sendSms: sendSmsMode === "twilio",
+          quoteTitle: "Written Estimate",
+          quoteAmountUsd: null,
+          quoteLinkUrl: activeNucleus.bookingLink,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        joinUrl?: string;
+        repJoinUrl?: string;
+        smsHref?: string;
+        error?: string;
+        demoMode?: boolean;
+      };
+      if (!response.ok || !data.ok) {
+        showToast(data.error || "Unable to create video consult");
+        return;
+      }
+      if (data.joinUrl) {
+        await navigator.clipboard?.writeText(data.joinUrl).catch(() => undefined);
+      }
+      logDirectChannelLaunch({
+        prospectId: lead.id,
+        kind: "note",
+        label: `[VIDEO] Consult link: ${data.joinUrl || ""}`,
+        destination: data.joinUrl,
+      });
+      if (sendSmsMode === "phone" && data.smsHref) {
+        window.location.href = data.smsHref;
+      }
+      if (data.repJoinUrl) {
+        window.open(data.repJoinUrl, "_blank", "noopener,noreferrer");
+      }
+      showToast(
+        data.demoMode
+          ? "Demo video room created and link copied"
+          : "Video consult created and link copied"
+      );
+    } catch {
+      showToast("Unable to start video consult");
+    } finally {
+      setIsCreatingVideo(false);
+      setVideoMenuOpen(false);
     }
   };
 
@@ -650,6 +734,53 @@ export default function LeadDetailDrawer() {
               )}
               <span>Call via Twilio</span>
             </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setVideoMenuOpen((open) => !open)}
+                disabled={
+                  !lead.phone ||
+                  isCreatingVideo ||
+                  viewerRole === "client_viewer" ||
+                  (viewerRole === "agency_team" &&
+                    !memberPermissions.allowOutbound)
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 disabled:opacity-40 border border-[#2DD4BF]/40 text-[#2DD4BF] text-xs font-bold px-3 py-1.5 cursor-pointer"
+              >
+                {isCreatingVideo ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Video className="w-3.5 h-3.5" />
+                )}
+                <span>Video Consult</span>
+              </button>
+              {videoMenuOpen && (
+                <div className="absolute right-0 mt-2 w-56 rounded-xl border border-white/12 bg-[#11151A] p-1.5 shadow-2xl z-50">
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateVideoConsult("twilio")}
+                    className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-[#2DD4BF]/10"
+                  >
+                    Text Link via Twilio
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateVideoConsult("phone")}
+                    className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-[#2DD4BF]/10"
+                  >
+                    Text Link via My Phone ($0)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateVideoConsult("none")}
+                    className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-[#2DD4BF]/10"
+                  >
+                    Copy Link &amp; Open Host Room
+                  </button>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"

@@ -33,6 +33,7 @@ import {
   SkipForward,
   BrainCircuit,
   ExternalLink,
+  Video,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
@@ -134,6 +135,8 @@ export default function PowerDialerPage() {
     setActiveLeadDrawerId,
     addProspectNote,
     showToast,
+    viewerRole,
+    memberPermissions,
   } = useVoicel();
 
   const deviceRef = useRef<MinimalTwilioDevice | null>(null);
@@ -161,6 +164,8 @@ export default function PowerDialerPage() {
   const [showSmsBox, setShowSmsBox] = useState<boolean>(false);
   const [smsDraft, setSmsDraft] = useState<string>("");
   const [isSendingSms, setIsSendingSms] = useState<boolean>(false);
+  const [isCreatingVideo, setIsCreatingVideo] = useState<boolean>(false);
+  const [videoMenuOpen, setVideoMenuOpen] = useState<boolean>(false);
 
   // Dialable queue (supports both Master lists and Auto-Segmented Channel Sub-Lists)
   const dialQueue = useMemo(() => {
@@ -560,6 +565,74 @@ export default function PowerDialerPage() {
       );
     }
     setShowSmsBox((v) => !v);
+  };
+
+  const handleCreateVideoConsult = async (sendSmsMode: "twilio" | "phone" | "none") => {
+    if (!currentLead) return;
+    if (
+      viewerRole === "client_viewer" ||
+      (viewerRole === "agency_team" &&
+        !memberPermissions.allowOutbound)
+    ) {
+      showToast("Video consult requires outbound access");
+      return;
+    }
+    setIsCreatingVideo(true);
+    try {
+      const sb = getBrowserSupabase();
+      const session = sb ? await sb.auth.getSession() : null;
+      const token = session?.data.session?.access_token;
+      if (!token) {
+        showToast("Sign in to create a video consult");
+        return;
+      }
+      const response = await fetch("/api/video/room", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          workspaceId: activeCell.id,
+          prospectId: currentLead.id,
+          prospectName: currentLead.name,
+          prospectPhone: currentLead.phone,
+          sendSms: sendSmsMode === "twilio",
+          quoteTitle: "Written Estimate",
+          quoteLinkUrl: activeNucleus.bookingLink,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        joinUrl?: string;
+        repJoinUrl?: string;
+        smsHref?: string;
+        error?: string;
+      };
+      if (!response.ok || !data.ok) {
+        showToast(data.error || "Unable to create video consult");
+        return;
+      }
+      if (data.joinUrl) {
+        await navigator.clipboard?.writeText(data.joinUrl).catch(() => undefined);
+      }
+      addProspectNote(
+        currentLead.id,
+        `[VIDEO] Consult link: ${data.joinUrl || ""}`,
+        "VIDEO"
+      );
+      if (sendSmsMode === "phone" && data.smsHref) {
+        window.location.href = data.smsHref;
+      }
+      if (data.repJoinUrl) {
+        window.open(data.repJoinUrl, "_blank", "noopener,noreferrer");
+      }
+      showToast("Video consult link copied");
+    } catch {
+      showToast("Unable to start video consult");
+    } finally {
+      setIsCreatingVideo(false);
+    }
   };
 
   const handleSendNativePhoneSms = () => {
@@ -1111,6 +1184,41 @@ export default function PowerDialerPage() {
                         <span>Quick SMS (My Phone $0 or Twilio)</span>
                       </button>
                     )}
+
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setVideoMenuOpen((open) => !open)}
+                        disabled={
+                          !currentLead.phone ||
+                          isCreatingVideo ||
+                          viewerRole === "client_viewer" ||
+                          (viewerRole === "agency_team" &&
+                            !memberPermissions.allowOutbound)
+                        }
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#2DD4BF] hover:underline disabled:opacity-40 cursor-pointer"
+                      >
+                        {isCreatingVideo ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Video className="w-3.5 h-3.5" />
+                        )}
+                        <span>Video Consult</span>
+                      </button>
+                      {videoMenuOpen && (
+                        <div className="absolute right-0 mt-2 w-56 rounded-xl border border-white/12 bg-[#11151A] p-1.5 shadow-2xl z-50">
+                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("twilio"); }} className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-[#2DD4BF]/10">
+                            Text Link via Twilio
+                          </button>
+                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("phone"); }} className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-[#2DD4BF]/10">
+                            Text Link via My Phone ($0)
+                          </button>
+                          <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("none"); }} className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-[#2DD4BF]/10">
+                            Copy Link &amp; Open Host Room
+                          </button>
+                        </div>
+                      )}
+                    </div>
 
                     <button
                       type="button"

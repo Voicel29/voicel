@@ -391,6 +391,7 @@ export default function SettingsPage() {
       },
       { label: "Vapi Voice AI End-of-Call Webhook", path: "/api/webhooks/vapi" },
       { label: "Stripe Checkout & Wallet Webhook", path: "/api/webhooks/stripe" },
+      { label: "Daily Video Consult Room API", path: "/api/video/room" },
     ];
 
     const results: EndpointDiag[] = [];
