@@ -17,9 +17,12 @@ import {
   Globe,
   HelpCircle,
   Layers,
+  Menu,
   Loader2,
   LogOut,
   MessageSquare,
+  LayoutDashboard,
+  Zap,
   Phone,
   Plus,
   Search,
@@ -122,6 +125,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [cellMenuOpen, setCellMenuOpen] = useState(false);
   const [notifMenuOpen, setNotifMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [commandQuery, setCommandQuery] = useState("");
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -335,8 +339,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
+      {/* MOBILE WORKSPACE HEADER */}
+      <header className="md:hidden sticky top-0 z-40 h-14 bg-[#0A0A0A]/95 backdrop-blur-md border-b border-[#262626] px-3 flex items-center justify-between gap-2 shrink-0">
+        <Link href="/dashboard" className="flex items-center gap-2 shrink-0">
+          <VoicelBrandMark className="w-7 h-7 shrink-0" />
+          <span className="font-mono text-xs font-extrabold tracking-wider text-[#EDEDED]">
+            VOICEL
+          </span>
+        </Link>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          className="min-w-0 max-w-[150px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#262626] bg-[#111111] px-2 py-1.5 text-[11px] font-semibold text-[#EDEDED]"
+        >
+          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: activeCell.accentHex }} />
+          <span className="truncate">{activeCell.name}</span>
+          <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#A1A1AA]" />
+        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <ThemeToggle />
+          <button
+            type="button"
+            onClick={() => openDialModal("")}
+            className="inline-flex items-center justify-center min-h-10 min-w-10 rounded-lg bg-[#0D9488] px-2.5 text-xs font-bold text-white"
+            aria-label="Open dialer"
+          >
+            <Phone className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="inline-flex items-center justify-center min-h-10 min-w-10 rounded-lg border border-[#262626] bg-[#111111] text-[#EDEDED]"
+            aria-label="Open navigation menu"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
       {/* STICKY TOP WORKSPACE BAR */}
-      <header className="sticky top-0 z-40 h-15 bg-[#0B0D10]/95 backdrop-blur-md border-b border-white/10 px-4 sm:px-6 lg:px-8 flex items-center gap-3 shrink-0">
+      <header className="hidden md:flex sticky top-0 z-40 h-15 bg-[#0A0A0A]/95 backdrop-blur-md border-b border-[#262626] px-4 sm:px-6 lg:px-8 items-center gap-3 shrink-0">
         {/* 1. STATIONARY LEFT ZONE */}
         <div className="flex items-center gap-2.5 shrink-0 pr-3 border-r border-white/10">
           <Link href="/dashboard" className="flex items-center gap-2 shrink-0 group">
@@ -459,8 +501,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         {/* 2. CENTER CHRONOLOGICAL 5-STEP WORKFLOW */}
-        <nav aria-label="Primary workflow" className="flex-1 min-w-0 flex justify-center">
-          <div className="flex items-center justify-center gap-1 xl:gap-2">
+        <nav aria-label="Primary workflow" className="flex-1 min-w-0 overflow-x-auto no-scrollbar flex justify-start xl:justify-center">
+          <div className="flex items-center gap-1 xl:gap-1.5 whitespace-nowrap">
             {viewerRole !== "owner" ? (
               <>
                 <Link href="/dashboard" className="inline-flex items-center px-2 py-1.5 text-xs font-semibold text-slate-300 hover:text-[#2DD4BF]">
@@ -926,8 +968,56 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
+      {/* MOBILE NAVIGATION DRAWER */}
+      {mobileMenuOpen && (
+        <div className="md:hidden fixed inset-0 z-[70] bg-black/70" role="dialog" aria-modal="true">
+          <button
+            type="button"
+            aria-label="Close navigation"
+            className="absolute inset-0"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="absolute right-0 top-0 h-full w-[min(86vw,320px)] bg-[#0A0A0A] border-l border-[#262626] p-4 overflow-y-auto">
+            <div className="flex items-center justify-between pb-4 border-b border-[#262626]">
+              <span className="font-mono text-xs font-bold uppercase tracking-wider text-[#EDEDED]">Navigation</span>
+              <button type="button" onClick={() => setMobileMenuOpen(false)} className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-lg border border-[#262626] text-[#EDEDED]" aria-label="Close">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <nav className="mt-3 grid gap-1">
+              {[
+                ["Command", "/dashboard"],
+                ["Brain / Nucleus", "/nucleus"],
+                ["Lead Vault", "/prospects"],
+                ["Calendar", "/calendar"],
+                ["Client Sites", "/sites"],
+                ["6-Ch Blitz", "/blitz"],
+                ["Power Dialer", "/dialer"],
+                ["Calls", "/calls"],
+                ["AI Zoe", "/zoe"],
+                ["Inbox", "/inbox"],
+                ["Settings", "/settings"],
+              ].map(([label, href]) => (
+                <Link
+                  key={href}
+                  href={href}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={`min-h-11 flex items-center rounded-lg border px-3 text-sm font-semibold ${
+                    pathname === href
+                      ? "border-[#0D9488]/50 bg-[#0D9488]/10 text-[#14B8A6]"
+                      : "border-transparent text-[#A1A1AA] hover:border-[#262626] hover:bg-[#111111] hover:text-[#EDEDED]"
+                  }`}
+                >
+                  {label}
+                </Link>
+              ))}
+            </nav>
+          </aside>
+        </div>
+      )}
+
       {/* MAIN PAGE CONTENT — BALANCED CALLCLOUD GUTTERS ACROSS ALL SCREENS */}
-      <main className="flex-1 min-h-0 flex flex-col">
+      <main className="flex-1 min-h-0 flex flex-col pb-16 md:pb-0">
         {hasSelfManagedContainer ? (
           children
         ) : (
@@ -1176,6 +1266,49 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* FLOATING AI CHLOE AUTONOMOUS OPERATOR PILL & SCHEDULER */}
       {viewerRole === "owner" && <AiChloeCopilot />}
+
+      {/* MOBILE FIXED QUICK NAV */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-50 grid grid-cols-5 h-[64px] pb-[env(safe-area-inset-bottom)] border-t border-[#262626] bg-[#0A0A0A]/98 backdrop-blur-md"
+      >
+        {[
+          { label: "Command", href: "/dashboard", icon: LayoutDashboard },
+          { label: "Vault", href: "/prospects", icon: Layers },
+          { label: "Blitz", href: "/blitz", icon: Zap },
+          { label: "Dialer", href: "/dialer", icon: Phone },
+          { label: "More", href: "", icon: Menu },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active =
+            item.href && pathname?.startsWith(item.href);
+          if (!item.href) {
+            return (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="flex min-h-[52px] flex-col items-center justify-center gap-1 text-[10px] font-semibold text-[#A1A1AA]"
+              >
+                <Icon className="w-[18px] h-[18px]" />
+                <span>{item.label}</span>
+              </button>
+            );
+          }
+          return (
+            <Link
+              key={item.label}
+              href={item.href}
+              className={`flex min-h-[52px] flex-col items-center justify-center gap-1 text-[10px] font-semibold ${
+                active ? "text-[#14B8A6]" : "text-[#A1A1AA]"
+              }`}
+            >
+              <Icon className="w-[18px] h-[18px]" />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
 
       {/* GLOBAL TOAST NOTIFICATION (OFFSET ABOVE BOTTOM-RIGHT FOR AI CHLOE PILL) */}
       {toastMessage && (

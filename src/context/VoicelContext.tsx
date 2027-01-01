@@ -485,7 +485,7 @@ interface VoicelContextValue {
   purgeNoPhoneLeads: (options?: {
     workspaceId?: string;
     listName?: string;
-  }) => { removedCount: number };
+  }) => Promise<{ removedCount: number }>;
   mergeAndRenameLists: (
     input: {
       sourceLists: string[];
@@ -2319,31 +2319,94 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     [allProspects]
   );
 
-  const purgeNoPhoneLeads = useCallback(
-    (options?: { workspaceId?: string; listName?: string }) => {
-      let removedCount = 0;
-      const nextProspects = storeRef.current.allProspects.filter((prospect) => {
-        const matchesWorkspace =
-          !options?.workspaceId ||
-          !prospect.workspaceId ||
-          prospect.workspaceId === options.workspaceId;
-        const matchesList =
-          !options?.listName || prospect.listName === options.listName;
-        if (!matchesWorkspace || !matchesList) return true;
-        if (prospect.phone?.trim()) return true;
-        removedCount += 1;
-        return false;
-      });
-      setStore((prev) => {
-        return { ...prev, allProspects: nextProspects };
-      });
-      return { removedCount };
-    },
-    []
-  );
-
   const [activeLeadDrawerId, setActiveLeadDrawerId] = useState<string | null>(
     null
+  );
+
+  const purgeNoPhoneLeads = useCallback(
+    async (options?: { workspaceId?: string; listName?: string }) => {
+      const live = storeRef.current;
+      const houseCell = live.clientCells.find((cell) => cell.type === "house");
+      const requestedWorkspace =
+        options?.workspaceId || live.activeCellId;
+      const targetWorkspace =
+        requestedWorkspace === "house"
+          ? houseCell?.id || activeCell.id
+          : requestedWorkspace;
+      const allLists =
+        !options?.listName ||
+        options.listName === "All" ||
+        options.listName === "ALL_LISTS";
+
+      const purgedIds = new Set<string>();
+      const purgedUuidIds: string[] = [];
+      const nextProspects = live.allProspects.filter((prospect) => {
+        const prospectWorkspace = prospect.workspaceId || "house";
+        const matchesWorkspace =
+          prospectWorkspace === targetWorkspace ||
+          ((targetWorkspace === houseCell?.id ||
+            targetWorkspace === "house" ||
+            targetWorkspace === "cell-house") &&
+            (prospectWorkspace === "house" ||
+              prospectWorkspace === "cell-house"));
+        const matchesList =
+          allLists || prospect.listName === options?.listName;
+        if (!matchesWorkspace || !matchesList) return true;
+
+        const phone = String(prospect.phone || "")
+          .trim()
+          .toLowerCase();
+        const missingPhone =
+          !phone ||
+          phone === "—" ||
+          phone === "-" ||
+          phone === "n/a" ||
+          phone === "na" ||
+          phone === "none" ||
+          phone === "unknown";
+        if (!missingPhone) return true;
+
+        purgedIds.add(prospect.id);
+        if (isUuid(prospect.id)) purgedUuidIds.push(prospect.id);
+        return false;
+      });
+
+      if (purgedIds.size === 0) {
+        return { removedCount: 0 };
+      }
+
+      const nextStore = { ...live, allProspects: nextProspects };
+      storeRef.current = nextStore;
+      setStore(nextStore);
+      setActiveLeadDrawerId((current) =>
+        current && purgedIds.has(current) ? null : current
+      );
+
+      try {
+        const token = await getAccessToken();
+        if (token && purgedUuidIds.length > 0) {
+          for (let index = 0; index < purgedUuidIds.length; index += 100) {
+            const chunk = purgedUuidIds.slice(index, index + 100);
+            const response = await fetch("/api/prospects", {
+              method: "DELETE",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ ids: chunk }),
+            });
+            if (!response.ok) {
+              throw new Error(`Cloud purge failed (${response.status})`);
+            }
+          }
+        }
+      } catch {
+        // The local purge remains immediate; cloud sync will retry on refresh.
+      }
+
+      return { removedCount: purgedIds.size };
+    },
+    []
   );
   const [dialModalOpen, setDialModalOpen] = useState(false);
   const [dialModalNumber, setDialModalNumber] = useState("");

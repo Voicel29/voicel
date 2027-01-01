@@ -1504,7 +1504,7 @@ export default function ProspectsPage() {
   };
 
   return (
-    <div className="h-[calc(100vh-3.75rem)] overflow-hidden flex flex-col px-4 sm:px-6 py-4 gap-3">
+    <div className="min-h-screen overflow-y-auto pb-24 lg:h-[calc(100vh-3.75rem)] lg:overflow-hidden flex flex-col px-4 sm:px-6 py-4 gap-3">
       {/* 1. PINNED TOP COMMAND HEADER (`shrink-0`) */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 shrink-0">
         <div>
@@ -1842,13 +1842,29 @@ export default function ProspectsPage() {
             {noPhoneInScopeCount > 0 && (
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   if (!armedPurgeNoPhone) {
                     setArmedPurgeNoPhone(true);
                     return;
                   }
+                  const purgedIds = new Set(
+                    listScopedProspects
+                      .filter((p) => !hasValid10DigitPhone(p.phone))
+                      .map((p) => p.id)
+                  );
                   setArmedPurgeNoPhone(false);
-                  purgeNoPhoneLeads({ listName: listFilter });
+                  setSelectedIds((prev) =>
+                    prev.filter((id) => !purgedIds.has(id))
+                  );
+                  const result = await purgeNoPhoneLeads({
+                    workspaceId: activeCell.id,
+                    listName: listFilter,
+                  });
+                  showToast(
+                    result.removedCount > 0
+                      ? `Purged ${result.removedCount.toLocaleString()} no-phone lead${result.removedCount === 1 ? "" : "s"}`
+                      : "No no-phone leads found"
+                  );
                   setCurrentPage(1);
                 }}
                 title="Remove leads missing a valid 10-digit phone number from the current list view"
@@ -2073,7 +2089,7 @@ export default function ProspectsPage() {
       </div>
 
       {/* 4. MAIN FIXED-FRAME TABLE SHELL (`flex-1 min-h-0 flex flex-col`) */}
-      <div className="flex-1 min-h-0 bg-[#11151A] border border-white/10 rounded-2xl overflow-hidden flex flex-col">
+      <div className="flex-none min-h-[520px] lg:flex-1 lg:min-h-0 bg-[#11151A] border border-white/10 rounded-2xl overflow-hidden flex flex-col">
         <div className="px-4 py-2.5 border-b border-white/8 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shrink-0">
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
             {STATUS_TABS.map((tab) => {

@@ -264,3 +264,101 @@ html[data-theme="light"] [class*="divide-white/"]:not(.voicel-keep-dark) > :not(
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Vercel Geist monochrome surface system */
+:root,
+html[data-theme="dark"] {
+  --bg-obsidian: #000000;
+  --bg-surface: #0a0a0a;
+  --bg-elevated: #111111;
+  --accent-mint: #14b8a6;
+  --text-primary: #ededed;
+  --text-muted: #a1a1aa;
+}
+
+html,
+html[data-theme="dark"],
+html[data-theme="dark"] body {
+  background-color: #000000 !important;
+  color: #ededed !important;
+}
+
+html[data-theme="light"] {
+  --bg-obsidian: #fafafa;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f5f5f5;
+  --accent-mint: #0d9488;
+  --text-primary: #171717;
+  --text-muted: #525252;
+}
+
+html[data-theme="light"],
+html[data-theme="light"] body {
+  background-color: #fafafa !important;
+  color: #171717 !important;
+}
+
+html[data-theme="dark"] .bg-\[\#0B0D10\],
+html[data-theme="dark"] .bg-\[\#11151A\],
+html[data-theme="dark"] .bg-\[\#0E1217\],
+html[data-theme="dark"] .bg-\[\#1A2027\],
+html[data-theme="dark"] .bg-\[\#161B22\] {
+  background-color: #0a0a0a !important;
+}
+
+html[data-theme="dark"] [class*="border-white/"] {
+  border-color: #262626 !important;
+}
+
+html[data-theme="dark"] .text-slate-300,
+html[data-theme="dark"] .text-slate-400,
+html[data-theme="dark"] .text-slate-500,
+html[data-theme="dark"] .text-slate-600 {
+  color: #a1a1aa !important;
+}
+
+html[data-theme="light"] [class*="border-white/"] {
+  border-color: #e5e5e5 !important;
+}
+
+html[data-theme="light"] .bg-\[\#0B0D10\],
+html[data-theme="light"] .bg-\[\#11151A\],
+html[data-theme="light"] .bg-\[\#0E1217\],
+html[data-theme="light"] .bg-\[\#1A2027\],
+html[data-theme="light"] .bg-\[\#161B22\] {
+  background-color: #ffffff !important;
+}
+
+/* Preserve neutral/teal/danger button contrast. */
+html[data-theme="dark"] .voicel-keep-dark,
+html[data-theme="dark"] button.bg-\[\#171717\],
+html[data-theme="light"] button.bg-\[\#171717\] {
+  color: #ffffff !important;
+}
+
+html[data-theme="light"] .text-emerald-300,
+html[data-theme="light"] .text-emerald-400,
+html[data-theme="light"] .text-teal-300,
+html[data-theme="light"] .text-cyan-300,
+html[data-theme="light"] .text-sky-300,
+html[data-theme="light"] .text-pink-300,
+html[data-theme="light"] .text-purple-300,
+html[data-theme="light"] .text-indigo-300 {
+  color: #525252 !important;
+}
+
+@media (max-width: 767px) {
+  body {
+    overflow-x: hidden;
+  }
+
+  [role="dialog"] {
+    max-width: 100vw;
+  }
+
+  .fixed.inset-0.z-50,
+  .fixed.inset-0.z-60,
+  .fixed.inset-0.z-70 {
+    padding-bottom: calc(env(safe-area-inset-bottom) + 64px);
+  }
+}
