@@ -288,15 +288,19 @@ export async function upsertBookingProspect(opts: {
   guestName: string;
   guestEmail: string;
   guestPhone: string;
+  guestCompany?: string;
   guestNotes: string;
   title: string;
   startsAt: string;
   timezone: string;
+  includeInCrm?: boolean;
 }): Promise<string | null> {
+  if (opts.includeInCrm === false) return null;
+
   if (opts.prospectId) {
     const { data: existing } = await opts.admin
       .from("cell_prospects")
-      .select("id")
+      .select("id,name,company,email,phone,phone_e164,status")
       .eq("id", opts.prospectId)
       .eq("workspace_id", opts.workspaceId)
       .maybeSingle();
@@ -305,15 +309,57 @@ export async function upsertBookingProspect(opts: {
         .from("cell_prospects")
         .update({
           name: opts.guestName,
-          email: opts.guestEmail,
-          phone: opts.guestPhone,
-          phone_e164: normalizePhone(opts.guestPhone) || null,
+          company: opts.guestCompany?.trim() || existing.company || opts.guestName,
+          email: opts.guestEmail || existing.email || null,
+          phone: opts.guestPhone || existing.phone || null,
+          phone_e164: normalizePhone(opts.guestPhone) || existing.phone_e164 || null,
+          status: "Meeting booked",
           next_step: `Book: ${opts.title}`,
           updated_at: new Date().toISOString(),
         })
         .eq("id", String(existing.id));
+      await appendBookingNote(opts, String(existing.id));
       return String(existing.id);
     }
+  }
+
+  const guestPhoneLast10 = normalizePhone(opts.guestPhone).replace(/\D/g, "").slice(-10);
+  const guestEmail = opts.guestEmail.trim().toLowerCase();
+  let existing: Record<string, unknown> | null = null;
+  if (guestPhoneLast10 || guestEmail) {
+    const { data: prospects } = await opts.admin
+      .from("cell_prospects")
+      .select("id,name,company,email,phone,phone_e164,status")
+      .eq("workspace_id", opts.workspaceId)
+      .limit(500);
+    existing = (prospects || []).find((prospect) => {
+      const emailMatches =
+        guestEmail &&
+        String(prospect.email || "").trim().toLowerCase() === guestEmail;
+      const phoneDigits = String(prospect.phone_e164 || prospect.phone || "").replace(/\D/g, "").slice(-10);
+      const phoneMatches = guestPhoneLast10 && phoneDigits === guestPhoneLast10;
+      return Boolean(emailMatches || phoneMatches);
+    }) as Record<string, unknown> | null;
+  }
+
+  if (existing?.id) {
+    const prospectId = String(existing.id);
+    await opts.admin
+      .from("cell_prospects")
+      .update({
+        name: opts.guestName || String(existing.name || ""),
+        company: opts.guestCompany?.trim() || String(existing.company || "").trim() || opts.guestName,
+        email: opts.guestEmail || String(existing.email || "") || null,
+        phone: opts.guestPhone || String(existing.phone || "") || null,
+        phone_e164: normalizePhone(opts.guestPhone) || String(existing.phone_e164 || "") || null,
+        status: "Meeting booked",
+        next_step: `Book: ${opts.title}`,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", prospectId)
+      .eq("workspace_id", opts.workspaceId);
+    await appendBookingNote(opts, prospectId);
+    return prospectId;
   }
 
   const clientRef = `calendar-${crypto.randomBytes(8).toString("hex")}`;
@@ -324,19 +370,27 @@ export async function upsertBookingProspect(opts: {
       owner_id: opts.ownerId,
       client_ref_id: clientRef,
       name: opts.guestName,
-      company: "Calendar Booking",
+      company: opts.guestCompany?.trim() || opts.guestName,
       phone: opts.guestPhone,
       phone_e164: normalizePhone(opts.guestPhone) || null,
       email: opts.guestEmail,
       status: "Meeting booked",
       next_step: `Book: ${opts.title}`,
-      rep_owner: "Arnold",
+      rep_owner: null,
     })
     .select("id")
     .maybeSingle();
 
   if (!prospect?.id) return null;
   const prospectId = String(prospect.id);
+  await appendBookingNote(opts, prospectId);
+  return prospectId;
+}
+
+async function appendBookingNote(
+  opts: Parameters<typeof upsertBookingProspect>[0],
+  prospectId: string
+) {
   await opts.admin.from("cell_prospect_notes").insert({
     workspace_id: opts.workspaceId,
     prospect_id: prospectId,
@@ -345,7 +399,6 @@ export async function upsertBookingProspect(opts: {
     channel: "CALENDAR",
     body: `[CALENDAR BOOKED] ${opts.title} — ${formatInTimezone(opts.startsAt, opts.timezone)}${opts.guestNotes ? ` — ${opts.guestNotes}` : ""}`,
   });
-  return prospectId;
 }
 
 export async function notifyAppointmentBooked(opts: {

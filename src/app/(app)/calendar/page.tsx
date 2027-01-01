@@ -59,12 +59,14 @@ export default function CalendarHubPage() {
   const [manualOpen, setManualOpen] = useState(false);
   const [manual, setManual] = useState({
     guestName: "",
+    guestCompany: "",
     guestEmail: "",
     guestPhone: "",
     startsAt: "",
     durationMin: 15,
     title: "Voicel Consultation",
     guestNotes: "",
+    addToLeadVault: false,
   });
 
   const authHeaders = useCallback(async (): Promise<Record<string, string>> => {
@@ -125,7 +127,7 @@ export default function CalendarHubPage() {
       const res = await fetch("/api/calendar", {
         method: "POST",
         headers,
-        body: JSON.stringify({ workspaceId: activeCell.id, ...manual, booked_by: "host" }),
+        body: JSON.stringify({ workspaceId: activeCell.id, ...manual, addToLeadVault: manual.addToLeadVault, booked_by: "host" }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
@@ -298,12 +300,17 @@ export default function CalendarHubPage() {
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <input required value={manual.guestName} onChange={(event) => setManual({ ...manual, guestName: event.target.value })} placeholder="Guest name" className="h-10 rounded-lg border border-white/10 bg-[#0B0D10] px-3 text-sm" />
+              <input value={manual.guestCompany} onChange={(event) => setManual({ ...manual, guestCompany: event.target.value })} placeholder="Company (optional)" className="h-10 rounded-lg border border-white/10 bg-[#0B0D10] px-3 text-sm" />
               <input value={manual.guestEmail} onChange={(event) => setManual({ ...manual, guestEmail: event.target.value })} placeholder="Email" className="h-10 rounded-lg border border-white/10 bg-[#0B0D10] px-3 text-sm" />
               <input value={manual.guestPhone} onChange={(event) => setManual({ ...manual, guestPhone: event.target.value })} placeholder="Phone" className="h-10 rounded-lg border border-white/10 bg-[#0B0D10] px-3 text-sm" />
               <select value={manual.durationMin} onChange={(event) => setManual({ ...manual, durationMin: Number(event.target.value) })} className="h-10 rounded-lg border border-white/10 bg-[#0B0D10] px-3 text-sm"><option value={15}>15 minutes</option><option value={30}>30 minutes</option><option value={45}>45 minutes</option><option value={60}>60 minutes</option></select>
               <input required type="datetime-local" value={manual.startsAt} onChange={(event) => setManual({ ...manual, startsAt: event.target.value })} className="h-10 rounded-lg border border-white/10 bg-[#0B0D10] px-3 text-sm sm:col-span-2" />
               <input value={manual.title} onChange={(event) => setManual({ ...manual, title: event.target.value })} placeholder="Meeting title" className="h-10 rounded-lg border border-white/10 bg-[#0B0D10] px-3 text-sm sm:col-span-2" />
               <textarea value={manual.guestNotes} onChange={(event) => setManual({ ...manual, guestNotes: event.target.value })} placeholder="Notes" rows={3} className="rounded-lg border border-white/10 bg-[#0B0D10] px-3 py-2 text-sm sm:col-span-2" />
+              <label className="flex items-center gap-2 text-xs text-slate-300 sm:col-span-2">
+                <input type="checkbox" checked={manual.addToLeadVault} onChange={(event) => setManual({ ...manual, addToLeadVault: event.target.checked })} className="accent-[#2DD4BF]" />
+                Also add to Lead Vault CRM
+              </label>
             </div>
             {error && <p className="mt-3 text-xs text-red-400">{error}</p>}
             <button type="submit" disabled={saving} className="mt-4 h-11 w-full rounded-xl bg-[#2DD4BF] text-sm font-extrabold text-[#0B0D10]">

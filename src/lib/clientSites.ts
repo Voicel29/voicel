@@ -40,6 +40,7 @@ export interface LandingPageRow {
   calendar_slug: string;
   seo_title: string;
   seo_description: string;
+  custom_domain?: string | null;
   page_config: SitePageConfig;
   views_count: number;
   leads_count: number;
@@ -120,6 +121,20 @@ export async function findPublishedLandingPage(slug: string) {
     .select("*")
     .eq("slug", slug)
     .eq("status", "published")
+    .maybeSingle();
+  if (!data) return null;
+  const row = data as LandingPageRow;
+  row.page_config = hydrateSitePageConfig(row.page_config, row.business_name, row.niche);
+  return row;
+}
+
+export async function findLandingPageForPreview(slug: string) {
+  const admin = getSupabaseAdmin();
+  if (!admin) return null;
+  const { data } = await admin
+    .from("cell_landing_pages")
+    .select("*")
+    .eq("slug", slug)
     .maybeSingle();
   if (!data) return null;
   const row = data as LandingPageRow;

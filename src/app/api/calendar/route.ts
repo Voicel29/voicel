@@ -316,20 +316,8 @@ export async function POST(req: NextRequest) {
   const guestPhone = String(body.guestPhone || "").trim();
   const guestEmail = String(body.guestEmail || "").trim();
   const guestNotes = String(body.guestNotes || "").trim();
+  const guestCompany = String(body.guestCompany || "").trim();
   const title = String(body.title || profile.title).trim();
-  const prospectId = await upsertBookingProspect({
-    admin,
-    workspaceId,
-    ownerId: access.effectiveOwnerId,
-    prospectId: String(body.prospectId || "") || null,
-    guestName,
-    guestEmail,
-    guestPhone,
-    guestNotes,
-    title,
-    startsAt: startsAt.toISOString(),
-    timezone: profile.timezone,
-  });
 
   let roomId: string | null = null;
   let videoJoinUrl = "";
@@ -339,7 +327,7 @@ export async function POST(req: NextRequest) {
       admin,
       workspaceId,
       ownerId: access.effectiveOwnerId,
-      prospectId,
+      prospectId: null,
       guestName,
       guestPhone,
       startsAt: startsAt.toISOString(),
@@ -360,7 +348,7 @@ export async function POST(req: NextRequest) {
       workspace_id: workspaceId,
       owner_id: access.effectiveOwnerId,
       calendar_profile_id: profile.id,
-      prospect_id: prospectId,
+      prospect_id: null,
       video_room_id: roomId,
       guest_name: guestName,
       guest_email: guestEmail,
@@ -387,6 +375,10 @@ export async function POST(req: NextRequest) {
       "video_join_url",
       "host_video_join_url",
       "confirmation_sent_at",
+      "source",
+      "duration_min",
+      "timezone",
+      "meeting_url",
     ]
   );
   const appointment = appointmentResult.data;
@@ -396,6 +388,33 @@ export async function POST(req: NextRequest) {
   }
 
   const appt = appointment as AppointmentRow;
+  const prospectId = await upsertBookingProspect({
+    admin,
+    workspaceId,
+    ownerId: access.effectiveOwnerId,
+    prospectId: String(body.prospectId || "") || null,
+    guestName,
+    guestEmail,
+    guestPhone,
+    guestCompany,
+    guestNotes,
+    title,
+    startsAt: startsAt.toISOString(),
+    timezone: profile.timezone,
+    includeInCrm: body.addToLeadVault === true,
+  });
+  if (prospectId || roomId || videoJoinUrl || hostVideoJoinUrl) {
+    await admin
+      .from("cell_appointments")
+      .update({
+        prospect_id: prospectId,
+        video_room_id: roomId,
+        video_join_url: videoJoinUrl || null,
+        host_video_join_url: hostVideoJoinUrl || null,
+      })
+      .eq("id", appt.id)
+      .eq("workspace_id", workspaceId);
+  }
   await notifyAppointmentBooked({
     admin,
     profile,

@@ -183,6 +183,10 @@ export async function PATCH(req: NextRequest) {
   if (typeof body.calendar_slug === "string") patch.calendar_slug = body.calendar_slug.trim();
   if (typeof body.seo_title === "string") patch.seo_title = body.seo_title.trim();
   if (typeof body.seo_description === "string") patch.seo_description = body.seo_description.trim();
+  if (typeof body.custom_domain === "string") {
+    const domain = body.custom_domain.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    patch.custom_domain = domain || null;
+  }
   if (body.page_config && typeof body.page_config === "object") patch.page_config = body.page_config;
   patch.updated_at = new Date().toISOString();
 

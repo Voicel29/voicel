@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  ChevronLeft,
+  ChevronRight,
   Check,
   Copy,
   ExternalLink,
@@ -36,6 +38,8 @@ export default function SitesPage() {
   const [industryFilter, setIndustryFilter] = useState("All");
   const [showroomTab, setShowroomTab] = useState<"templates" | "roadmap">("templates");
   const [previewMode, setPreviewMode] = useState<"desktop" | "tablet" | "mobile">("desktop");
+  const [carouselIndex, setCarouselIndex] = useState(0);
+  const [carouselOpen, setCarouselOpen] = useState(false);
   const [undoStack, setUndoStack] = useState<LandingPageRow[]>([]);
   const [redoStack, setRedoStack] = useState<LandingPageRow[]>([]);
 
@@ -358,6 +362,36 @@ export default function SitesPage() {
     }
   }
 
+  async function openSavedPreview() {
+    if (!draft) return;
+    setSaving(true);
+    try {
+      const response = await authorizedFetch("/api/sites", {
+        method: "PATCH",
+        body: JSON.stringify({
+          id: draft.id,
+          workspaceId: activeCell.id,
+          slug: draft.slug,
+          status: draft.status,
+          business_name: draft.business_name,
+          niche: draft.niche,
+          trigger_ai_zoe: draft.trigger_ai_zoe,
+          calendar_slug: draft.calendar_slug,
+          seo_title: draft.seo_title,
+          seo_description: draft.seo_description,
+          page_config: draft.page_config,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to save preview");
+      window.open(`/p/${encodeURIComponent(data.site.slug)}?preview=1`, "_blank", "noopener,noreferrer");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Unable to open preview");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function copyPublicLink() {
     if (!draft) return;
     const url = `${window.location.origin}/p/${draft.slug}`;
@@ -366,6 +400,31 @@ export default function SitesPage() {
   }
 
   const accent = config.primaryHex || "#14B8A6";
+  const carouselTemplate = TEMPLATE_COLLECTION[carouselIndex] || TEMPLATE_COLLECTION[0];
+  const carouselConfig = carouselTemplate
+    ? hydrateSitePageConfig(carouselTemplate.buildConfig() as Partial<SitePageConfig>, carouselTemplate.name, carouselTemplate.industry)
+    : config;
+  const carouselDraft: LandingPageRow | null = carouselTemplate
+    ? {
+        id: "carousel-sample",
+        workspace_id: "sample",
+        owner_id: "sample",
+        prospect_id: null,
+        business_name: carouselTemplate.name,
+        niche: carouselTemplate.industry,
+        slug: `sample-${carouselTemplate.industry.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+        status: "published",
+        trigger_ai_zoe: false,
+        calendar_slug: "",
+        seo_title: `${carouselTemplate.name} | ${carouselTemplate.industry}`,
+        seo_description: `Live ${carouselTemplate.industry} sample`,
+        page_config: carouselConfig,
+        views_count: 0,
+        leads_count: 0,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }
+    : null;
 
   return (
     <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">
@@ -409,33 +468,64 @@ export default function SitesPage() {
                 <button key={filter} type="button" onClick={() => setIndustryFilter(filter)} className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-bold ${industryFilter === filter ? "border-[#0D9488] bg-[#0D9488]/10 text-[#14B8A6]" : "border-[#262626] text-[#A1A1AA]"}`}>{filter}</button>
               ))}
             </div>
-            <div className="grid flex-1 gap-4 overflow-y-auto p-5 md:grid-cols-2 lg:grid-cols-3">
-              {TEMPLATE_COLLECTION.filter((template) =>
-                industryFilter === "All" ||
-                template.industry.toLowerCase().includes(industryFilter.toLowerCase()) ||
-                (industryFilter === "HVAC" && /mechanical|hvac|plumb/i.test(template.industry))
-              ).map((template) => (
-                <article key={template.dayNumber} className="overflow-hidden rounded-2xl border border-[#262626] bg-[#111111]">
-                  <div className="relative h-44">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={`${template.previewThumbnailUrl}?auto=format&fit=crop&w=900&q=86`} alt="" className="h-full w-full object-cover" />
-                    <span className="absolute left-3 top-3 rounded-full bg-black/75 px-2.5 py-1 font-mono text-[10px] font-bold text-white">
-                      {template.live
-                        ? `DAY ${String(template.dayNumber).padStart(2, "0")} · LIVE SHOWSTOPPER`
-                        : `DAY ${String(template.dayNumber).padStart(2, "0")} · TEMPLATE`}
-                    </span>
-                  </div>
-                  <div className="p-4">
-                    <p className="text-[10px] font-bold uppercase tracking-wider" style={{ color: template.accentHex }}>{template.industry}</p>
-                    <h3 className="mt-1 text-lg font-black text-[#EDEDED]">{template.name}</h3>
-                    <p className="mt-1 text-xs text-[#A1A1AA]">{template.vibeLabel}</p>
-                    <div className="mt-4 grid grid-cols-2 gap-2">
-                      <button type="button" onClick={() => void createTemplateSite(template)} className="rounded-lg bg-[#EDEDED] px-3 py-2 text-xs font-black text-[#0A0A0A]">Use Showstopper</button>
-                      <button type="button" onClick={() => void createTemplateSite(template, true)} className="rounded-lg border border-[#262626] px-3 py-2 text-xs font-bold text-[#EDEDED]">AI Tailor</button>
+            <div className="flex min-h-0 flex-1">
+              <aside className="hidden w-52 shrink-0 border-r border-[#262626] p-4 sm:block">
+                {["All Showstoppers", "My Saved Sites", "Marketing & Creative", "Web & Design", "Home Services & Roofing", "Med Spa & Dental", "Remodeling & Solar", "30-Day Drop Schedule"].map((category) => (
+                  <button
+                    key={category}
+                    type="button"
+                    onClick={() => { setIndustryFilter(category === "All Showstoppers" ? "All" : category); if (category === "30-Day Drop Schedule") setShowroomTab("roadmap"); }}
+                    className={`mb-1 w-full rounded-lg px-3 py-2 text-left text-xs font-semibold ${industryFilter === category || (category === "All Showstoppers" && industryFilter === "All") ? "bg-[#14B8A6]/10 text-[#14B8A6]" : "text-[#A1A1AA] hover:bg-white/5 hover:text-white"}`}
+                  >
+                    {category}
+                  </button>
+                ))}
+              </aside>
+              <div className="grid flex-1 grid-cols-1 gap-5 overflow-y-auto p-5 md:grid-cols-2">
+                {TEMPLATE_COLLECTION.filter((template) =>
+                  industryFilter === "All" ||
+                  industryFilter === "All Showstoppers" ||
+                  template.industry.toLowerCase().includes(industryFilter.toLowerCase()) ||
+                  (industryFilter === "Home Services & Roofing" && /roof|storm|hvac|plumb/i.test(template.industry)) ||
+                  (industryFilter === "Med Spa & Dental" && /med spa|dental|aesth/i.test(template.industry)) ||
+                  (industryFilter === "Remodeling & Solar" && /remodel|pool|solar/i.test(template.industry))
+                ).map((template, index) => (
+                  <article
+                    key={`${template.dayNumber}-${template.name}`}
+                    className={`group relative min-h-[420px] overflow-hidden p-8 sm:p-12 ${index % 4 === 0 ? "bg-[#171717] text-white" : index % 4 === 1 ? "bg-[#E5E5E5] text-[#171717]" : index % 4 === 2 ? "bg-[#F3F4F6] text-[#171717]" : "bg-[#262626] text-white"}`}
+                  >
+                    <div className="absolute inset-x-8 top-8 bottom-20 overflow-hidden rounded-sm border border-black/10 shadow-2xl sm:inset-x-12 sm:top-12">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={template.previewThumbnailUrl} alt="" className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.03]" />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
+                      <div className="absolute bottom-5 left-5 max-w-[70%]">
+                        <p className="text-xs font-black uppercase tracking-[0.18em]" style={{ color: template.accentHex }}>{template.industry}</p>
+                        <h3 className="mt-2 text-2xl font-black text-white sm:text-3xl">{template.name}</h3>
+                      </div>
                     </div>
-                  </div>
-                </article>
-              ))}
+                    <div className="absolute bottom-5 right-5 z-10 h-[190px] w-[92px] overflow-hidden rounded-[22px] border-[5px] border-white bg-[#111] shadow-2xl sm:bottom-8 sm:right-8 sm:h-[220px] sm:w-[108px]">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={template.previewThumbnailUrl} alt="" className="h-full w-full object-cover" />
+                    </div>
+                    <span className="absolute bottom-5 left-5 z-10 rounded-full border border-current/20 bg-white/10 px-3 py-1 font-mono text-[10px] font-bold">Day {String(template.dayNumber).padStart(2, "0")}</span>
+                    <div className="absolute inset-0 z-20 grid place-items-center bg-black/20 opacity-0 transition-opacity group-hover:opacity-100">
+                      <div className="flex items-center gap-4">
+                        <button type="button" onClick={() => void createTemplateSite(template)} className="grid h-24 w-24 place-items-center rounded-full bg-[#14B8A6] text-sm font-black text-white shadow-xl">EDIT</button>
+                        <div className="text-center">
+                          <button
+                            type="button"
+                            onClick={() => { setCarouselIndex(TEMPLATE_COLLECTION.findIndex((item) => item.name === template.name)); setCarouselOpen(true); setShowroomOpen(false); }}
+                            className="grid h-20 w-20 place-items-center rounded-full border border-white/30 bg-white text-xs font-black text-[#171717] shadow-xl"
+                          >
+                            PREVIEW
+                          </button>
+                          <button type="button" onClick={() => window.open(`/p/sample-${template.industry.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, "_blank", "noopener,noreferrer")} className="mt-2 block text-xs font-bold text-white drop-shadow">Open Live Sample ↗</button>
+                        </div>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
             </div>
             </>
             )}
@@ -454,6 +544,30 @@ export default function SitesPage() {
                       <p className="mt-1 text-xs text-[#737373]">{item.templateName || "Reserved for daily drop"}</p>
                     </div>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {carouselOpen && carouselTemplate && carouselDraft && (
+              <div className="fixed inset-0 z-[90] bg-[#18181B]">
+                <button type="button" onClick={() => { setCarouselOpen(false); setShowroomOpen(true); }} className="absolute left-5 top-5 z-30 rounded-lg px-3 py-2 text-sm font-bold text-white">← Back to Templates</button>
+                <button type="button" onClick={() => setCarouselIndex((carouselIndex - 1 + TEMPLATE_COLLECTION.length) % TEMPLATE_COLLECTION.length)} className="absolute left-5 top-1/2 z-30 grid h-12 w-12 -translate-y-1/2 place-items-center rounded-full border border-white/20 bg-white/10 text-xl text-white"><ChevronLeft className="h-5 w-5" /></button>
+                <button type="button" onClick={() => setCarouselIndex((carouselIndex + 1) % TEMPLATE_COLLECTION.length)} className="absolute right-5 top-1/2 z-30 grid h-12 w-12 -translate-y-1/2 place-items-center rounded-full border border-white/20 bg-white/10 text-xl text-white"><ChevronRight className="h-5 w-5" /></button>
+                <div className="flex h-full items-center justify-center gap-5 px-16 py-10">
+                  <div className="h-[82vh] w-[min(78vw,1100px)] overflow-y-auto rounded-lg bg-white shadow-2xl">
+                    <SiteCanvasRenderer draft={carouselDraft} config={carouselConfig} editMode={false} />
+                  </div>
+                  <div className="h-[74vh] w-[260px] shrink-0 overflow-y-auto rounded-[34px] border-[8px] border-[#09090B] bg-white shadow-2xl">
+                    <div className="origin-top scale-[0.72]">
+                      <div className="w-[360px]">
+                        <SiteCanvasRenderer draft={carouselDraft} config={carouselConfig} editMode={false} />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div className="absolute bottom-5 right-5 z-30 flex flex-col items-end gap-2">
+                  <button type="button" onClick={() => void createTemplateSite(carouselTemplate)} className="rounded-full bg-[#14B8A6] px-5 py-3 text-xs font-black text-white shadow-xl">✎ EDIT THIS SITE</button>
+                  <button type="button" onClick={() => window.open(`/p/sample-${carouselTemplate.industry.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, "_blank", "noopener,noreferrer")} className="rounded-full border border-white/20 bg-[#09090B] px-4 py-2 text-xs font-bold text-white">Open Full Tab Sample ↗</button>
                 </div>
               </div>
             )}
@@ -602,7 +716,7 @@ export default function SitesPage() {
                 <button type="button" onClick={() => setPreviewMode("tablet")} className={`hidden rounded p-2 sm:inline-flex ${previewMode === "tablet" ? "bg-white/10 text-white" : "text-slate-500"}`}><Monitor className="h-4 w-4" /></button>
                 <button type="button" onClick={() => setPreviewMode("mobile")} className={`rounded p-2 ${previewMode === "mobile" ? "bg-white/10 text-white" : "text-slate-500"}`}><Smartphone className="h-4 w-4" /></button>
                 <button type="button" onClick={() => void copyPublicLink()} className="rounded p-2 text-slate-400 hover:text-white"><Copy className="h-4 w-4" /></button>
-                <button type="button" onClick={() => window.open(`/p/${draft.slug}`, "_blank", "noopener,noreferrer")} className="rounded p-2 text-slate-400 hover:text-white"><ExternalLink className="h-4 w-4" /></button>
+                <button type="button" onClick={() => void openSavedPreview()} className="rounded p-2 text-slate-400 hover:text-white" title="Open Live URL"><ExternalLink className="h-4 w-4" /></button>
               </div>
             </div>
 
