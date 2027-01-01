@@ -14,6 +14,7 @@ import {
   ChevronDown,
   Crown,
   ExternalLink,
+  Globe,
   HelpCircle,
   Layers,
   Loader2,
@@ -262,6 +263,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       { label: "Analytics & Rep Quotas", detail: "/analytics", kind: "route" as const, value: "/analytics" },
       { label: "Lead Vault", detail: "/prospects", kind: "route" as const, value: "/prospects" },
       { label: "Calendar & Appointments", detail: "/calendar", kind: "route" as const, value: "/calendar" },
+      { label: "Client Sites", detail: "/sites", kind: "route" as const, value: "/sites" },
       { label: "6-Ch Blitz", detail: "/blitz", kind: "route" as const, value: "/blitz" },
       { label: "Live Power Dialer", detail: "/dialer", kind: "route" as const, value: "/dialer" },
       { label: "Calls & Audio Recordings", detail: "/calls", kind: "route" as const, value: "/calls" },
@@ -470,6 +472,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Link href="/prospects" className="inline-flex items-center px-2 py-1.5 text-xs font-semibold text-slate-300 hover:text-[#2DD4BF]">
                   Prospects
                 </Link>
+                <Link href="/sites" className="inline-flex items-center px-2 py-1.5 text-xs font-semibold text-slate-300 hover:text-[#2DD4BF]">
+                  Client Sites
+                </Link>
                 <Link href="/inbox" className="inline-flex items-center px-2 py-1.5 text-xs font-semibold text-slate-300 hover:text-[#2DD4BF]">
                   Inbox / Support
                 </Link>
@@ -552,6 +557,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <CalendarDays className="h-3.5 w-3.5" />
               Calendar
+            </Link>
+
+            <Link
+              href="/sites"
+              className={`inline-flex items-center gap-1.5 px-2 py-1.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                pathname?.startsWith("/sites")
+                  ? "text-[#2DD4BF] border-[#2DD4BF]"
+                  : "text-slate-400 border-transparent hover:text-white"
+              }`}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              Client Sites
             </Link>
 
             <Link

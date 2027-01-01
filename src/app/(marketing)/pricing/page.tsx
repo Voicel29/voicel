@@ -53,6 +53,8 @@ const PLANS: PricingPlan[] = [
       "Answer-only dual call recording ($0 on unanswered rings)",
       "1-Tap browser video consults with live quote push",
       "Zero-CSV Chrome lead extractor",
+      "Unlimited hosted client landing pages ($0 hosting)",
+      "Native calendar and demo booking",
     ],
   },
   {
@@ -75,6 +77,8 @@ const PLANS: PricingPlan[] = [
       "Editable daily rep quotas, 7-day velocity & funnel analytics",
       "1-Tap browser video consults with live quote push",
       "Zero-CSV Chrome lead extractor",
+      "Unlimited hosted client landing pages ($0 hosting)",
+      "Native calendar and demo booking",
     ],
   },
   {
@@ -95,6 +99,8 @@ const PLANS: PricingPlan[] = [
       "White-glove multi-tenant onboarding & direct founder channel",
       "1-Tap browser video consults with live quote push",
       "Zero-CSV Chrome lead extractor",
+      "Unlimited hosted client landing pages ($0 hosting)",
+      "Native calendar and demo booking",
     ],
   },
 ];
@@ -107,6 +113,18 @@ interface MatrixRow {
 }
 
 const MATRIX_ROWS: MatrixRow[] = [
+  {
+    label: "Unlimited Hosted Client Landing Pages ($0 Hosting)",
+    growth: true,
+    scale: true,
+    agency: true,
+  },
+  {
+    label: "Native Calendar & Demo Booking",
+    growth: true,
+    scale: true,
+    agency: true,
+  },
   {
     label: "Living Workspace Cells",
     growth: "1 House Cell",

@@ -1,0 +1,427 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Globe2,
+  Loader2,
+  Monitor,
+  Plus,
+  Smartphone,
+  Sparkles,
+} from "lucide-react";
+import { useVoicel } from "@/context/VoicelContext";
+import { getBrowserSupabase } from "@/lib/supabase";
+import { defaultPageConfig, type LandingPageRow, type SitePageConfig } from "@/lib/clientSites";
+
+type Tab = "brand" | "hero" | "services" | "booking" | "seo" | "leads";
+
+export default function SitesPage() {
+  const { activeCell, activeNucleus, showToast } = useVoicel();
+  const [sites, setSites] = useState<LandingPageRow[]>([]);
+  const [submissions, setSubmissions] = useState<Array<Record<string, unknown>>>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [draft, setDraft] = useState<LandingPageRow | null>(null);
+  const [tab, setTab] = useState<Tab>("brand");
+  const [previewMode, setPreviewMode] = useState<"desktop" | "mobile">("desktop");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [generating, setGenerating] = useState(false);
+
+  async function authorizedFetch(url: string, init: RequestInit = {}) {
+    const sb = getBrowserSupabase();
+    const session = sb ? await sb.auth.getSession() : null;
+    const token = session?.data.session?.access_token;
+    if (!token) throw new Error("Sign in to manage client sites");
+    return fetch(url, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        ...(init.headers || {}),
+      },
+    });
+  }
+
+  async function load() {
+    setLoading(true);
+    try {
+      const response = await authorizedFetch(`/api/sites?workspaceId=${encodeURIComponent(activeCell.id)}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to load sites");
+      const nextSites = (data.sites || []) as LandingPageRow[];
+      setSites(nextSites);
+      setSubmissions(data.submissions || []);
+      if (!selectedId && nextSites[0]) {
+        setSelectedId(nextSites[0].id);
+        setDraft(nextSites[0]);
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Unable to load sites");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSelectedId("");
+    setDraft(null);
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCell.id]);
+
+  useEffect(() => {
+    const found = sites.find((site) => site.id === selectedId) || null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDraft(found);
+  }, [selectedId, sites]);
+
+  const config = useMemo(
+    () => (draft?.page_config || defaultPageConfig(draft?.business_name, draft?.niche)) as SitePageConfig,
+    [draft]
+  );
+
+  function patchDraft(patch: Partial<LandingPageRow>) {
+    setDraft((current) => current ? { ...current, ...patch } : current);
+  }
+
+  function patchConfig(patch: Partial<SitePageConfig>) {
+    setDraft((current) => current ? { ...current, page_config: { ...current.page_config, ...patch } } : current);
+  }
+
+  async function createSite(niche?: string, templateMode = "template") {
+    setGenerating(templateMode === "nucleus");
+    try {
+      if (niche) {
+        const response = await authorizedFetch("/api/sites/generate", {
+          method: "POST",
+          body: JSON.stringify({
+            workspaceId: activeCell.id,
+            mode: templateMode,
+            niche,
+            businessName: activeNucleus.businessName || activeCell.name,
+            city: "",
+            phone: "",
+          }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Unable to generate site");
+        const siteResponse = await authorizedFetch("/api/sites", {
+          method: "POST",
+          body: JSON.stringify({
+            workspaceId: activeCell.id,
+            businessName: activeNucleus.businessName || activeCell.name,
+            niche,
+            page_config: data.page_config,
+            seo_title: data.seo_title,
+            seo_description: data.seo_description,
+          }),
+        });
+        const created = await siteResponse.json();
+        if (!siteResponse.ok) throw new Error(created.error || "Unable to create site");
+        await load();
+        setSelectedId(created.site.id);
+        showToast("AI client site created");
+        return;
+      }
+      const response = await authorizedFetch("/api/sites", {
+        method: "POST",
+        body: JSON.stringify({
+          workspaceId: activeCell.id,
+          businessName: activeNucleus.businessName || activeCell.name,
+          niche: activeNucleus.niche || activeCell.niche,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to create site");
+      await load();
+      setSelectedId(data.site.id);
+      showToast("New client site created");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Unable to create site");
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function saveAndPublish(publish: boolean) {
+    if (!draft) return;
+    setSaving(true);
+    try {
+      const response = await authorizedFetch("/api/sites", {
+        method: "PATCH",
+        body: JSON.stringify({
+          id: draft.id,
+          workspaceId: activeCell.id,
+          slug: draft.slug,
+          status: publish ? "published" : draft.status,
+          business_name: draft.business_name,
+          niche: draft.niche,
+          trigger_ai_zoe: draft.trigger_ai_zoe,
+          calendar_slug: draft.calendar_slug,
+          seo_title: draft.seo_title,
+          seo_description: draft.seo_description,
+          page_config: draft.page_config,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to save");
+      await load();
+      showToast(publish ? "Site saved and published" : "Site saved");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Unable to save");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function copyPublicLink() {
+    if (!draft) return;
+    const url = `${window.location.origin}/p/${draft.slug}`;
+    await navigator.clipboard?.writeText(url).catch(() => undefined);
+    showToast("Live link copied");
+  }
+
+  const accent = config.primaryHex || "#14B8A6";
+
+  return (
+    <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-5">
+        <div>
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#2DD4BF]">[$0 Hosted]</p>
+          <h1 className="mt-1 flex items-center gap-2 font-mono text-2xl font-bold text-white"><Globe2 className="h-6 w-6" />Client Sites</h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select value={draft?.id || ""} onChange={(event) => setSelectedId(event.target.value)} className="h-10 rounded-lg border border-white/12 bg-[#11151A] px-3 text-xs text-white">
+            {sites.map((site) => <option key={site.id} value={site.id}>{site.business_name}</option>)}
+          </select>
+          <button type="button" onClick={() => void createSite()} className="inline-flex h-10 items-center gap-2 rounded-lg border border-white/12 px-3 text-xs font-bold text-white hover:bg-white/5"><Plus className="h-4 w-4" />New Client Site</button>
+          <button type="button" disabled={generating} onClick={() => void createSite(activeNucleus.niche || activeCell.niche, "nucleus")} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#2DD4BF] px-3 text-xs font-black text-[#0B0D10] disabled:opacity-60">
+            {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}AI from Nucleus
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        {[
+          ["Roofing & Storm", "Roofing"],
+          ["HVAC & Plumbing", "HVAC & Plumbing"],
+          ["Med Spa & Aesthetics", "Med Spa"],
+          ["Solar & Remodeling", "Solar & Remodeling"],
+          ["Lead-Gen Agency", "Marketing Agency"],
+        ].map(([label, niche]) => (
+          <button key={label} type="button" onClick={() => void createSite(niche)} className="rounded-full border border-white/10 px-3 py-1.5 text-[11px] font-semibold text-slate-300 hover:border-[#2DD4BF]/50 hover:text-[#2DD4BF]">{label}</button>
+        ))}
+      </div>
+
+      {loading ? (
+        <div className="flex h-96 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-[#2DD4BF]" /></div>
+      ) : !draft ? (
+        <div className="mt-8 rounded-2xl border border-dashed border-white/12 p-16 text-center text-slate-400">Create a client site to begin.</div>
+      ) : (
+        <div className="mt-5 grid gap-4 xl:grid-cols-[430px_minmax(0,1fr)]">
+          <aside className="rounded-2xl border border-white/10 bg-[#11151A]">
+            <div className="flex flex-wrap gap-1 border-b border-white/10 p-2">
+              {([
+                ["brand", "Brand"],
+                ["hero", "Hero"],
+                ["services", "Services"],
+                ["booking", "Booking & Zoe"],
+                ["seo", "SEO"],
+                ["leads", "Leads"],
+              ] as [Tab, string][]).map(([key, label]) => (
+                <button key={key} type="button" onClick={() => setTab(key)} className={`rounded-lg px-2.5 py-2 text-[11px] font-bold ${tab === key ? "bg-[#2DD4BF]/15 text-[#2DD4BF]" : "text-slate-400 hover:text-white"}`}>{label}</button>
+              ))}
+            </div>
+
+            <div className="max-h-[660px] overflow-y-auto p-4">
+              {tab === "brand" && (
+                <div className="space-y-4">
+                  <Field label="Business Name" value={draft.business_name} onChange={(value) => patchDraft({ business_name: value })} />
+                  <Field label="Niche" value={draft.niche} onChange={(value) => patchDraft({ niche: value })} />
+                  <Field label="City" value={config.city} onChange={(value) => patchConfig({ city: value })} />
+                  <Field label="Phone" value={config.phone} onChange={(value) => patchConfig({ phone: value })} />
+                  <Field label="URL Slug" value={draft.slug} onChange={(value) => patchDraft({ slug: value.toLowerCase().replace(/[^a-z0-9-]/g, "-") })} />
+                  <div>
+                    <label className="mb-2 block text-xs font-bold text-slate-400">Theme</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(["light", "dark"] as const).map((mode) => (
+                        <button key={mode} type="button" onClick={() => patchConfig({ bgMode: mode })} className={`rounded-lg border px-3 py-2 text-xs font-bold ${config.bgMode === mode ? "border-[#2DD4BF] text-[#2DD4BF]" : "border-white/10 text-slate-400"}`}>{mode === "light" ? "Light Modern" : "Sleek Dark"}</button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-2 block text-xs font-bold text-slate-400">Accent</label>
+                    <div className="flex flex-wrap gap-2">
+                      {["#14B8A6", "#38BDF8", "#F97316", "#A78BFA", "#FACC15"].map((color) => (
+                        <button key={color} type="button" onClick={() => patchConfig({ primaryHex: color })} className="h-8 w-8 rounded-full border-2 border-white/20" style={{ backgroundColor: color }} aria-label={`Use ${color}`} />
+                      ))}
+                      <input type="color" value={config.primaryHex} onChange={(event) => patchConfig({ primaryHex: event.target.value })} className="h-8 w-12 rounded border-0 bg-transparent" />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {tab === "hero" && (
+                <div className="space-y-4">
+                  <Field label="Trust Badge" value={config.badgeText} onChange={(value) => patchConfig({ badgeText: value })} />
+                  <TextField label="Headline" value={config.heroHeadline} onChange={(value) => patchConfig({ heroHeadline: value })} />
+                  <TextField label="Subheadline" value={config.heroSubheadline} onChange={(value) => patchConfig({ heroSubheadline: value })} />
+                  <Field label="Form CTA" value={config.ctaText} onChange={(value) => patchConfig({ ctaText: value })} />
+                  <TextField label="Footer Note" value={config.footerNote} onChange={(value) => patchConfig({ footerNote: value })} />
+                </div>
+              )}
+
+              {tab === "services" && (
+                <div className="space-y-3">
+                  {config.services.map((service, index) => (
+                    <div key={index} className="rounded-xl border border-white/10 p-3">
+                      <Field label={`Service ${index + 1}`} value={service.title} onChange={(value) => {
+                        const services = config.services.map((item, i) => i === index ? { ...item, title: value } : item);
+                        patchConfig({ services });
+                      }} />
+                      <Field label="Price" value={service.price} onChange={(value) => {
+                        const services = config.services.map((item, i) => i === index ? { ...item, price: value } : item);
+                        patchConfig({ services });
+                      }} />
+                      <TextField label="Description" value={service.description} onChange={(value) => {
+                        const services = config.services.map((item, i) => i === index ? { ...item, description: value } : item);
+                        patchConfig({ services });
+                      }} />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {tab === "booking" && (
+                <div className="space-y-4">
+                  <Field label="Calendar Slug" value={draft.calendar_slug} onChange={(value) => patchDraft({ calendar_slug: value })} />
+                  <label className="flex items-center justify-between rounded-xl border border-white/10 p-3 text-xs font-bold text-slate-200">
+                    Auto-Call Form Leads with AI Zoe
+                    <button type="button" onClick={() => patchDraft({ trigger_ai_zoe: !draft.trigger_ai_zoe })} className={`relative h-6 w-11 rounded-full ${draft.trigger_ai_zoe ? "bg-[#2DD4BF]" : "bg-slate-700"}`}>
+                      <span className={`absolute top-1 h-4 w-4 rounded-full bg-white transition ${draft.trigger_ai_zoe ? "left-6" : "left-1"}`} />
+                    </button>
+                  </label>
+                </div>
+              )}
+
+              {tab === "seo" && (
+                <div className="space-y-4">
+                  <Field label="SEO Title" value={draft.seo_title} onChange={(value) => patchDraft({ seo_title: value })} />
+                  <TextField label="Meta Description" value={draft.seo_description} onChange={(value) => patchDraft({ seo_description: value })} />
+                </div>
+              )}
+
+              {tab === "leads" && (
+                <div className="space-y-2">
+                  {submissions.filter((row) => row.landing_page_id === draft.id).map((row) => (
+                    <div key={String(row.id)} className="rounded-xl border border-white/10 p-3 text-xs">
+                      <p className="font-bold text-white">{String(row.name)}</p>
+                      <p className="mt-1 text-[#2DD4BF]">{String(row.phone)}</p>
+                      <p className="mt-1 text-slate-400">{String(row.service_needed || "General estimate")}</p>
+                    </div>
+                  ))}
+                  {submissions.filter((row) => row.landing_page_id === draft.id).length === 0 && <p className="text-sm text-slate-500">No form submissions yet.</p>}
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-2 border-t border-white/10 p-3">
+              <button type="button" disabled={saving} onClick={() => void saveAndPublish(false)} className="h-10 flex-1 rounded-lg border border-white/12 text-xs font-bold text-white disabled:opacity-60">Save Draft</button>
+              <button type="button" disabled={saving} onClick={() => void saveAndPublish(true)} className="h-10 flex-1 rounded-lg bg-[#2DD4BF] text-xs font-black text-[#0B0D10] disabled:opacity-60">{saving ? "Saving..." : "Save & Publish"}</button>
+            </div>
+          </aside>
+
+          <section className="min-w-0 rounded-2xl border border-white/10 bg-[#090B10] p-3">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${draft.status === "published" ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300"}`}>{draft.status}</span>
+                <span className="text-[11px] text-slate-400">{draft.views_count} views · {draft.leads_count} leads</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <button type="button" onClick={() => setPreviewMode("desktop")} className={`rounded p-2 ${previewMode === "desktop" ? "bg-white/10 text-white" : "text-slate-500"}`}><Monitor className="h-4 w-4" /></button>
+                <button type="button" onClick={() => setPreviewMode("mobile")} className={`rounded p-2 ${previewMode === "mobile" ? "bg-white/10 text-white" : "text-slate-500"}`}><Smartphone className="h-4 w-4" /></button>
+                <button type="button" onClick={() => void copyPublicLink()} className="rounded p-2 text-slate-400 hover:text-white"><Copy className="h-4 w-4" /></button>
+                <button type="button" onClick={() => window.open(`/p/${draft.slug}`, "_blank", "noopener,noreferrer")} className="rounded p-2 text-slate-400 hover:text-white"><ExternalLink className="h-4 w-4" /></button>
+              </div>
+            </div>
+
+            <div className="flex min-h-[650px] justify-center overflow-hidden rounded-xl bg-slate-200 p-3">
+              <div className={`h-full overflow-y-auto bg-white text-slate-950 shadow-2xl ${previewMode === "mobile" ? "w-[390px]" : "w-full"}`}>
+                <PreviewCanvas draft={draft} config={config} accent={accent} />
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+    </main>
+  );
+}
+
+function Field({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block text-xs font-bold text-slate-400">{label}</span>
+      <input value={value || ""} onChange={(event) => onChange(event.target.value)} className="h-10 w-full rounded-lg border border-white/10 bg-[#0B0D10] px-3 text-sm text-white outline-none focus:border-[#2DD4BF]" />
+    </label>
+  );
+}
+
+function TextField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block text-xs font-bold text-slate-400">{label}</span>
+      <textarea value={value || ""} onChange={(event) => onChange(event.target.value)} rows={3} className="w-full rounded-lg border border-white/10 bg-[#0B0D10] px-3 py-2 text-sm text-white outline-none focus:border-[#2DD4BF]" />
+    </label>
+  );
+}
+
+function PreviewCanvas({ draft, config, accent }: { draft: LandingPageRow; config: SitePageConfig; accent: string }) {
+  const light = config.bgMode === "light";
+  return (
+    <div className={light ? "min-h-full bg-slate-50" : "min-h-full bg-[#090B10] text-white"}>
+      <nav className={`flex h-14 items-center justify-between px-5 ${light ? "border-b border-slate-200 bg-white" : "border-b border-white/10 bg-[#090B10]"}`}>
+        <span className="text-sm font-black">{draft.business_name}</span>
+        <button type="button" className="rounded-lg px-3 py-2 text-xs font-black text-white" style={{ backgroundColor: accent }}>{config.phone ? "Call Now" : "Call"}</button>
+      </nav>
+      <div className="grid gap-6 px-6 py-10 md:grid-cols-2">
+        <div>
+          <span className="text-xs font-bold" style={{ color: accent }}>{config.badgeText}</span>
+          <h2 className="mt-4 text-3xl font-black leading-tight">{config.heroHeadline}</h2>
+          <p className={`mt-4 text-sm ${light ? "text-slate-600" : "text-slate-300"}`}>{config.heroSubheadline}</p>
+        </div>
+        <div className="rounded-2xl bg-white p-5 text-slate-950 shadow-xl">
+          <p className="font-black">Instant Estimate / Callback</p>
+          <div className="mt-4 space-y-2">
+            <div className="h-9 rounded-lg border border-slate-200" />
+            <div className="h-9 rounded-lg border border-slate-200" />
+            <button type="button" className="h-10 w-full rounded-lg text-xs font-black text-white" style={{ backgroundColor: accent }}>{config.ctaText}</button>
+          </div>
+        </div>
+      </div>
+      <div className={`grid grid-cols-2 border-y md:grid-cols-4 ${light ? "border-slate-200 bg-white" : "border-white/10 bg-white/[.03]"}`}>
+        {config.trustStats.map((stat) => (
+          <div key={stat.label} className="p-4 text-center">
+            <p className="text-lg font-black" style={{ color: accent }}>{stat.value}</p>
+            <p className={`text-[10px] ${light ? "text-slate-500" : "text-slate-400"}`}>{stat.label}</p>
+          </div>
+        ))}
+      </div>
+      <div className="grid gap-3 p-6 md:grid-cols-3">
+        {config.services.slice(0, 3).map((service) => (
+          <div key={service.title} className={`rounded-xl border p-4 ${light ? "border-slate-200 bg-white" : "border-white/10 bg-white/[.03]"}`}>
+            <p className="text-[10px] font-black uppercase" style={{ color: accent }}>{service.price}</p>
+            <p className="mt-2 text-sm font-black">{service.title}</p>
+            <p className={`mt-2 text-xs ${light ? "text-slate-500" : "text-slate-400"}`}>{service.description}</p>
+          </div>
+        ))}
+      </div>
+      {draft.status === "published" && (
+        <div className="mx-6 mb-6 flex items-center justify-center gap-2 rounded-lg bg-emerald-500/10 py-2 text-xs font-bold text-emerald-500"><Check className="h-3.5 w-3.5" />Published Preview</div>
+      )}
+    </div>
+  );
+}

@@ -193,6 +193,8 @@ export default function LeadDetailDrawer() {
   const [quickOutcomeMode, setQuickOutcomeMode] = useState<
     "personal_phone" | "twilio" | null
   >(null);
+  const [pitchSiteBuilding, setPitchSiteBuilding] = useState(false);
+  const [pitchSite, setPitchSite] = useState<{ slug: string; publicUrl: string } | null>(null);
 
   useEffect(() => {
     if (!videoMenuOpen) return;
@@ -349,6 +351,52 @@ export default function LeadDetailDrawer() {
       setQuickOutcomeMode("twilio");
     } finally {
       setIsDialingTwilio(false);
+    }
+  };
+
+  const handleBuildPitchSite = async () => {
+    setPitchSiteBuilding(true);
+    try {
+      const sb = getBrowserSupabase();
+      const session = sb ? await sb.auth.getSession() : null;
+      const token = session?.data.session?.access_token;
+      if (!token) {
+        showToast("Sign in to build a pitch site");
+        return;
+      }
+      const response = await fetch("/api/sites/generate", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          workspaceId: activeCell.id,
+          mode: "prospect",
+          prospectId: lead.id,
+          autoSave: true,
+          businessName: lead.company,
+          niche: lead.campaign || lead.tags?.[0] || activeNucleus.niche || "Local Services",
+          city: lead.address,
+          phone: lead.phone,
+          rating: lead.rating,
+          reviewCount: lead.reviewCount,
+          hours: lead.openingHours.join("\n"),
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        showToast(data.error || "Unable to build pitch site");
+        return;
+      }
+      const slug = String(data.site?.slug || "").trim();
+      const publicUrl = String(data.publicUrl || (slug ? `${window.location.origin}/p/${slug}` : ""));
+      setPitchSite({ slug, publicUrl });
+      showToast("Pitch site published");
+    } catch {
+      showToast("Unable to build pitch site");
+    } finally {
+      setPitchSiteBuilding(false);
     }
   };
 
@@ -764,6 +812,20 @@ export default function LeadDetailDrawer() {
 
             <button
               type="button"
+              onClick={() => void handleBuildPitchSite()}
+              disabled={pitchSiteBuilding}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#A78BFA]/35 bg-[#A78BFA]/10 px-3 py-1.5 text-xs font-extrabold text-[#C4B5FD] disabled:opacity-60"
+            >
+              {pitchSiteBuilding ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>{pitchSiteBuilding ? "Building..." : "Build Pitch Site"}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleCallViaMyPhone}
               disabled={!lead.phone}
               title="Dial directly from your personal phone/SIM or Mac FaceTime — $0 Twilio credits & zero 10DLC needed"
@@ -885,6 +947,38 @@ export default function LeadDetailDrawer() {
               <span>AI Blitz</span>
             </button>
           </div>
+
+          {pitchSite && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#A78BFA]/30 bg-[#A78BFA]/10 p-2.5">
+              <span className="truncate rounded-lg bg-[#0B0D10] px-2.5 py-1.5 font-mono text-xs text-[#C4B5FD]">
+                voicel.xyz/p/{pitchSite.slug}
+              </span>
+              <button
+                type="button"
+                onClick={() => window.open(pitchSite.publicUrl, "_blank", "noopener,noreferrer")}
+                className="inline-flex items-center gap-1 text-xs font-bold text-white"
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> Open Preview
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard?.writeText(pitchSite.publicUrl).catch(() => undefined);
+                  showToast("Pitch link copied");
+                }}
+                className="inline-flex items-center gap-1 text-xs font-bold text-slate-300"
+              >
+                <Copy className="h-3.5 w-3.5" /> Copy Pitch Link
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push("/sites")}
+                className="inline-flex items-center gap-1 text-xs font-bold text-[#2DD4BF]"
+              >
+                <Edit3 className="h-3.5 w-3.5" /> Edit in Sites
+              </button>
+            </div>
+          )}
 
           {showPhoneQr && e164Phone && (
             <div className="rounded-xl border border-[#2DD4BF]/35 bg-[#0B0D10] p-3 flex items-center justify-between gap-3">
