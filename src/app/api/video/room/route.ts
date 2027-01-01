@@ -289,7 +289,7 @@ export async function GET(req: NextRequest) {
   const { data: room } = await admin
     .from("video_consult_rooms")
     .select(
-      "slug,prospect_name,prospect_phone,daily_room_url,quote_title,quote_amount_usd,quote_link_url,status,workspace_id"
+      "slug,prospect_id,prospect_name,prospect_phone,daily_room_url,quote_title,quote_amount_usd,quote_link_url,status,workspace_id,call_notes,transcript_text,ai_summary"
     )
     .eq("slug", slug)
     .maybeSingle();
@@ -343,8 +343,12 @@ export async function GET(req: NextRequest) {
     ok: true,
     room: {
       slug: String(room.slug),
+      prospectId: room.prospect_id ? String(room.prospect_id) : null,
       prospectName: String(room.prospect_name || ""),
       prospectPhone: String(room.prospect_phone || ""),
+      callNotes: room.call_notes ? String(room.call_notes) : "",
+      transcriptText: room.transcript_text ? String(room.transcript_text) : "",
+      aiSummary: room.ai_summary ? String(room.ai_summary) : "",
       dailyRoomUrl: String(room.daily_room_url || "demo"),
       quoteTitle: room.quote_title ? String(room.quote_title) : null,
       quoteAmountUsd:
@@ -411,6 +415,9 @@ export async function PATCH(req: NextRequest) {
       typeof body.quoteAmountUsd === "number" ? body.quoteAmountUsd : null;
   }
   if ("quoteLinkUrl" in body) patch.quote_link_url = String(body.quoteLinkUrl || "").trim() || null;
+  if ("callNotes" in body) patch.call_notes = String(body.callNotes || "");
+  if ("transcriptText" in body) patch.transcript_text = String(body.transcriptText || "");
+  if ("aiSummary" in body) patch.ai_summary = String(body.aiSummary || "");
   if (body.status === "ended" || body.status === "waiting" || body.status === "live") {
     patch.status = body.status;
   }

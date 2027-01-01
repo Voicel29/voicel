@@ -27,11 +27,17 @@ import {
   Video,
   VideoOff,
   X,
+  Circle,
+  PencilRuler,
+  NotebookTabs,
+  WandSparkles,
 } from "lucide-react";
 import { getBrowserSupabase } from "@/lib/supabase";
+import VideoWhiteboard from "@/components/VideoWhiteboard";
 
 interface PublicRoom {
   slug: string;
+  prospectId: string | null;
   prospectName: string;
   prospectPhone: string;
   dailyRoomUrl: string;
@@ -42,6 +48,9 @@ interface PublicRoom {
   brandName: string;
   accentHex: string;
   bookingLink: string | null;
+  callNotes: string;
+  transcriptText: string;
+  aiSummary: string;
 }
 
 function initialFor(name: string) {
@@ -169,11 +178,12 @@ export default function VideoRoomPage() {
   const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
   const previewRef = useRef<HTMLVideoElement>(null);
   const callRef = useRef<DailyCall | null>(null);
+  const [callObject, setCallObject] = useState<DailyCall | null>(null);
   const [participants, setParticipants] = useState<DailyParticipant[]>([]);
   const [localParticipant, setLocalParticipant] = useState<DailyParticipant | null>(null);
   const [viewMode, setViewMode] = useState<"speaker" | "gallery">("speaker");
   const [elapsed, setElapsed] = useState(0);
-  const [drawer, setDrawer] = useState<"invite" | "quote" | null>(null);
+  const [drawer, setDrawer] = useState<"invite" | "quote" | "notes" | null>(null);
   const [quoteMinimized, setQuoteMinimized] = useState(false);
   const [quoteTitle, setQuoteTitle] = useState("");
   const [quoteAmount, setQuoteAmount] = useState("");
@@ -182,6 +192,20 @@ export default function VideoRoomPage() {
   const [shareActive, setShareActive] = useState(false);
   const [joining, setJoining] = useState(false);
   const [callError, setCallError] = useState("");
+  const [recordingActive, setRecordingActive] = useState(false);
+  const [recordingBlob, setRecordingBlob] = useState<Blob | null>(null);
+  const [recordingFallback, setRecordingFallback] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const fallbackChunksRef = useRef<Blob[]>([]);
+  const [whiteboardOpen, setWhiteboardOpen] = useState(false);
+  const [callNotes, setCallNotes] = useState("");
+  const [transcriptText, setTranscriptText] = useState("");
+  const [aiSummary, setAiSummary] = useState("");
+  const [notesTab, setNotesTab] = useState<"notes" | "ai">("notes");
+  const [transcriptLive, setTranscriptLive] = useState(false);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [savingNotes, setSavingNotes] = useState(false);
+  const speechRef = useRef<{ stop: () => void } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -208,6 +232,9 @@ export default function VideoRoomPage() {
             current || (typeof data.room?.quoteAmountUsd === "number" ? String(data.room.quoteAmountUsd) : "")
           );
           setQuoteLink((current) => current || data.room?.quoteLinkUrl || data.room?.bookingLink || "");
+          setCallNotes((current) => current || data.room?.callNotes || "");
+          setTranscriptText((current) => current || data.room?.transcriptText || "");
+          setAiSummary((current) => current || data.room?.aiSummary || "");
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -282,6 +309,66 @@ export default function VideoRoomPage() {
     setLocalParticipant(all.find((participant) => participant.local) || null);
   };
 
+  const startFallbackRecording = async () => {
+    if (typeof MediaRecorder === "undefined") {
+      setCallError("Local recording is not supported by this browser.");
+      return;
+    }
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1280;
+      canvas.height = 720;
+      const ctx = canvas.getContext("2d");
+      const canvasStream = canvas.captureStream(30);
+      const mixed = new MediaStream(canvasStream.getVideoTracks());
+
+      const audioTracks = [
+        ...(previewStream?.getAudioTracks() || []),
+        ...participants
+          .map((participant) => participant.tracks?.audio?.persistentTrack || participant.tracks?.audio?.track)
+          .filter((track): track is MediaStreamTrack => Boolean(track)),
+      ];
+      audioTracks.forEach((track) => mixed.addTrack(track));
+
+      const recorder = new MediaRecorder(mixed, {
+        mimeType: MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
+          ? "video/webm;codecs=vp9,opus"
+          : "video/webm",
+      });
+      fallbackChunksRef.current = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) fallbackChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(fallbackChunksRef.current, { type: "video/webm" });
+        setRecordingBlob(blob);
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `voicel-call-${slug}-${Date.now()}.webm`;
+        link.click();
+        URL.revokeObjectURL(url);
+      };
+      const remoteVideo = document.querySelector<HTMLVideoElement>("video[data-remote-video='true']");
+      const draw = () => {
+        if (!ctx || recorder.state === "inactive") return;
+        ctx.fillStyle = "#16171A";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        if (remoteVideo && remoteVideo.readyState >= 2) {
+          ctx.drawImage(remoteVideo, 0, 0, canvas.width, canvas.height);
+        }
+        requestAnimationFrame(draw);
+      };
+      recorder.start(1000);
+      mediaRecorderRef.current = recorder;
+      setRecordingFallback(true);
+      setRecordingActive(true);
+      draw();
+    } catch {
+      setCallError("Local recording could not start in this browser.");
+    }
+  };
+
   const joinCall = async () => {
     if (!room) return;
     setJoining(true);
@@ -303,6 +390,7 @@ export default function VideoRoomPage() {
               audioSource: previewStream?.getAudioTracks()[0] || true,
             });
       callRef.current = call;
+      setCallObject(call);
 
       const sync = () => refreshParticipants(call);
       call.on("joined-meeting", (event: DailyEventObjectParticipants) => {
@@ -321,6 +409,16 @@ export default function VideoRoomPage() {
       call.on("track-started", () => sync());
       call.on("track-stopped", () => sync());
       call.on("error", () => setCallError("The call encountered an error. Please try again."));
+      call.on("recording-started", () => setRecordingActive(true));
+      call.on("recording-stopped", () => setRecordingActive(false));
+      call.on("recording-error", () => {
+        setRecordingActive(false);
+        void startFallbackRecording();
+      });
+      call.on("app-message", (event: { data?: unknown }) => {
+        const data = event.data as Record<string, unknown> | undefined;
+        if (data?.kind === "wb_toggle") setWhiteboardOpen(Boolean(data.open));
+      });
 
       await call.join({
         url: room.dailyRoomUrl,
@@ -446,6 +544,159 @@ export default function VideoRoomPage() {
     }
   };
 
+  const toggleRecording = () => {
+    if (recordingActive) {
+      if (recordingFallback) {
+        mediaRecorderRef.current?.stop();
+        setRecordingFallback(false);
+      } else {
+        callRef.current?.stopRecording();
+      }
+      setRecordingActive(false);
+      return;
+    }
+    if (!room || room.dailyRoomUrl === "demo") {
+      void startFallbackRecording();
+      return;
+    }
+    try {
+      callRef.current?.startRecording();
+      setRecordingActive(true);
+    } catch {
+      void startFallbackRecording();
+    }
+  };
+
+  const uploadRecording = async () => {
+    if (!recordingBlob || !room?.prospectId) return;
+    const sb = getBrowserSupabase();
+    const session = sb ? await sb.auth.getSession() : null;
+    const token = session?.data.session?.access_token;
+    if (!token) {
+      setCallError("Sign in to upload the recording to the Lead Card.");
+      return;
+    }
+    const form = new FormData();
+    form.set("file", new File([recordingBlob], `call-recording-${slug}-${Date.now()}.webm`, { type: "video/webm" }));
+    const res = await fetch(`/api/prospects/${room.prospectId}/files`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+    if (res.ok) setRecordingBlob(null);
+    else setCallError("Unable to upload the recording.");
+  };
+
+  const toggleWhiteboard = (open: boolean) => {
+    setWhiteboardOpen(open);
+    callRef.current?.sendAppMessage({ kind: "wb_toggle", open });
+  };
+
+  const toggleTranscript = () => {
+    if (transcriptLive) {
+      speechRef.current?.stop();
+      speechRef.current = null;
+      setTranscriptLive(false);
+      return;
+    }
+    const SpeechRecognitionCtor =
+      (window as typeof window & {
+        SpeechRecognition?: new () => {
+          continuous: boolean;
+          interimResults: boolean;
+          lang: string;
+          onresult: (event: {
+            resultIndex: number;
+            results: ArrayLike<{ isFinal: boolean; [index: number]: { transcript: string } }>;
+          }) => void;
+          onerror: () => void;
+          start: () => void;
+          stop: () => void;
+        };
+        webkitSpeechRecognition?: new () => {
+          continuous: boolean;
+          interimResults: boolean;
+          lang: string;
+          onresult: (event: {
+            resultIndex: number;
+            results: ArrayLike<{ isFinal: boolean; [index: number]: { transcript: string } }>;
+          }) => void;
+          onerror: () => void;
+          start: () => void;
+          stop: () => void;
+        };
+      }).SpeechRecognition ||
+      (window as typeof window & {
+        webkitSpeechRecognition?: new () => {
+          continuous: boolean;
+          interimResults: boolean;
+          lang: string;
+          onresult: (event: unknown) => void;
+          onerror: () => void;
+          start: () => void;
+          stop: () => void;
+        };
+      }).webkitSpeechRecognition;
+    if (!SpeechRecognitionCtor) {
+      setCallError("Live speech capture is not supported in this browser.");
+      return;
+    }
+    const recognition = new SpeechRecognitionCtor();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = "en-US";
+    recognition.onresult = (event) => {
+      const pieces: string[] = [];
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        if (result.isFinal) pieces.push(result[0].transcript);
+      }
+      if (pieces.length) {
+        setTranscriptText((current) =>
+          `${current}${current ? "\n" : ""}[${duration}] ${pieces.join(" ").trim()}`
+        );
+      }
+    };
+    recognition.onerror = () => setTranscriptLive(false);
+    recognition.start();
+    speechRef.current = recognition;
+    setTranscriptLive(true);
+  };
+
+  const saveNotes = async (runSummary = false) => {
+    if (runSummary) setSummaryLoading(true);
+    else setSavingNotes(true);
+    try {
+      const sb = getBrowserSupabase();
+      const session = sb ? await sb.auth.getSession() : null;
+      const token = session?.data.session?.access_token;
+      if (!token) {
+        setCallError("Sign in to save notes to the Lead Card.");
+        return;
+      }
+      if (runSummary) {
+        const res = await fetch("/api/video/summarize", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ slug, callNotes, transcriptText, durationSec: elapsed }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.aiSummary) setAiSummary(String(data.aiSummary));
+        else setCallError(data.error || "Unable to generate summary.");
+      } else {
+        const res = await fetch("/api/video/summarize", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ slug, callNotes, transcriptText, durationSec: elapsed, generateSummary: false }),
+        });
+        if (!res.ok) setCallError("Unable to save call notes.");
+      }
+    } finally {
+      setSummaryLoading(false);
+      setSavingNotes(false);
+    }
+  };
+
   const snapshotRemote = () => {
     const video = document.querySelector<HTMLVideoElement>("video[data-remote-video='true']");
     if (!video || video.readyState < 2) return;
@@ -467,6 +718,18 @@ export default function VideoRoomPage() {
   };
 
   const leaveCall = async () => {
+    if (isHost) {
+      const sb = getBrowserSupabase();
+      const session = sb ? await sb.auth.getSession() : null;
+      const token = session?.data.session?.access_token;
+      if (token) {
+        await fetch("/api/video/room", {
+          method: "PATCH",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ slug, callNotes, transcriptText, status: "ended" }),
+        }).catch(() => undefined);
+      }
+    }
     const call = callRef.current;
     if (call && !call.isDestroyed()) {
       await call.leave().catch(() => undefined);
@@ -548,6 +811,17 @@ export default function VideoRoomPage() {
           <LockKeyhole className="h-4 w-4 text-emerald-400" />
           <span className="truncate text-sm font-semibold">{brandName} · Video Consultation</span>
           <span className="ml-1 rounded-md bg-white/5 px-2 py-1 font-mono text-xs text-zinc-300">{duration}</span>
+          {recordingActive && (
+            <span className="ml-1 rounded-md border border-red-400/30 bg-red-500/15 px-2 py-1 font-mono text-xs font-bold text-red-300">
+              <span className="mr-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />
+              REC {duration}
+            </span>
+          )}
+          {recordingBlob && isHost && (
+            <button type="button" onClick={() => void uploadRecording()} className="ml-1 rounded-md border border-white/10 bg-[#22252A] px-2 py-1 text-xs text-zinc-200 hover:bg-white/10">
+              Upload Recording
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => setViewMode((mode) => mode === "speaker" ? "gallery" : "speaker")} className="h-8 rounded-lg border border-white/10 bg-white/5 px-3 text-xs font-medium text-zinc-200">
@@ -624,12 +898,21 @@ export default function VideoRoomPage() {
               )}
             </div>
           )}
+          {whiteboardOpen && (
+            <VideoWhiteboard
+              call={callObject}
+              isHost={isHost}
+              prospectId={room?.prospectId || null}
+              slug={slug}
+              onClose={() => toggleWhiteboard(false)}
+            />
+          )}
         </section>
 
         {drawer && (
           <aside className="absolute right-0 top-0 z-40 h-full w-80 sm:w-96 border-l border-white/10 bg-[#1F2227] shadow-2xl">
             <div className="h-12 px-4 flex items-center justify-between border-b border-white/10">
-              <h2 className="text-sm font-semibold">{drawer === "invite" ? "Invite participant" : "Offer / Quote"}</h2>
+              <h2 className="text-sm font-semibold">{drawer === "invite" ? "Invite participant" : drawer === "notes" ? "Notes & AI" : "Offer / Quote"}</h2>
               <button type="button" onClick={() => setDrawer(null)} className="h-8 w-8 rounded-lg hover:bg-white/5 flex items-center justify-center"><X className="h-4 w-4" /></button>
             </div>
             {drawer === "invite" ? (
@@ -637,6 +920,46 @@ export default function VideoRoomPage() {
                 <button type="button" onClick={() => void handleCopyInvite()} className="w-full h-11 rounded-xl border border-white/10 bg-white/5 px-3 flex items-center gap-2 text-sm hover:bg-white/10"><Copy className="h-4 w-4" />{copied ? "Link copied" : "Copy Link"}</button>
                 <button type="button" onClick={() => void handleTwilioSms()} className="w-full h-11 rounded-xl border border-white/10 bg-white/5 px-3 flex items-center gap-2 text-sm hover:bg-white/10"><Send className="h-4 w-4" />Twilio SMS</button>
                 <button type="button" onClick={handlePersonalSms} className="w-full h-11 rounded-xl border border-white/10 bg-white/5 px-3 flex items-center gap-2 text-sm hover:bg-white/10"><Share2 className="h-4 w-4" />$0 My Phone SMS</button>
+              </div>
+            ) : drawer === "notes" ? (
+              <div className="flex h-[calc(100%-3rem)] flex-col">
+                <div className="flex border-b border-white/10 p-2">
+                  <button type="button" onClick={() => setNotesTab("notes")} className={`h-8 flex-1 rounded-lg text-xs font-semibold ${notesTab === "notes" ? "bg-[#0E71EB] text-white" : "text-zinc-300"}`}>Live Notes</button>
+                  <button type="button" onClick={() => setNotesTab("ai")} className={`h-8 flex-1 rounded-lg text-xs font-semibold ${notesTab === "ai" ? "bg-[#0E71EB] text-white" : "text-zinc-300"}`}>AI Summary</button>
+                </div>
+                {notesTab === "notes" ? (
+                  <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-3">
+                    <div className="flex flex-wrap gap-2">
+                      {["Pain Point", "Budget / Quote", "Next Step"].map((template) => (
+                        <button key={template} type="button" onClick={() => setCallNotes((current) => `${current}${current ? "\n" : ""}• ${template}: `)} className="rounded-lg border border-white/10 px-2 py-1.5 text-[10px] text-zinc-300 hover:bg-white/5">
+                          {template}
+                        </button>
+                      ))}
+                      <button type="button" onClick={() => setCallNotes((current) => `${current}${current ? "\n" : ""}[${duration}] `)} className="rounded-lg border border-[#0E71EB]/40 px-2 py-1.5 text-[10px] text-sky-300">+ Stamp {duration}</button>
+                    </div>
+                    <textarea value={callNotes} onChange={(event) => setCallNotes(event.target.value)} placeholder="Live call notes..." className="h-44 w-full resize-none rounded-xl border border-white/10 bg-[#16171A] p-3 text-sm leading-relaxed outline-none focus:border-[#0E71EB]" />
+                    <button type="button" onClick={toggleTranscript} className={`h-10 w-full rounded-xl border text-xs font-semibold ${transcriptLive ? "border-red-400/40 bg-red-500/10 text-red-300" : "border-white/10 hover:bg-white/5"}`}>
+                      {transcriptLive ? "Stop Live Transcript" : "Start Live Transcript (Mic)"}
+                    </button>
+                    <textarea value={transcriptText} onChange={(event) => setTranscriptText(event.target.value)} placeholder="Live transcript..." className="h-36 w-full resize-none rounded-xl border border-white/10 bg-[#16171A] p-3 text-sm leading-relaxed outline-none focus:border-[#0E71EB]" />
+                    <button type="button" onClick={() => void saveNotes(false)} disabled={savingNotes} className="h-10 w-full rounded-xl border border-white/10 text-xs font-semibold hover:bg-white/5">
+                      {savingNotes ? "Saving..." : "Save Notes to Lead Card"}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-3">
+                    <button type="button" onClick={() => void saveNotes(true)} disabled={summaryLoading} className="h-11 w-full rounded-xl bg-[#0E71EB] text-xs font-semibold hover:bg-[#0B5FCC] flex items-center justify-center gap-2">
+                      <WandSparkles className="h-4 w-4" /> {summaryLoading ? "Generating..." : "Generate Gemini Summary"}
+                    </button>
+                    {aiSummary ? (
+                      <pre className="whitespace-pre-wrap rounded-xl border border-white/10 bg-[#16171A] p-3 text-xs leading-relaxed text-zinc-200">{aiSummary}</pre>
+                    ) : (
+                      <div className="rounded-xl border border-white/10 bg-[#16171A] p-4 text-xs text-zinc-400">
+                        Generate an executive summary, key pain points, pricing, and next steps.
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="p-4 space-y-3">
@@ -667,6 +990,15 @@ export default function VideoRoomPage() {
           </button>
           {isHost && (
             <>
+              <button type="button" onClick={toggleRecording} className={`h-14 min-w-14 sm:min-w-16 rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-medium hover:bg-white/5 ${recordingActive ? "text-red-300" : "text-zinc-300"}`}>
+                <Circle className={`h-5 w-5 ${recordingActive ? "fill-red-500 text-red-500" : ""}`} /><span>{recordingActive ? "Stop Rec" : "Record"}</span>
+              </button>
+              <button type="button" onClick={() => toggleWhiteboard(!whiteboardOpen)} className="h-14 min-w-14 sm:min-w-16 rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-zinc-300 hover:bg-white/5">
+                <PencilRuler className="h-5 w-5" /><span>Whiteboard</span>
+              </button>
+              <button type="button" onClick={() => setDrawer(drawer === "notes" ? null : "notes")} className="h-14 min-w-14 sm:min-w-16 rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-zinc-300 hover:bg-white/5">
+                <NotebookTabs className="h-5 w-5" /><span>Notes &amp; AI</span>
+              </button>
               <button type="button" onClick={snapshotRemote} className="h-14 min-w-14 sm:min-w-16 rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-zinc-300 hover:bg-white/5"><Camera className="h-5 w-5" /><span>Snapshot</span></button>
               <button type="button" onClick={() => setDrawer(drawer === "invite" ? null : "invite")} className="h-14 min-w-14 sm:min-w-16 rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-zinc-300 hover:bg-white/5"><UserPlus className="h-5 w-5" /><span>Invite</span></button>
               <button type="button" onClick={() => setDrawer(drawer === "quote" ? null : "quote")} className="relative h-14 min-w-14 sm:min-w-16 rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-zinc-300 hover:bg-white/5"><ReceiptText className="h-5 w-5" /><span>Offer / Quote</span></button>
