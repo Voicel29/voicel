@@ -185,7 +185,7 @@ export default function MarketingShell({
   const isAuthPage = pathname === "/login" || pathname === "/signup";
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0B0D10] text-[#E2E8F0] selection:bg-[#2DD4BF]/25 selection:text-[#2DD4BF]">
+    <div className="flex min-h-dvh flex-col bg-[#0B0D10] text-[#E2E8F0] selection:bg-[#2DD4BF]/25 selection:text-[#2DD4BF]">
       {/* STICKY OBSIDIAN NAVBAR + FULL-WIDTH MEGA MENUS */}
       <header
         ref={headerRef}

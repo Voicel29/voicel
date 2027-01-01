@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Search,
@@ -578,6 +578,7 @@ export default function ProspectsPage() {
   const [segment, setSegment] = useState<ChannelSegment>("all");
   const [listFilter, setListFilter] = useState<string>("All");
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   // Unlimited Chunked Batch Verification controls
@@ -767,7 +768,7 @@ export default function ProspectsPage() {
   }, [customVerifyCount, unverifiedCount, verifyPreset]);
 
   const filteredProspects = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return listScopedProspects.filter((p) => {
       if (statusTab !== "All" && p.status !== statusTab) return false;
       if (!matchesSegment(p, segment)) return false;
@@ -797,7 +798,7 @@ export default function ProspectsPage() {
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [listScopedProspects, statusTab, segment, search]);
+  }, [listScopedProspects, statusTab, segment, deferredSearch]);
 
   const totalPages = Math.max(
     1,
@@ -1504,7 +1505,7 @@ export default function ProspectsPage() {
   };
 
   return (
-    <div className="min-h-screen overflow-y-auto pb-24 lg:h-[calc(100vh-3.75rem)] lg:overflow-hidden flex flex-col px-4 sm:px-6 py-4 gap-3">
+    <div className="min-h-dvh overflow-y-auto pb-24 lg:h-[calc(100vh-3.75rem)] lg:overflow-hidden flex flex-col px-4 sm:px-6 py-4 gap-3">
       {/* 1. PINNED TOP COMMAND HEADER (`shrink-0`) */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 shrink-0">
         <div>
@@ -3235,7 +3236,7 @@ export default function ProspectsPage() {
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={handleCommitMergeLists}
-            className="bg-[#11151A] border border-white/12 rounded-2xl w-full max-w-xl max-h-[88vh] flex flex-col shadow-2xl overflow-hidden text-xs"
+            className="bg-[#11151A] border border-white/12 rounded-2xl w-full max-w-xl max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden text-xs"
           >
             <div className="px-6 py-4 border-b border-white/10 flex items-start justify-between gap-3 shrink-0">
               <div>
@@ -3521,7 +3522,7 @@ export default function ProspectsPage() {
           ========================================================= */}
       {importModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#11151A] border border-white/12 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+          <div className="bg-[#11151A] border border-white/12 rounded-2xl w-full max-w-4xl max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
             <div className="px-6 py-4 border-b border-white/10 flex items-start justify-between gap-3 shrink-0">
               <div>
                 <div className="flex items-center gap-2">

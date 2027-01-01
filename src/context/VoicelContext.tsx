@@ -2081,8 +2081,12 @@ function saveScopedWorkspaceSnapshot(
   isCloudSynced: boolean
 ): void {
   if (typeof window === "undefined") return;
+  const cappedSnapshot: PersistedWorkspaceState = {
+    ...snapshot,
+    allProspects: snapshot.allProspects.slice(0, 750),
+  };
   try {
-    window.localStorage.setItem(storageKey, JSON.stringify(snapshot));
+    window.localStorage.setItem(storageKey, JSON.stringify(cappedSnapshot));
   } catch (error) {
     const isQuotaError =
       error instanceof DOMException &&
@@ -2090,7 +2094,7 @@ function saveScopedWorkspaceSnapshot(
         error.name === "NS_ERROR_DOM_QUOTA_REACHED");
     if (!isQuotaError || !isCloudSynced) return;
 
-    const recentProspects = [...snapshot.allProspects].slice(0, 500);
+    const recentProspects = [...cappedSnapshot.allProspects].slice(0, 500);
     try {
       window.localStorage.setItem(
         storageKey,
@@ -2331,7 +2335,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         options?.workspaceId || live.activeCellId;
       const targetWorkspace =
         requestedWorkspace === "house"
-          ? houseCell?.id || activeCell.id
+          ? houseCell?.id || live.activeCellId
           : requestedWorkspace;
       const allLists =
         !options?.listName ||
@@ -2968,11 +2972,23 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
   // 3. Mirror workspace cache ONLY into user-ID-scoped localStorage key
   useEffect(() => {
     if (!hydrated || !currentUserId) return;
-    saveScopedWorkspaceSnapshot(
-      getScopedStorageKey(currentUserId),
-      store,
-      isCloudSynced
-    );
+    const timeoutId = window.setTimeout(() => {
+      const idleWindow = window as Window & {
+        requestIdleCallback?: (callback: IdleRequestCallback) => number;
+      };
+      const persist = () =>
+        saveScopedWorkspaceSnapshot(
+          getScopedStorageKey(currentUserId),
+          store,
+          isCloudSynced
+        );
+      if (typeof idleWindow.requestIdleCallback === "function") {
+        idleWindow.requestIdleCallback(persist);
+      } else {
+        persist();
+      }
+    }, 1200);
+    return () => window.clearTimeout(timeoutId);
   }, [hydrated, currentUserId, store, isCloudSynced]);
 
   const setBannerVisible = useCallback((visible: boolean) => {
@@ -6252,6 +6268,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         listName?: string;
         workspaceId?: string;
         verifyPhoneCap?: number;
+        importedIds?: string[];
       };
 
       if (payload.source === "voicel-extension-leads-imported") {
@@ -6263,19 +6280,17 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
         payload.source === "voicel-extension-csv-push" &&
         payload.csvText
       ) {
-        const imported = importMappedCsv({
-          csvText: payload.csvText,
-          listName: payload.listName || "Chrome Extractor Push",
-          workspaceId: payload.workspaceId || activeCell.id,
-          autoDedupe: true,
-        });
+        void refreshCloudWorkspace();
+        const importedIds = Array.isArray(payload.importedIds)
+          ? payload.importedIds.filter((id): id is string => typeof id === "string")
+          : [];
         if (
           payload.verifyPhoneCap &&
           payload.verifyPhoneCap > 0 &&
-          imported.importedIds.length > 0
+          importedIds.length > 0
         ) {
           void verifyProspectsBatch({
-            ids: imported.importedIds,
+            ids: importedIds,
             maxCount: payload.verifyPhoneCap,
             workspaceId: payload.workspaceId || activeCell.id,
           });

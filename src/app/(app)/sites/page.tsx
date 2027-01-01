@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
-  Check,
   Copy,
   ExternalLink,
   Globe2,
@@ -16,7 +15,7 @@ import {
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
-import { defaultPageConfig, hydrateSitePageConfig, type LandingPageRow, type SitePageConfig } from "@/lib/clientSites";
+import { hydrateSitePageConfig, type LandingPageRow, type SitePageConfig } from "@/lib/clientSites";
 import SiteCanvasRenderer from "@/components/sites/SiteCanvasRenderer";
 import { SCRAPE_CATEGORY_ROADMAP, TEMPLATE_COLLECTION } from "@/lib/siteTemplates/registry";
 import type { SiteSection } from "@/lib/siteTemplates/types";
@@ -399,7 +398,6 @@ export default function SitesPage() {
     showToast("Live link copied");
   }
 
-  const accent = config.primaryHex || "#14B8A6";
   const carouselTemplate = TEMPLATE_COLLECTION[carouselIndex] || TEMPLATE_COLLECTION[0];
   const carouselConfig = carouselTemplate
     ? hydrateSitePageConfig(carouselTemplate.buildConfig() as Partial<SitePageConfig>, carouselTemplate.name, carouselTemplate.industry)
@@ -448,7 +446,7 @@ export default function SitesPage() {
       </div>
 
       {showroomOpen && (
-        <div className="fixed inset-0 z-[80] bg-black/75 p-4 backdrop-blur-sm sm:p-8">
+        <div className="fixed inset-0 z-80 bg-black/75 p-4 backdrop-blur-sm sm:p-8">
           <div className="mx-auto flex h-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-[#262626] bg-[#0A0A0A] shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#262626] px-5 py-4">
               <div>
@@ -497,13 +495,13 @@ export default function SitesPage() {
                     <div className="absolute inset-x-8 top-8 bottom-20 overflow-hidden rounded-sm border border-black/10 shadow-2xl sm:inset-x-12 sm:top-12">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={template.previewThumbnailUrl} alt="" className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.03]" />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
+                      <div className="absolute inset-0 bg-linear-to-t from-black/55 via-transparent to-transparent" />
                       <div className="absolute bottom-5 left-5 max-w-[70%]">
                         <p className="text-xs font-black uppercase tracking-[0.18em]" style={{ color: template.accentHex }}>{template.industry}</p>
                         <h3 className="mt-2 text-2xl font-black text-white sm:text-3xl">{template.name}</h3>
                       </div>
                     </div>
-                    <div className="absolute bottom-5 right-5 z-10 h-[190px] w-[92px] overflow-hidden rounded-[22px] border-[5px] border-white bg-[#111] shadow-2xl sm:bottom-8 sm:right-8 sm:h-[220px] sm:w-[108px]">
+                    <div className="absolute bottom-5 right-5 z-10 h-[190px] w-[92px] overflow-hidden rounded-[22px] border-5 border-white bg-[#111] shadow-2xl sm:bottom-8 sm:right-8 sm:h-[220px] sm:w-[108px]">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={template.previewThumbnailUrl} alt="" className="h-full w-full object-cover" />
                     </div>
@@ -549,7 +547,7 @@ export default function SitesPage() {
             )}
 
             {carouselOpen && carouselTemplate && carouselDraft && (
-              <div className="fixed inset-0 z-[90] bg-[#18181B]">
+              <div className="fixed inset-0 z-90 bg-[#18181B]">
                 <button type="button" onClick={() => { setCarouselOpen(false); setShowroomOpen(true); }} className="absolute left-5 top-5 z-30 rounded-lg px-3 py-2 text-sm font-bold text-white">← Back to Templates</button>
                 <button type="button" onClick={() => setCarouselIndex((carouselIndex - 1 + TEMPLATE_COLLECTION.length) % TEMPLATE_COLLECTION.length)} className="absolute left-5 top-1/2 z-30 grid h-12 w-12 -translate-y-1/2 place-items-center rounded-full border border-white/20 bg-white/10 text-xl text-white"><ChevronLeft className="h-5 w-5" /></button>
                 <button type="button" onClick={() => setCarouselIndex((carouselIndex + 1) % TEMPLATE_COLLECTION.length)} className="absolute right-5 top-1/2 z-30 grid h-12 w-12 -translate-y-1/2 place-items-center rounded-full border border-white/20 bg-white/10 text-xl text-white"><ChevronRight className="h-5 w-5" /></button>
@@ -557,7 +555,7 @@ export default function SitesPage() {
                   <div className="h-[82vh] w-[min(78vw,1100px)] overflow-y-auto rounded-lg bg-white shadow-2xl">
                     <SiteCanvasRenderer draft={carouselDraft} config={carouselConfig} editMode={false} />
                   </div>
-                  <div className="h-[74vh] w-[260px] shrink-0 overflow-y-auto rounded-[34px] border-[8px] border-[#09090B] bg-white shadow-2xl">
+                  <div className="h-[74vh] w-65 shrink-0 overflow-y-auto rounded-[34px] border-8 border-[#09090B] bg-white shadow-2xl">
                     <div className="origin-top scale-[0.72]">
                       <div className="w-[360px]">
                         <SiteCanvasRenderer draft={carouselDraft} config={carouselConfig} editMode={false} />
@@ -760,49 +758,3 @@ function TextField({ label, value, onChange }: { label: string; value: string; o
   );
 }
 
-function PreviewCanvas({ draft, config, accent }: { draft: LandingPageRow; config: SitePageConfig; accent: string }) {
-  const light = config.bgMode === "light";
-  return (
-    <div className={light ? "min-h-full bg-slate-50" : "min-h-full bg-[#090B10] text-white"}>
-      <nav className={`flex h-14 items-center justify-between px-5 ${light ? "border-b border-slate-200 bg-white" : "border-b border-white/10 bg-[#090B10]"}`}>
-        <span className="text-sm font-black">{draft.business_name}</span>
-        <button type="button" className="rounded-lg px-3 py-2 text-xs font-black text-white" style={{ backgroundColor: accent }}>{config.phone ? "Call Now" : "Call"}</button>
-      </nav>
-      <div className="grid gap-6 px-6 py-10 md:grid-cols-2">
-        <div>
-          <span className="text-xs font-bold" style={{ color: accent }}>{config.badgeText}</span>
-          <h2 className="mt-4 text-3xl font-black leading-tight">{config.heroHeadline}</h2>
-          <p className={`mt-4 text-sm ${light ? "text-slate-600" : "text-slate-300"}`}>{config.heroSubheadline}</p>
-        </div>
-        <div className="rounded-2xl bg-white p-5 text-slate-950 shadow-xl">
-          <p className="font-black">Instant Estimate / Callback</p>
-          <div className="mt-4 space-y-2">
-            <div className="h-9 rounded-lg border border-slate-200" />
-            <div className="h-9 rounded-lg border border-slate-200" />
-            <button type="button" className="h-10 w-full rounded-lg text-xs font-black text-white" style={{ backgroundColor: accent }}>{config.ctaText}</button>
-          </div>
-        </div>
-      </div>
-      <div className={`grid grid-cols-2 border-y md:grid-cols-4 ${light ? "border-slate-200 bg-white" : "border-white/10 bg-white/3"}`}>
-        {config.trustStats.map((stat) => (
-          <div key={stat.label} className="p-4 text-center">
-            <p className="text-lg font-black" style={{ color: accent }}>{stat.value}</p>
-            <p className={`text-[10px] ${light ? "text-slate-500" : "text-slate-400"}`}>{stat.label}</p>
-          </div>
-        ))}
-      </div>
-      <div className="grid gap-3 p-6 md:grid-cols-3">
-        {config.services.slice(0, 3).map((service) => (
-          <div key={service.title} className={`rounded-xl border p-4 ${light ? "border-slate-200 bg-white" : "border-white/10 bg-white/3"}`}>
-            <p className="text-[10px] font-black uppercase" style={{ color: accent }}>{service.price}</p>
-            <p className="mt-2 text-sm font-black">{service.title}</p>
-            <p className={`mt-2 text-xs ${light ? "text-slate-500" : "text-slate-400"}`}>{service.description}</p>
-          </div>
-        ))}
-      </div>
-      {draft.status === "published" && (
-        <div className="mx-6 mb-6 flex items-center justify-center gap-2 rounded-lg bg-emerald-500/10 py-2 text-xs font-bold text-emerald-500"><Check className="h-3.5 w-3.5" />Published Preview</div>
-      )}
-    </div>
-  );
-}

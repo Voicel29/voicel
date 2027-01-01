@@ -1053,7 +1053,7 @@ function findInternalContactUrls(rawHtml, baseUrlStr) {
   }
 }
 
-async function fetchHtmlSafe(url, timeoutMs = 6000) {
+async function fetchHtmlSafe(url, timeoutMs = 4500) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -1077,7 +1077,7 @@ async function fetchHtmlSafe(url, timeoutMs = 6000) {
       return "";
     }
     const text = await res.text();
-    return text.slice(0, 450000);
+    return text.slice(0, 180 * 1024);
   } catch {
     clearTimeout(timer);
     return "";
@@ -1111,7 +1111,7 @@ async function enrichWebsiteUrl(rawUrl) {
     return websiteEnrichCache.get(cacheKey);
   }
 
-  const homeHtml = await fetchHtmlSafe(unwrapped, 6000);
+  const homeHtml = await fetchHtmlSafe(unwrapped, 4500);
   if (!homeHtml) {
     const emptyResult = {
       ok: false,
@@ -1138,12 +1138,12 @@ async function enrichWebsiteUrl(rawUrl) {
     !shouldSkipWebsiteCrawl(firstPass.discoveredBusinessSite)
   ) {
     followUpTargets.push(firstPass.discoveredBusinessSite);
-  } else if ((allEmails.size === 0 || !hasAnySocial) && !isLinkHub(unwrapped)) {
+  } else if (!(allEmails.size > 0 && hasAnySocial) && (allEmails.size === 0 || !hasAnySocial) && !isLinkHub(unwrapped)) {
     followUpTargets.push(...findInternalContactUrls(homeHtml, unwrapped));
   }
 
   for (const target of followUpTargets.slice(0, 1)) {
-    const subHtml = await fetchHtmlSafe(target, 4800);
+    const subHtml = await fetchHtmlSafe(target, 3000);
     if (subHtml) {
       const subPass = extractContactsFromHtml(subHtml, target);
       for (const e of subPass.emails) allEmails.add(e);

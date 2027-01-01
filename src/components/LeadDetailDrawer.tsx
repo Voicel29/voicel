@@ -703,7 +703,7 @@ export default function LeadDetailDrawer() {
         className="flex-1 cursor-default focus:outline-none"
       />
 
-      <aside className="relative w-full max-w-full sm:max-w-xl lg:max-w-2xl bg-[#0A0A0A] border-l border-[#262626] h-full max-h-[100dvh] flex flex-col shadow-2xl overflow-hidden">
+      <aside className="relative w-full max-w-full sm:max-w-xl lg:max-w-2xl bg-[#0A0A0A] border-l border-[#262626] h-full max-h-dvh flex flex-col shadow-2xl overflow-hidden">
         <div className="sticky top-0 z-10 px-4 sm:px-6 py-3 sm:py-4 bg-[#0A0A0A] border-b border-[#262626] space-y-3 shrink-0">
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1 min-w-0">

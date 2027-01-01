@@ -4,10 +4,6 @@ import { day01MarketingAgency } from "./day01MarketingAgency";
 const image = (id: string, width = 1800) =>
   `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${width}&q=88`;
 
-function section(id: string, type: TemplateCollectionItem["buildConfig"] extends never ? never : Parameters<typeof String>[0] extends never ? never : string) {
-  return { id, type, visible: true, variant: "A" as const, content: {}, items: [] };
-}
-
 function makeTemplate(
   dayNumber: number,
   industry: string,

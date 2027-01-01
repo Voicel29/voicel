@@ -41,6 +41,13 @@ function slugFromHost(hostHeader: string): string | null {
 
 export function proxy(req: NextRequest) {
   const url = req.nextUrl;
+  const publicFastPath =
+    url.pathname.startsWith("/_next/") ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/p/") ||
+    url.pathname.startsWith("/book/") ||
+    url.pathname.startsWith("/room/");
+  if (publicFastPath) return NextResponse.next();
   const wlParam = url.searchParams.get("wl");
 
   if (wlParam === "off") {

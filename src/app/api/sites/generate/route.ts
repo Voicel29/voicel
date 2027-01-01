@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { resolveCellAccess } from "@/lib/cellAccess";
-import { cleanSlug, defaultPageConfig, publicUrlForSlug, type SitePageConfig } from "@/lib/clientSites";
+import { cleanSlug, publicUrlForSlug, type SitePageConfig } from "@/lib/clientSites";
 import { matchScrapeCategoryToTemplate } from "@/lib/siteTemplates/registry";
 import { hydrateSitePageConfig } from "@/lib/clientSites";
 

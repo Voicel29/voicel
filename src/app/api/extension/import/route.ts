@@ -473,6 +473,17 @@ function socialDedupKey(socials: Required<IncomingSocials>): string {
   return "";
 }
 
+function normalizeDomain(rawUrl: string): string {
+  try {
+    const url = new URL(
+      /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`
+    );
+    return url.hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
 async function resolveWorkspaceId(
   client: SupabaseClient,
   userId: string,
@@ -1018,10 +1029,14 @@ export async function POST(req: NextRequest) {
     //    cross-platform enrichment work across all 1,436 -> 40,000+ leads
     const dedupCols = [
       "id",
+      "workspace_id",
+      "company",
       "phone",
       "email",
       "website",
       "socials",
+      "list_name",
+      "notes",
       "channel_lists",
     ].filter((col) => !knownColumns || knownColumns.has(col));
 
@@ -1047,16 +1062,19 @@ export async function POST(req: NextRequest) {
       existingOffset += PAGE_SIZE;
     }
 
-    const existingByPhone: Record<string, DbRow> = {};
-    const existingByEmail: Record<string, DbRow> = {};
-    const existingBySocial: Record<string, DbRow> = {};
+    const existingByPhone = new Map<string, DbRow>();
+    const existingByEmail = new Map<string, DbRow>();
+    const existingBySocial = new Map<string, DbRow>();
+    const existingByDomain = new Map<string, DbRow>();
 
     for (const row of existingRows) {
       const pInfo = normalizePhone([String(row.phone ?? "")]);
-      if (pInfo.digitsKey) existingByPhone[pInfo.digitsKey] = row;
+      if (pInfo.digitsKey) existingByPhone.set(pInfo.digitsKey, row);
 
       const em = String(row.email ?? "").trim().toLowerCase();
-      if (em) existingByEmail[em] = row;
+      if (em) existingByEmail.set(em, row);
+      const domain = normalizeDomain(String(row.website ?? ""));
+      if (domain) existingByDomain.set(domain, row);
 
       if (row.socials && typeof row.socials === "object") {
         const rs = row.socials as Record<string, string>;
@@ -1069,7 +1087,7 @@ export async function POST(req: NextRequest) {
           linkedin: rs.linkedin || "",
           youtube: rs.youtube || "",
         });
-        if (sk) existingBySocial[sk] = row;
+        if (sk) existingBySocial.set(sk, row);
       }
     }
 
@@ -1082,10 +1100,11 @@ export async function POST(req: NextRequest) {
       const sKey = socialDedupKey(lead.socials);
       const match =
         (lead.phoneDigitsKey
-          ? existingByPhone[lead.phoneDigitsKey]
+          ? existingByPhone.get(lead.phoneDigitsKey)
           : undefined) ||
-        (lead.email ? existingByEmail[lead.email] : undefined) ||
-        (sKey ? existingBySocial[sKey] : undefined);
+        (lead.email ? existingByEmail.get(lead.email) : undefined) ||
+        (sKey ? existingBySocial.get(sKey) : undefined) ||
+        (lead.website ? existingByDomain.get(normalizeDomain(lead.website)) : undefined);
 
       if (match) {
         if (mergeExisting && match.id) {
@@ -1187,10 +1206,17 @@ export async function POST(req: NextRequest) {
 
       rowsToInsert.push(dbRow);
       insertedFrontend.push(toFrontendProspect(lead));
+      if (lead.phoneDigitsKey) existingByPhone.set(lead.phoneDigitsKey, dbRow);
+      if (lead.email) existingByEmail.set(lead.email, dbRow);
+      if (lead.website) {
+        const domain = normalizeDomain(lead.website);
+        if (domain) existingByDomain.set(domain, dbRow);
+      }
+      if (sKey) existingBySocial.set(sKey, dbRow);
     }
 
     let totalInserted = 0;
-    for (let i = 0; i < rowsToInsert.length; i += 100) {
+    for (let i = 0; i < rowsToInsert.length; i += 250) {
       const chunk = rowsToInsert.slice(i, i + 100);
       const { inserted, error } = await adaptiveInsertRows(
         dbClient,

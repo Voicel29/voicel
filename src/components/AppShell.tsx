@@ -305,7 +305,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="min-h-screen bg-[#0B0D10] text-white flex flex-col">
+    <div className="min-h-dvh bg-[#0B0D10] text-white flex flex-col">
       {/* AGENCY CLIENT CELL CONTEXT BAR */}
       {isViewingClientCell && houseCell && (
         <div
@@ -970,7 +970,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* MOBILE NAVIGATION DRAWER */}
       {mobileMenuOpen && (
-        <div className="md:hidden fixed inset-0 z-[70] bg-black/70" role="dialog" aria-modal="true">
+        <div className="md:hidden fixed inset-0 z-70 bg-black/70" role="dialog" aria-modal="true">
           <button
             type="button"
             aria-label="Close navigation"

@@ -7,7 +7,6 @@ import {
   Phone,
   PhoneCall,
   CheckCircle2,
-  Clock,
   CalendarCheck,
   Plus,
   ArrowUpRight,

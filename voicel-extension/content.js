@@ -1,7 +1,7 @@
 // Voicel Lead Extractor — Multi-Platform Content Engine & Shadow-DOM UI
 // Features:
 // - Google Maps 2-Phase Zero-Scroll Bulk Engine (150 / 300 / 500+ target pills, multi-zone /search?tbm=map harvester)
-// - 8-Worker Parallel Website Enricher Pool (Emails + fallback Phones + IG, FB, TT, LI, X, YT, WA)
+// - 12-Worker Parallel Website Enricher Pool (Emails + fallback Phones + IG, FB, TT, LI, X, YT, WA)
 // - Instagram, TikTok, Facebook Pages/Places & Google Turbo X-Ray Bulk Extractors
 // - Silent Voicel Session Sync, Live Workspace Bridge & Hands-Free AI Chloe Multi-Query Mission Runner (voicel.xyz + localhost:3000)
 
@@ -276,7 +276,7 @@
   // ============================================================================
   // 3. STATE & CONCURRENCY POOL
   // ============================================================================
-  const MAX_ENRICH_WORKERS = 8;
+  const MAX_ENRICH_WORKERS = 12;
 
   const state = {
     platform: initialPlatform,
@@ -600,7 +600,7 @@
     scheduledRender = setTimeout(() => {
       scheduledRender = null;
       renderUI();
-    }, 140);
+    }, 250);
   }
 
   let persistTimer = null;
@@ -1417,31 +1417,54 @@
 
       let emptyStreakInZone = 0;
 
-      for (let offset = 0; offset <= 100; offset += 20) {
+      for (let offset = 0; offset <= 100; offset += state.targetMax >= 300 ? 40 : 20) {
         if (!state.isRunning || runAbortToken !== myToken) return;
         if (state.leadsMap.size >= goalTotal) break;
 
-        const endpoint = buildMapsTbmUrl(
-          ctx.query,
-          zoneLat,
-          zoneLng,
-          altitude,
-          offset
-        );
-
         let places = [];
+        const concurrentOffsets =
+          state.targetMax >= 300
+            ? [offset, offset + 20].filter((value) => value <= 100)
+            : [offset];
         try {
-          const res = await fetch(endpoint, {
-            method: "GET",
-            credentials: "same-origin",
-            headers: { Accept: "*/*" },
-          });
-          if (res.ok) {
-            const raw = await res.text();
-            places = parsePlacesFromTbmMapResponse(raw);
+          const responses = await Promise.all(
+            concurrentOffsets.map((concurrentOffset) =>
+              fetch(
+                buildMapsTbmUrl(
+                  ctx.query,
+                  zoneLat,
+                  zoneLng,
+                  altitude,
+                  concurrentOffset
+                ),
+                {
+                  method: "GET",
+                  credentials: "same-origin",
+                  headers: { Accept: "*/*" },
+                }
+              ).catch(() => null)
+            )
+          );
+          const parsedPages = await Promise.all(
+            responses.map(async (res) => {
+              if (!res || !res.ok) return [];
+              return parsePlacesFromTbmMapResponse(await res.text());
+            })
+          );
+          const seen = new Set();
+          for (const page of parsedPages) {
+            for (const place of page) {
+              const key =
+                place.featureId ||
+                `${place.title || ""}|${place.phone || ""}|${place.address || ""}`;
+              if (!seen.has(key)) {
+                seen.add(key);
+                places.push(place);
+              }
+            }
           }
         } catch {
-          // Network hiccup on single page; continue safely
+          // Network hiccup on concurrent pages; continue safely
         }
 
         if (!state.isRunning || runAbortToken !== myToken) return;
@@ -1495,7 +1518,7 @@
           emptyStreakInZone = 0;
         }
 
-        await sleep(260 + Math.floor(Math.random() * 170));
+        await sleep(120 + Math.floor(Math.random() * 81));
       }
     }
 
@@ -2304,8 +2327,8 @@
       const finalListName =
         (state.listName || "").trim() || inferSuggestedListName();
 
-      // Chunk in batches of 150 so 300–500+ imports never hit serverless payload/timeout limits
-      const CHUNK_SIZE = 150;
+      // Chunk in batches of 250 so 300–500+ imports finish in fewer requests
+      const CHUNK_SIZE = 250;
       const chunks = [];
       for (let i = 0; i < leads.length; i += CHUNK_SIZE) {
         chunks.push(leads.slice(i, i + CHUNK_SIZE));

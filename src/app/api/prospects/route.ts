@@ -357,16 +357,14 @@ export async function GET(req: NextRequest) {
   }
 
   const prospectRows: Array<Record<string, unknown>> = [];
-  let from = 0;
-
-  while (prospectRows.length < MAX_PAGINATED_ROWS) {
+  const buildProspectQuery = (from: number, to: number, exactCount = false) => {
     let query = db
       .from("cell_prospects")
-      .select("*")
+      .select("*", exactCount ? { count: "exact" } : {})
       .eq("owner_id", effectiveOwnerId)
       .order("created_at", { ascending: false })
       .order("id", { ascending: true })
-      .range(from, from + PAGE_SIZE - 1);
+      .range(from, to);
 
     if (filterByWorkspace) {
       query = query.eq("workspace_id", workspaceId);
@@ -375,20 +373,37 @@ export async function GET(req: NextRequest) {
         .in("workspace_id", memberWorkspaceIds)
         .in("owner_id", memberOwnerIds);
     }
+    return query;
+  };
 
-    const { data: rows, error: rowsErr } = await query;
-    if (rowsErr) {
-      return NextResponse.json(
-        { ok: false, error: rowsErr.message },
-        { status: 500 }
+  const first = await buildProspectQuery(0, PAGE_SIZE - 1, true);
+  if (first.error) {
+    return NextResponse.json(
+      { ok: false, error: first.error.message },
+      { status: 500 }
+    );
+  }
+  prospectRows.push(...((first.data || []) as Array<Record<string, unknown>>));
+
+  const exactCount = Math.min(first.count || prospectRows.length, MAX_PAGINATED_ROWS);
+  if (exactCount > PAGE_SIZE) {
+    const offsets: number[] = [];
+    for (let from = PAGE_SIZE; from < exactCount; from += PAGE_SIZE) offsets.push(from);
+    for (let i = 0; i < offsets.length; i += 6) {
+      const batchOffsets = offsets.slice(i, i + 6);
+      const pages = await Promise.all(
+        batchOffsets.map((from) => buildProspectQuery(from, Math.min(from + PAGE_SIZE - 1, exactCount - 1)))
       );
+      for (const page of pages) {
+        if (page.error) {
+          return NextResponse.json(
+            { ok: false, error: page.error.message },
+            { status: 500 }
+          );
+        }
+        prospectRows.push(...((page.data || []) as Array<Record<string, unknown>>));
+      }
     }
-
-    const batch = (rows || []) as Array<Record<string, unknown>>;
-    prospectRows.push(...batch);
-
-    if (batch.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
   }
 
   if (prospectRows.length === 0) {

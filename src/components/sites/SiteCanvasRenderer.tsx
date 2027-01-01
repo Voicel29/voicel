@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowRight, Check, ChevronDown, ExternalLink, ImageIcon, Phone, Sparkles, Star } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, ExternalLink, ImageIcon, Phone, Star } from "lucide-react";
 import type { LandingPageRow, SitePageConfig } from "@/lib/clientSites";
 import type { SiteSection } from "@/lib/siteTemplates/types";
 import HostedSiteLeadForm from "@/components/HostedSiteLeadForm";
@@ -198,12 +198,11 @@ export default function SiteCanvasRenderer({
     );
   }
 
-  const surface = isLight ? "bg-white text-slate-950" : "bg-[#0A0A0A] text-[#EDEDED]";
   const muted = isLight ? "text-slate-600" : "text-[#A1A1AA]";
 
   return (
     <div className={`site-canvas min-h-full ${isLight ? "bg-[#FAFAFA] text-[#171717]" : "bg-[#000000] text-[#EDEDED]"}`} style={{ fontFamily: config.fontPairing === "industrial-display" ? "Impact, sans-serif" : config.fontPairing === "editorial-serif" ? "Georgia, serif" : "Inter, system-ui, sans-serif" }}>
-      {sections.map((section, index) => (
+      {sections.map((section) => (
         <div key={section.id}>
           {editMode && (
             <div className="group relative z-20 h-1.5 bg-transparent">
@@ -329,7 +328,12 @@ export default function SiteCanvasRenderer({
               <div className="mt-9 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {(section.items?.length ? section.items : config.services.map((item) => ({ ...item }))).map((item, itemIndex) => (
                   <article key={`${String(item.title)}-${itemIndex}`} className={`group overflow-hidden border ${isLight ? "border-slate-200 bg-white" : "border-[#262626] bg-[#0A0A0A]"}`}>
-                    {"imageUrl" in item && item.imageUrl && <div className="h-56 overflow-hidden"><img src={`${String(item.imageUrl)}${String(item.imageUrl).includes("?") ? "&" : "?"}auto=format&fit=crop&w=900&q=86`} alt="" className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105" /></div>}
+                    {"imageUrl" in item && item.imageUrl && (
+                      <div className="h-56 overflow-hidden">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={`${String(item.imageUrl)}${String(item.imageUrl).includes("?") ? "&" : "?"}auto=format&fit=crop&w=900&q=86`} alt="" className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105" />
+                      </div>
+                    )}
                     <div className="p-6">
                       {editMode ? (
                         <>
@@ -358,8 +362,9 @@ export default function SiteCanvasRenderer({
                 <div className="mt-9 grid gap-4 md:grid-cols-3">
                   {(section.items?.length ? section.items : config.services.map((item) => ({ ...item }))).slice(0, 3).map((item, itemIndex) => (
                     <article key={itemIndex} className="group relative h-96 overflow-hidden">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={`${String(("imageUrl" in item ? item.imageUrl : "") || config.heroImageUrl || "")}?auto=format&fit=crop&w=900&q=86`} alt="" className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105" />
-                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent p-5 text-white">
+                      <div className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/90 to-transparent p-5 text-white">
                         {editMode ? (
                           <>
                             <input value={String("value" in item ? item.value || "" : "")} onChange={(event) => setSectionItemText(section, itemIndex, "value", event.target.value)} className="w-full border-0 bg-transparent text-xs font-black uppercase text-[#2DD4BF] outline-none" />
