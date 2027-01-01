@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { sendRawTelegramMessage } from "@/lib/telegram";
 import { buildAccountExecutiveDigestHtml } from "@/app/api/telegram/route";
+import { runCalendarReminderSweep } from "@/app/api/calendar/reminders/route";
 
 export const dynamic = "force-dynamic";
 
@@ -209,6 +210,8 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  const calendarReminders = await runCalendarReminderSweep();
+
   return NextResponse.json({
     ok: true,
     subscribersChecked: subscribers.length,
@@ -217,6 +220,7 @@ export async function GET(req: NextRequest) {
       weekly: weeklySent,
       monthly: monthlySent,
     },
+    calendarReminders,
     ranAt: now.toISOString(),
   });
 }

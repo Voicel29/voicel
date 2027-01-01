@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
-import { X, QrCode, Copy, Check, Smartphone } from "lucide-react";
+import { X, QrCode, Copy, Check, Smartphone, CalendarDays, MessageCircle, Send } from "lucide-react";
 import { useWhiteLabel } from "@/context/WhiteLabelContext";
 
 const FOUNDER_PHONE_E164 = "+17028612056";
@@ -121,9 +121,24 @@ export default function FounderTextWidget() {
           {/* Card Body */}
           <form onSubmit={handleLaunchNativeSms} className="p-5 space-y-4">
             <h3 className="text-xl font-extrabold tracking-tight leading-snug text-[#0B0D10]">
-              Got a question about Voicel?{" "}
-              <span className="text-[#14B8A6]">Text me directly.</span>
+              Talk to the Founder{" "}
+              <span className="text-[#14B8A6]">or book a demo.</span>
             </h3>
+
+            <div className="grid grid-cols-2 gap-2">
+              <Link href="/demo" onClick={() => setOpen(false)} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#2DD4BF] px-3 text-xs font-extrabold text-[#0B0D10]">
+                <CalendarDays className="h-4 w-4" /> Schedule Demo
+              </Link>
+              <a href={`https://wa.me/17028612056?text=${encodeURIComponent(composedBody)}`} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 px-3 text-xs font-bold text-[#0B0D10] hover:bg-slate-100">
+                <MessageCircle className="h-4 w-4" /> WhatsApp
+              </a>
+              <a href="https://t.me/VoicelOSbot?start=ask_founder" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 px-3 text-xs font-bold text-[#0B0D10] hover:bg-slate-100">
+                <Send className="h-4 w-4" /> Telegram
+              </a>
+              <a href={nativeSmsHref} className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 px-3 text-xs font-bold text-[#0B0D10] hover:bg-slate-100">
+                <Smartphone className="h-4 w-4" /> Direct SMS
+              </a>
+            </div>
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
@@ -275,7 +290,7 @@ export default function FounderTextWidget() {
             </span>
           )}
         </span>
-        <span>Text the founder</span>
+        <span>Talk to the founder</span>
       </button>
     </div>
   );

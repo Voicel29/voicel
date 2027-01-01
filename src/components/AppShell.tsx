@@ -9,6 +9,7 @@ import {
   Bell,
   Bot,
   BrainCircuit,
+  CalendarDays,
   Check,
   ChevronDown,
   Crown,
@@ -260,6 +261,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       { label: "Command Overview", detail: "/dashboard", kind: "route" as const, value: "/dashboard" },
       { label: "Analytics & Rep Quotas", detail: "/analytics", kind: "route" as const, value: "/analytics" },
       { label: "Lead Vault", detail: "/prospects", kind: "route" as const, value: "/prospects" },
+      { label: "Calendar & Appointments", detail: "/calendar", kind: "route" as const, value: "/calendar" },
       { label: "6-Ch Blitz", detail: "/blitz", kind: "route" as const, value: "/blitz" },
       { label: "Live Power Dialer", detail: "/dialer", kind: "route" as const, value: "/dialer" },
       { label: "Calls & Audio Recordings", detail: "/calls", kind: "route" as const, value: "/calls" },
@@ -538,6 +540,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               }`}
             >
               Lead Vault
+            </Link>
+
+            <Link
+              href="/calendar"
+              className={`inline-flex items-center gap-1.5 px-2 py-1.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                pathname?.startsWith("/calendar")
+                  ? "text-[#2DD4BF] border-[#2DD4BF]"
+                  : "text-slate-400 border-transparent hover:text-white"
+              }`}
+            >
+              <CalendarDays className="h-3.5 w-3.5" />
+              Calendar
             </Link>
 
             <Link

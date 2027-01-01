@@ -246,6 +246,19 @@ export default function MarketingShell({
             </Link>
 
             <Link
+              href="/demo"
+              onMouseEnter={closeAllMenus}
+              onClick={closeAllMenus}
+              className={`rounded-full px-4 py-2 text-[15px] font-medium tracking-tight transition-colors ${
+                pathname === "/demo"
+                  ? "bg-[#2DD4BF] text-[#0B0D10] font-semibold"
+                  : "bg-[#2DD4BF]/15 text-[#2DD4BF] hover:bg-[#2DD4BF] hover:text-[#0B0D10]"
+              }`}
+            >
+              Schedule a Demo
+            </Link>
+
+            <Link
               href="/about"
               onMouseEnter={closeAllMenus}
               onClick={closeAllMenus}
@@ -635,6 +648,13 @@ export default function MarketingShell({
                 Pricing
               </Link>
               <Link
+                href="/demo"
+                onClick={closeAllMenus}
+                className="rounded-lg px-3 py-2 text-sm font-extrabold text-[#0B0D10] bg-[#2DD4BF]"
+              >
+                Schedule a Demo
+              </Link>
+              <Link
                 href="/about"
                 onClick={closeAllMenus}
                 className="rounded-lg px-3 py-2 text-sm font-semibold text-white hover:bg-[#1A2027]"
@@ -779,6 +799,11 @@ export default function MarketingShell({
                       <li>
                         <Link href="/pricing" className="hover:text-[#2DD4BF]">
                           Pricing
+                        </Link>
+                      </li>
+                      <li>
+                        <Link href="/demo" className="hover:text-[#2DD4BF]">
+                          Schedule a Demo
                         </Link>
                       </li>
                     </ul>

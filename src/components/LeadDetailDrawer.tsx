@@ -31,6 +31,7 @@ import {
   Edit3,
   Copy,
   Video,
+  CalendarDays,
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
@@ -184,6 +185,9 @@ export default function LeadDetailDrawer() {
   const [videoMenuOpen, setVideoMenuOpen] = useState(false);
   const [isCreatingVideo, setIsCreatingVideo] = useState(false);
   const videoMenuRef = useRef<HTMLDivElement>(null);
+  const [bookSlotOpen, setBookSlotOpen] = useState(false);
+  const [bookingStart, setBookingStart] = useState("");
+  const [bookingSaving, setBookingSaving] = useState(false);
   const [showPhoneQr, setShowPhoneQr] = useState(false);
   const [expandedZoeId, setExpandedZoeId] = useState<string | null>(null);
   const [quickOutcomeMode, setQuickOutcomeMode] = useState<
@@ -421,6 +425,49 @@ export default function LeadDetailDrawer() {
     } finally {
       setIsCreatingVideo(false);
       setVideoMenuOpen(false);
+    }
+  };
+
+  const handleBookLeadSlot = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!lead || !bookingStart) return;
+    setBookingSaving(true);
+    try {
+      const sb = getBrowserSupabase();
+      const session = sb ? await sb.auth.getSession() : null;
+      const token = session?.data.session?.access_token;
+      if (!token) {
+        showToast("Sign in to book a calendar slot");
+        return;
+      }
+      const response = await fetch("/api/calendar", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          workspaceId: activeCell.id,
+          prospectId: lead.id,
+          guestName: lead.name,
+          guestEmail: lead.email,
+          guestPhone: lead.phone,
+          startsAt: new Date(bookingStart).toISOString(),
+          durationMin: 15,
+          title: "Video Consultation",
+          guestNotes: lead.nextStep || "",
+          booked_by: "host",
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        showToast(data.error || "Unable to book slot");
+        return;
+      }
+      showToast("Lead booked and video room created");
+      setBookSlotOpen(false);
+    } finally {
+      setBookingSaving(false);
     }
   };
 
@@ -755,6 +802,16 @@ export default function LeadDetailDrawer() {
                 <PhoneCall className="w-3.5 h-3.5" />
               )}
               <span>Call via Twilio</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setBookSlotOpen(true)}
+              disabled={!lead.phone}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#11151A] px-3 py-1.5 text-xs font-bold text-slate-200 hover:border-[#2DD4BF]/40 hover:text-[#2DD4BF] disabled:opacity-40"
+            >
+              <CalendarDays className="h-3.5 w-3.5" />
+              <span>Book Slot</span>
             </button>
 
             <div ref={videoMenuRef} className="relative z-[71]">
@@ -1802,6 +1859,30 @@ export default function LeadDetailDrawer() {
             ID: {lead.id.slice(0, 12)}
           </span>
         </div>
+
+        {bookSlotOpen && (
+          <div className="fixed inset-0 z-[75] grid place-items-center bg-black/75 p-4">
+            <form onSubmit={handleBookLeadSlot} className="w-full max-w-md rounded-2xl border border-white/10 bg-[#11151A] p-5 shadow-2xl">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-bold">Book {lead.name}</p>
+                  <p className="mt-1 text-[11px] text-slate-400">Creates a confirmation and Voicel video room.</p>
+                </div>
+                <button type="button" onClick={() => setBookSlotOpen(false)} className="h-8 w-8 rounded-lg text-slate-400 hover:bg-white/5"><X className="mx-auto h-4 w-4" /></button>
+              </div>
+              <input
+                required
+                type="datetime-local"
+                value={bookingStart}
+                onChange={(event) => setBookingStart(event.target.value)}
+                className="mt-4 h-11 w-full rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white"
+              />
+              <button type="submit" disabled={bookingSaving} className="mt-3 h-11 w-full rounded-xl bg-[#2DD4BF] text-sm font-extrabold text-[#0B0D10]">
+                {bookingSaving ? "Booking..." : "Create Booking"}
+              </button>
+            </form>
+          </div>
+        )}
       </aside>
     </div>
   );

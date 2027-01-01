@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
   escapeTelegramHtml,
+  notifyFounderTelegram,
   notifyUserTelegram,
   sendRawTelegramMessage,
   type TelegramSettingsRow,
@@ -11,6 +12,7 @@ import {
 export const dynamic = "force-dynamic";
 
 const DEFAULT_BOT_USERNAME = "VoicelOSbot";
+const founderInquiryChats = new Set<string>();
 
 const FOUNDER_EMAILS = new Set([
   "getvoicel@gmail.com",
@@ -492,10 +494,101 @@ export async function POST(req: NextRequest) {
     const chatId = chat.id !== undefined ? String(chat.id) : "";
     const tgUser = String(from.username || from.first_name || "").trim();
 
+    if (
+      chatId &&
+      text &&
+      !text.startsWith("/start") &&
+      founderInquiryChats.has(chatId)
+    ) {
+      await notifyFounderTelegram({
+        category: "dm_ticket",
+        html: [
+          `📥 <b>NEW FOUNDER INQUIRY VIA @VoicelOSbot</b>`,
+          `👤 <b>Visitor:</b> ${escapeTelegramHtml(tgUser || "Telegram Visitor")}`,
+          `💬 <b>Message:</b> ${escapeTelegramHtml(text)}`,
+          `🆔 <b>Telegram Chat:</b> <code>${escapeTelegramHtml(chatId)}</code>`,
+        ].join("\n"),
+      });
+      await sendRawTelegramMessage({
+        chatId,
+        html: `✅ <b>Message received.</b>\nArnold will see this and follow up with you shortly.`,
+      });
+      return NextResponse.json({ ok: true, founderInquiryForwarded: true });
+    }
+
     if (chatId && text.startsWith("/start")) {
       const parts = text.split(/\s+/);
       const startToken = (parts[1] || "").trim();
       const serviceAdmin = getSupabaseAdmin();
+
+      if (startToken.startsWith("appt_") && serviceAdmin) {
+        const { data: appointment } = await serviceAdmin
+          .from("cell_appointments")
+          .select("*")
+          .eq("guest_telegram_token", startToken)
+          .maybeSingle();
+        if (appointment) {
+          await serviceAdmin
+            .from("cell_appointments")
+            .update({
+              guest_telegram_chat_id: chatId,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", appointment.id);
+          const timezone = String(appointment.timezone || "America/Chicago");
+          let formatted = String(appointment.starts_at);
+          try {
+            formatted = new Intl.DateTimeFormat("en-US", {
+              timeZone: timezone,
+              weekday: "short",
+              month: "short",
+              day: "numeric",
+              hour: "numeric",
+              minute: "2-digit",
+              timeZoneName: "short",
+            }).format(new Date(String(appointment.starts_at)));
+          } catch {
+            formatted = new Date(String(appointment.starts_at)).toLocaleString();
+          }
+          await sendRawTelegramMessage({
+            chatId,
+            html: [
+              `✅ <b>Appointment reminders locked in!</b>`,
+              ``,
+              `📅 <b>${escapeTelegramHtml(appointment.title)}</b>`,
+              `🕒 ${escapeTelegramHtml(formatted)}`,
+              `I'll ping you here 24 hours, 1 hour, and 30 minutes before the call.`,
+            ].join("\n"),
+            buttonText: "Join Video Call ↗",
+            buttonUrl:
+              String(appointment.video_join_url || "") ||
+              `${getAppBaseUrl()}/calendar`,
+          });
+          await notifyUserTelegram({
+            userId: String(appointment.owner_id),
+            category: "dm_ticket",
+            html: `🔔 <b>Guest connected Telegram reminders</b>\nGuest: ${escapeTelegramHtml(appointment.guest_name)}\nChat: <code>${escapeTelegramHtml(chatId)}</code>`,
+          });
+          await notifyFounderTelegram({
+            category: "dm_ticket",
+            html: `🔔 <b>Appointment guest connected Telegram reminders</b>\nGuest: ${escapeTelegramHtml(appointment.guest_name)}\nChat: <code>${escapeTelegramHtml(chatId)}</code>`,
+          });
+          return NextResponse.json({ ok: true, remindersLinked: true });
+        }
+      }
+
+      if (startToken === "ask_founder") {
+        founderInquiryChats.add(chatId);
+        await sendRawTelegramMessage({
+          chatId,
+          html: [
+            `👋 <b>Hey! You're connected to Arnold, founder of Voicel.</b>`,
+            ``,
+            `Drop your question + name/number right here and I'll ping his phone immediately.`,
+          ].join("\n"),
+        });
+        return NextResponse.json({ ok: true, founderInquiryStarted: true });
+      }
 
       if (serviceAdmin && startToken.startsWith("vcl_")) {
         const { data: matched } = await serviceAdmin
