@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
+import { matchScrapeCategoryToTemplate } from "@/lib/siteTemplates/registry";
 import type {
   CallOutcome,
   ProspectStatus,
@@ -364,6 +365,21 @@ export default function LeadDetailDrawer() {
         showToast("Sign in to build a pitch site");
         return;
       }
+      const categorySource = [
+        lead.campaign,
+        lead.tags?.join(" "),
+        lead.notes,
+        activeNucleus.niche,
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const matchedTemplate = matchScrapeCategoryToTemplate(categorySource);
+      const pitchNiche =
+        matchedTemplate.scrapeQuerySlug ||
+        lead.campaign ||
+        lead.tags?.[0] ||
+        activeNucleus.niche ||
+        "Local Services";
       const response = await fetch("/api/sites/generate", {
         method: "POST",
         headers: {
@@ -376,7 +392,7 @@ export default function LeadDetailDrawer() {
           prospectId: lead.id,
           autoSave: true,
           businessName: lead.company,
-          niche: lead.campaign || lead.tags?.[0] || activeNucleus.niche || "Local Services",
+          niche: pitchNiche,
           city: lead.address,
           phone: lead.phone,
           rating: lead.rating,

@@ -1,7 +1,15 @@
 import { getSupabaseAdmin } from "@/lib/supabase";
+import type { FontPairing, HeroLayout, SiteSection, VibePreset } from "@/lib/siteTemplates/types";
 
 export interface SitePageConfig {
   primaryHex: string;
+  secondaryHex?: string;
+  vibePreset?: VibePreset;
+  fontPairing?: FontPairing;
+  buttonRadius?: "sharp" | "rounded" | "pill";
+  heroLayout?: HeroLayout;
+  heroImageUrl?: string;
+  sections?: SiteSection[];
   bgMode: "dark" | "light";
   phone: string;
   city: string;
@@ -47,6 +55,12 @@ export function defaultPageConfig(
 ): SitePageConfig {
   return {
     primaryHex: "#14B8A6",
+    secondaryHex: "#0F766E",
+    vibePreset: "architectural-minimal",
+    fontPairing: "swiss-modern",
+    buttonRadius: "rounded",
+    heroLayout: "bento-showcase",
+    heroImageUrl: "https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&fit=crop&w=1800&q=88",
     bgMode: "dark",
     phone,
     city,
@@ -107,10 +121,54 @@ export async function findPublishedLandingPage(slug: string) {
     .eq("slug", slug)
     .eq("status", "published")
     .maybeSingle();
-  return data as LandingPageRow | null;
+  if (!data) return null;
+  const row = data as LandingPageRow;
+  row.page_config = hydrateSitePageConfig(row.page_config, row.business_name, row.niche);
+  return row;
 }
 
 export function publicUrlForSlug(origin: string, slug: string): string {
   const cleanOrigin = origin.replace(/\/+$/, "");
   return `${cleanOrigin}/p/${encodeURIComponent(slug)}`;
+}
+
+export function hydrateSitePageConfig(
+  raw: Partial<SitePageConfig> | null | undefined,
+  businessName = "Your Local Business",
+  niche = "Local Services"
+): SitePageConfig {
+  const base = defaultPageConfig(
+    businessName,
+    niche,
+    String(raw?.city || ""),
+    String(raw?.phone || "")
+  );
+  const config = { ...base, ...(raw || {}) } as SitePageConfig;
+  if (Array.isArray(config.sections) && config.sections.length > 0) {
+    config.sections = config.sections.map((section, index) => ({
+      id: section.id || `section-${index}`,
+      type: section.type,
+      visible: section.visible !== false,
+      variant: section.variant || "A",
+      bgStyle: section.bgStyle || "transparent",
+      content: section.content || {},
+      items: Array.isArray(section.items) ? section.items : [],
+    }));
+  } else {
+    config.sections = [
+      { id: "announcement", type: "announcement_bar", visible: true, variant: "A", bgStyle: "inverse", content: { text: "Priority appointments available — Contact our team today" }, items: [] },
+      { id: "navbar", type: "navbar", visible: true, variant: "A", bgStyle: "transparent", content: { logoText: businessName }, items: [] },
+      { id: "hero", type: "hero", visible: true, variant: "A", bgStyle: "inverse", content: { headline: config.heroHeadline, subheadline: config.heroSubheadline, badgeText: config.badgeText, ctaText: config.ctaText, imageUrl: config.heroImageUrl }, items: [] },
+      { id: "trust", type: "trust_marquee", visible: true, variant: "A", bgStyle: "tinted", content: {}, items: [] },
+      { id: "services", type: "services_showcase", visible: true, variant: "A", bgStyle: "transparent", content: { eyebrow: "Our Services", title: "Solutions built around your needs" }, items: config.services.map((service) => ({ ...service })) },
+      { id: "gallery", type: "before_after_gallery", visible: false, variant: "A", bgStyle: "surface", content: { title: "Selected work" }, items: [] },
+      { id: "value", type: "value_split", visible: true, variant: "A", bgStyle: "surface", content: { title: "Why choose us", text: "One exceptional standard, from the first conversation to the final detail." }, items: (config.guarantees || []).map((text) => ({ text })) },
+      { id: "process", type: "process_timeline", visible: true, variant: "A", bgStyle: "transparent", content: { title: "How it works" }, items: config.processSteps.map((step) => ({ ...step })) },
+      { id: "reviews", type: "reviews_wall", visible: true, variant: "A", bgStyle: "surface", content: { title: "What customers say" }, items: config.testimonials.map((review) => ({ ...review })) },
+      { id: "booking", type: "booking_calendar", visible: true, variant: "A", bgStyle: "tinted", content: { title: "Book your next step", text: "Choose a convenient time or request a callback." }, items: [] },
+      { id: "faq", type: "faq_concierge", visible: true, variant: "A", bgStyle: "transparent", content: { title: "Frequently asked questions" }, items: config.faqs.map((faq) => ({ ...faq })) },
+      { id: "footer", type: "footer", visible: true, variant: "A", bgStyle: "inverse", content: {}, items: [] },
+    ];
+  }
+  return config;
 }

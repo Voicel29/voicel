@@ -14,7 +14,11 @@ import {
 } from "lucide-react";
 import { useVoicel } from "@/context/VoicelContext";
 import { getBrowserSupabase } from "@/lib/supabase";
-import { defaultPageConfig, type LandingPageRow, type SitePageConfig } from "@/lib/clientSites";
+import { defaultPageConfig, hydrateSitePageConfig, type LandingPageRow, type SitePageConfig } from "@/lib/clientSites";
+import SiteCanvasRenderer from "@/components/sites/SiteCanvasRenderer";
+import { SCRAPE_CATEGORY_ROADMAP, TEMPLATE_COLLECTION } from "@/lib/siteTemplates/registry";
+import type { SiteSection } from "@/lib/siteTemplates/types";
+import type { TemplateCollectionItem } from "@/lib/siteTemplates/types";
 
 type Tab = "brand" | "hero" | "services" | "booking" | "seo" | "leads";
 
@@ -25,10 +29,15 @@ export default function SitesPage() {
   const [selectedId, setSelectedId] = useState("");
   const [draft, setDraft] = useState<LandingPageRow | null>(null);
   const [tab, setTab] = useState<Tab>("brand");
-  const [previewMode, setPreviewMode] = useState<"desktop" | "mobile">("desktop");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [showroomOpen, setShowroomOpen] = useState(false);
+  const [industryFilter, setIndustryFilter] = useState("All");
+  const [showroomTab, setShowroomTab] = useState<"templates" | "roadmap">("templates");
+  const [previewMode, setPreviewMode] = useState<"desktop" | "tablet" | "mobile">("desktop");
+  const [undoStack, setUndoStack] = useState<LandingPageRow[]>([]);
+  const [redoStack, setRedoStack] = useState<LandingPageRow[]>([]);
 
   async function authorizedFetch(url: string, init: RequestInit = {}) {
     const sb = getBrowserSupabase();
@@ -79,17 +88,188 @@ export default function SitesPage() {
     setDraft(found);
   }, [selectedId, sites]);
 
+  function undo() {
+    setUndoStack((stack) => {
+      const previous = stack.at(-1);
+      if (!previous) return stack;
+      setRedoStack((redo) => draft ? [draft, ...redo].slice(0, 30) : redo);
+      setDraft(previous);
+      return stack.slice(0, -1);
+    });
+  }
+
+  function redo() {
+    setRedoStack((stack) => {
+      const next = stack[0];
+      if (!next) return stack;
+      setUndoStack((undo) => draft ? [...undo.slice(-29), draft] : undo);
+      setDraft(next);
+      return stack.slice(1);
+    });
+  }
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        if (event.shiftKey) redo(); else undo();
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") {
+        event.preventDefault();
+        redo();
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        if (draft) void saveAndPublish(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  });
+
   const config = useMemo(
-    () => (draft?.page_config || defaultPageConfig(draft?.business_name, draft?.niche)) as SitePageConfig,
+    () => hydrateSitePageConfig(draft?.page_config, draft?.business_name, draft?.niche),
     [draft]
   );
 
   function patchDraft(patch: Partial<LandingPageRow>) {
-    setDraft((current) => current ? { ...current, ...patch } : current);
+    setDraft((current) => {
+      if (!current) return current;
+      setUndoStack((stack) => [...stack.slice(-29), current]);
+      setRedoStack([]);
+      return { ...current, ...patch };
+    });
   }
 
   function patchConfig(patch: Partial<SitePageConfig>) {
-    setDraft((current) => current ? { ...current, page_config: { ...current.page_config, ...patch } } : current);
+    setDraft((current) => {
+      if (!current) return current;
+      setUndoStack((stack) => [...stack.slice(-29), current]);
+      setRedoStack([]);
+      return { ...current, page_config: { ...current.page_config, ...patch } };
+    });
+  }
+
+  function patchSection(sectionId: string, patch: Partial<SiteSection>) {
+    setDraft((current) => {
+      if (!current) return current;
+      const next = hydrateSitePageConfig(current.page_config, current.business_name, current.niche);
+      const sections = next.sections?.map((section) =>
+        section.id === sectionId ? { ...section, ...patch } : section
+      );
+      return { ...current, page_config: { ...next, sections } };
+    });
+  }
+
+  function moveSection(sectionId: string, direction: -1 | 1) {
+    setDraft((current) => {
+      if (!current) return current;
+      const next = hydrateSitePageConfig(current.page_config, current.business_name, current.niche);
+      const sections = [...(next.sections || [])];
+      const index = sections.findIndex((section) => section.id === sectionId);
+      const target = index + direction;
+      if (index < 0 || target < 0 || target >= sections.length) return current;
+      [sections[index], sections[target]] = [sections[target], sections[index]];
+      return { ...current, page_config: { ...next, sections } };
+    });
+  }
+
+  function duplicateSection(sectionId: string) {
+    setDraft((current) => {
+      if (!current) return current;
+      const next = hydrateSitePageConfig(current.page_config, current.business_name, current.niche);
+      const sections = [...(next.sections || [])];
+      const index = sections.findIndex((section) => section.id === sectionId);
+      if (index < 0) return current;
+      const copy = { ...sections[index], id: `${sections[index].id}-copy-${Date.now()}`, content: { ...sections[index].content }, items: [...(sections[index].items || [])] };
+      sections.splice(index + 1, 0, copy);
+      return { ...current, page_config: { ...next, sections } };
+    });
+  }
+
+  function deleteSection(sectionId: string) {
+    setDraft((current) => {
+      if (!current) return current;
+      const next = hydrateSitePageConfig(current.page_config, current.business_name, current.niche);
+      return { ...current, page_config: { ...next, sections: (next.sections || []).filter((section) => section.id !== sectionId) } };
+    });
+  }
+
+  function addSection(afterId: string, type: SiteSection["type"]) {
+    setDraft((current) => {
+      if (!current) return current;
+      const next = hydrateSitePageConfig(current.page_config, current.business_name, current.niche);
+      const sections = [...(next.sections || [])];
+      const index = sections.findIndex((section) => section.id === afterId);
+      const section: SiteSection = {
+        id: `${type}-${Date.now()}`,
+        type,
+        visible: true,
+        variant: "A",
+        bgStyle: "transparent",
+        content: type === "faq_concierge"
+          ? { title: "Frequently asked questions" }
+          : type === "reviews_wall"
+            ? { title: "Client stories" }
+            : { title: "New section" },
+        items: [],
+      };
+      sections.splice(index >= 0 ? index + 1 : sections.length, 0, section);
+      setUndoStack((stack) => [...stack.slice(-29), current]);
+      setRedoStack([]);
+      return { ...current, page_config: { ...next, sections } };
+    });
+  }
+
+  async function createTemplateSite(template: TemplateCollectionItem, aiTailored = false) {
+    setGenerating(true);
+    setShowroomOpen(false);
+    try {
+      const businessName = activeNucleus.businessName || activeCell.name;
+      let pageConfig = template.buildConfig({
+        phone: "",
+        city: "",
+        heroHeadline: `${businessName} — ${template.industry}`,
+        heroSubheadline: `Premium ${template.industry.toLowerCase()} expertise, designed around local results and exceptional service.`,
+      }) as Partial<SitePageConfig>;
+
+      if (aiTailored) {
+        const response = await authorizedFetch("/api/sites/generate", {
+          method: "POST",
+          body: JSON.stringify({
+            workspaceId: activeCell.id,
+            mode: "nucleus",
+            niche: template.industry,
+            businessName,
+            city: "",
+            phone: "",
+          }),
+        });
+        const data = await response.json();
+        if (response.ok && data.page_config) pageConfig = data.page_config;
+      }
+
+      const response = await authorizedFetch("/api/sites", {
+        method: "POST",
+        body: JSON.stringify({
+          workspaceId: activeCell.id,
+          businessName,
+          niche: template.industry,
+          page_config: pageConfig,
+          seo_title: `${businessName} | ${template.industry}`,
+          seo_description: `Premium ${template.industry.toLowerCase()} services from ${businessName}.`,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to create site");
+      await load();
+      setSelectedId(data.site.id);
+      showToast(aiTailored ? "AI-tailored showstopper created" : "Showstopper template applied");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Unable to create site");
+    } finally {
+      setGenerating(false);
+    }
   }
 
   async function createSite(niche?: string, templateMode = "template") {
@@ -195,6 +375,9 @@ export default function SitesPage() {
           <h1 className="mt-1 flex items-center gap-2 font-mono text-2xl font-bold text-white"><Globe2 className="h-6 w-6" />Client Sites</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => setShowroomOpen(true)} className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#0D9488]/50 bg-[#0D9488]/10 px-3 text-xs font-bold text-[#14B8A6]"><Sparkles className="h-4 w-4" />Template Gallery</button>
+          <button type="button" onClick={undo} disabled={undoStack.length === 0} className="h-10 rounded-lg border border-white/12 px-3 text-xs font-bold text-slate-300 disabled:opacity-40">Undo</button>
+          <button type="button" onClick={redo} disabled={redoStack.length === 0} className="h-10 rounded-lg border border-white/12 px-3 text-xs font-bold text-slate-300 disabled:opacity-40">Redo</button>
           <select value={draft?.id || ""} onChange={(event) => setSelectedId(event.target.value)} className="h-10 rounded-lg border border-white/12 bg-[#11151A] px-3 text-xs text-white">
             {sites.map((site) => <option key={site.id} value={site.id}>{site.business_name}</option>)}
           </select>
@@ -204,6 +387,79 @@ export default function SitesPage() {
           </button>
         </div>
       </div>
+
+      {showroomOpen && (
+        <div className="fixed inset-0 z-[80] bg-black/75 p-4 backdrop-blur-sm sm:p-8">
+          <div className="mx-auto flex h-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-[#262626] bg-[#0A0A0A] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#262626] px-5 py-4">
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#14B8A6]">Daily Template Registry</p>
+                <h2 className="mt-1 text-xl font-black text-[#EDEDED]">Showstopper Collection</h2>
+              </div>
+              <button type="button" onClick={() => setShowroomOpen(false)} className="min-h-10 rounded-lg border border-[#262626] px-3 text-xs font-bold text-[#A1A1AA]">Close</button>
+            </div>
+            <div className="flex gap-2 overflow-x-auto border-b border-[#262626] px-5 py-3">
+              <button type="button" onClick={() => setShowroomTab("templates")} className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-bold ${showroomTab === "templates" ? "border-[#0D9488] bg-[#0D9488]/10 text-[#14B8A6]" : "border-[#262626] text-[#A1A1AA]"}`}>Live Showstoppers</button>
+              <button type="button" onClick={() => setShowroomTab("roadmap")} className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-bold ${showroomTab === "roadmap" ? "border-[#0D9488] bg-[#0D9488]/10 text-[#14B8A6]" : "border-[#262626] text-[#A1A1AA]"}`}>30-Day Scrape Category Drop Schedule</button>
+            </div>
+            {showroomTab === "templates" && (
+            <>
+            <div className="flex gap-2 overflow-x-auto border-b border-[#262626] px-5 py-3">
+              {["All", "Roofing", "HVAC", "Med Spa", "Dental", "Remodeling", "Auto", "Agency"].map((filter) => (
+                <button key={filter} type="button" onClick={() => setIndustryFilter(filter)} className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-bold ${industryFilter === filter ? "border-[#0D9488] bg-[#0D9488]/10 text-[#14B8A6]" : "border-[#262626] text-[#A1A1AA]"}`}>{filter}</button>
+              ))}
+            </div>
+            <div className="grid flex-1 gap-4 overflow-y-auto p-5 md:grid-cols-2 lg:grid-cols-3">
+              {TEMPLATE_COLLECTION.filter((template) =>
+                industryFilter === "All" ||
+                template.industry.toLowerCase().includes(industryFilter.toLowerCase()) ||
+                (industryFilter === "HVAC" && /mechanical|hvac|plumb/i.test(template.industry))
+              ).map((template) => (
+                <article key={template.dayNumber} className="overflow-hidden rounded-2xl border border-[#262626] bg-[#111111]">
+                  <div className="relative h-44">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={`${template.previewThumbnailUrl}?auto=format&fit=crop&w=900&q=86`} alt="" className="h-full w-full object-cover" />
+                    <span className="absolute left-3 top-3 rounded-full bg-black/75 px-2.5 py-1 font-mono text-[10px] font-bold text-white">
+                      {template.live
+                        ? `DAY ${String(template.dayNumber).padStart(2, "0")} · LIVE SHOWSTOPPER`
+                        : `DAY ${String(template.dayNumber).padStart(2, "0")} · TEMPLATE`}
+                    </span>
+                  </div>
+                  <div className="p-4">
+                    <p className="text-[10px] font-bold uppercase tracking-wider" style={{ color: template.accentHex }}>{template.industry}</p>
+                    <h3 className="mt-1 text-lg font-black text-[#EDEDED]">{template.name}</h3>
+                    <p className="mt-1 text-xs text-[#A1A1AA]">{template.vibeLabel}</p>
+                    <div className="mt-4 grid grid-cols-2 gap-2">
+                      <button type="button" onClick={() => void createTemplateSite(template)} className="rounded-lg bg-[#EDEDED] px-3 py-2 text-xs font-black text-[#0A0A0A]">Use Showstopper</button>
+                      <button type="button" onClick={() => void createTemplateSite(template, true)} className="rounded-lg border border-[#262626] px-3 py-2 text-xs font-bold text-[#EDEDED]">AI Tailor</button>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+            </>
+            )}
+            {showroomTab === "roadmap" && (
+              <div className="flex-1 overflow-y-auto p-5">
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {SCRAPE_CATEGORY_ROADMAP.map((item) => (
+                    <div key={item.dayNumber} className="rounded-xl border border-[#262626] bg-[#111111] p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10px] font-bold text-[#14B8A6]">DAY {String(item.dayNumber).padStart(2, "0")}</span>
+                        <span className={`rounded-full px-2 py-1 text-[9px] font-black uppercase ${item.status === "live" ? "bg-[#14B8A6]/15 text-[#14B8A6]" : "border border-[#262626] text-[#737373]"}`}>
+                          {item.status}
+                        </span>
+                      </div>
+                      <p className="mt-3 text-sm font-black text-[#EDEDED]">{item.scrapeQuerySlug}</p>
+                      <p className="mt-1 text-xs text-[#737373]">{item.templateName || "Reserved for daily drop"}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="mt-4 flex flex-wrap gap-2">
         {[
@@ -343,6 +599,7 @@ export default function SitesPage() {
               </div>
               <div className="flex items-center gap-1">
                 <button type="button" onClick={() => setPreviewMode("desktop")} className={`rounded p-2 ${previewMode === "desktop" ? "bg-white/10 text-white" : "text-slate-500"}`}><Monitor className="h-4 w-4" /></button>
+                <button type="button" onClick={() => setPreviewMode("tablet")} className={`hidden rounded p-2 sm:inline-flex ${previewMode === "tablet" ? "bg-white/10 text-white" : "text-slate-500"}`}><Monitor className="h-4 w-4" /></button>
                 <button type="button" onClick={() => setPreviewMode("mobile")} className={`rounded p-2 ${previewMode === "mobile" ? "bg-white/10 text-white" : "text-slate-500"}`}><Smartphone className="h-4 w-4" /></button>
                 <button type="button" onClick={() => void copyPublicLink()} className="rounded p-2 text-slate-400 hover:text-white"><Copy className="h-4 w-4" /></button>
                 <button type="button" onClick={() => window.open(`/p/${draft.slug}`, "_blank", "noopener,noreferrer")} className="rounded p-2 text-slate-400 hover:text-white"><ExternalLink className="h-4 w-4" /></button>
@@ -350,8 +607,18 @@ export default function SitesPage() {
             </div>
 
             <div className="flex min-h-162.5 justify-center overflow-hidden rounded-xl bg-slate-200 p-3">
-              <div className={`h-full overflow-y-auto bg-white text-slate-950 shadow-2xl ${previewMode === "mobile" ? "w-97.5" : "w-full"}`}>
-                <PreviewCanvas draft={draft} config={config} accent={accent} />
+              <div className={`h-full overflow-y-auto bg-white text-slate-950 shadow-2xl ${previewMode === "mobile" ? "w-[390px] max-w-full" : previewMode === "tablet" ? "w-[768px] max-w-full" : "w-full"}`}>
+                <SiteCanvasRenderer
+                  draft={draft}
+                  config={config}
+                  editMode
+                  onPatchConfig={patchConfig}
+                  onPatchSection={patchSection}
+                  onMoveSection={moveSection}
+                  onDuplicateSection={duplicateSection}
+                  onDeleteSection={deleteSection}
+                  onAddSection={addSection}
+                />
               </div>
             </div>
           </section>

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { resolveCellAccess } from "@/lib/cellAccess";
 import { cleanSlug, defaultPageConfig, publicUrlForSlug, type SitePageConfig } from "@/lib/clientSites";
+import { matchScrapeCategoryToTemplate } from "@/lib/siteTemplates/registry";
+import { hydrateSitePageConfig } from "@/lib/clientSites";
 
 export const dynamic = "force-dynamic";
 
@@ -31,46 +33,28 @@ function requestOrigin(req: NextRequest): string {
 }
 
 function templateConfig(niche: string, businessName: string, city: string, phone: string, rating: string, reviewCount: number): SitePageConfig {
-  const lower = niche.toLowerCase();
-  const config = defaultPageConfig(businessName, niche, city, phone);
-  config.primaryHex = lower.includes("roof") ? "#F97316" : lower.includes("solar") ? "#FACC15" : lower.includes("med spa") || lower.includes("dental") ? "#A78BFA" : lower.includes("hvac") || lower.includes("plumbing") ? "#38BDF8" : "#14B8A6";
+  const template = matchScrapeCategoryToTemplate(niche);
+  const config = hydrateSitePageConfig(
+    {
+      ...template.buildConfig(),
+      phone,
+      city,
+      heroHeadline: `${businessName} | ${niche}${city ? ` in ${city}` : ""}`,
+      heroSubheadline: `Premium ${niche.toLowerCase()} expertise, tailored for ${city || "your local community"}, delivered with clear communication and exceptional care.`,
+      badgeText: rating ? `★ ${rating} Google Rating · ${reviewCount ? `${reviewCount}+ reviews` : "Verified local business"}` : "Trusted local service",
+    } as Partial<SitePageConfig>,
+    businessName,
+    niche
+  );
   config.trustStats = [
     { label: "Verified Reviews", value: rating ? `${rating}★` : "4.9★" },
     { label: "Local Projects", value: reviewCount > 200 ? "500+" : "100+" },
     { label: "Response Time", value: "< 15 min" },
     { label: "Workmanship", value: "Guaranteed" },
   ];
-  if (lower.includes("roof")) {
-    config.services = [
-      { title: "Storm & Hail Inspection", price: "Free Inspection", description: "Fast roof assessment with photo documentation and clear recommendations." },
-      { title: "Emergency Tarping", price: "Priority Call", description: "Protect your home immediately from active leaks and storm damage." },
-      { title: "Roof Replacement", price: "Financing Available", description: "Premium materials and a clean, warrantied installation." },
-      { title: "Repairs & Maintenance", price: "Clear Pricing", description: "Targeted repairs for leaks, flashing, shingles, and aging areas." },
-    ];
-  } else if (lower.includes("hvac") || lower.includes("plumb")) {
-    config.services = [
-      { title: "Emergency Repair", price: "Same-Day Options", description: "Fast diagnosis and dependable repairs for urgent comfort issues." },
-      { title: "Heating & AC Tune-Up", price: "Seasonal Service", description: "Improve reliability, efficiency, and system performance." },
-      { title: "System Installation", price: "Free Estimate", description: "Right-sized equipment professionally installed for lasting comfort." },
-    ];
-  } else if (lower.includes("med spa") || lower.includes("dental")) {
-    config.services = [
-      { title: "Signature Consultation", price: "Complimentary", description: "A personalized plan built around your goals and comfort." },
-      { title: "Most Popular Treatment", price: "View Pricing", description: "A confidence-building treatment delivered by experienced professionals." },
-      { title: "Complete Care Plan", price: "Custom Plan", description: "Thoughtful, staged care with transparent expectations." },
-    ];
-  } else if (lower.includes("solar") || lower.includes("remodel")) {
-    config.services = [
-      { title: "Free Site Assessment", price: "No Obligation", description: "Expert guidance tailored to your property and goals." },
-      { title: "Design & Planning", price: "Custom Proposal", description: "Clear scope, material options, timeline, and investment." },
-      { title: "Professional Installation", price: "Project Guarantee", description: "A streamlined build managed by a local expert team." },
-    ];
-  } else if (lower.includes("marketing") || lower.includes("agency")) {
-    config.services = [
-      { title: "Growth Strategy", price: "Strategy Call", description: "A practical plan to improve qualified pipeline and revenue." },
-      { title: "Paid Acquisition", price: "Performance Plan", description: "Campaigns built to generate measurable local demand." },
-      { title: "Conversion System", price: "Custom Build", description: "Landing pages, CRM follow-up, and automated speed-to-lead." },
-    ];
+  if (config.sections) {
+    const serviceSection = config.sections.find((section) => section.type === "services_showcase");
+    if (serviceSection) serviceSection.items = config.services.map((service) => ({ ...service }));
   }
   return config;
 }
