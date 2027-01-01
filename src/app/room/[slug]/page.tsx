@@ -745,7 +745,7 @@ export default function VideoRoomPage() {
 
   if (loading) {
     return (
-      <main className="h-[100dvh] w-screen overflow-hidden bg-[#16171A] text-white flex items-center justify-center">
+      <main className="h-dvh w-screen overflow-hidden bg-[#16171A] text-white flex items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-[#0E71EB]" />
       </main>
     );
@@ -753,7 +753,7 @@ export default function VideoRoomPage() {
 
   if (!inCall) {
     return (
-      <main className="h-[100dvh] w-screen overflow-hidden bg-[#16171A] text-white">
+      <main className="h-dvh w-screen overflow-hidden bg-[#16171A] text-white">
         <div className="h-full w-full flex items-center justify-center p-5">
           <div className="w-full max-w-5xl grid gap-5 lg:grid-cols-[minmax(0,1fr)_18rem] items-center">
             <div className="mx-auto w-full max-w-xl">
@@ -805,7 +805,7 @@ export default function VideoRoomPage() {
   }
 
   return (
-    <main className="h-[100dvh] w-screen overflow-hidden bg-[#16171A] text-white flex flex-col">
+    <main className="h-dvh w-screen overflow-hidden bg-[#16171A] text-white flex flex-col">
       <header className="h-12 shrink-0 px-4 flex items-center justify-between border-b border-white/10 bg-[#1C1E22]">
         <div className="flex items-center gap-2 min-w-0">
           <LockKeyhole className="h-4 w-4 text-emerald-400" />
@@ -1006,7 +1006,7 @@ export default function VideoRoomPage() {
           )}
           {!isHost && quoteVisible && <span className="mx-1 h-2 w-2 rounded-full bg-[#0E71EB]" title="Active quote" />}
         </div>
-        <button type="button" onClick={() => void leaveCall()} className="absolute right-4 bottom-[18px] h-10 rounded-xl bg-[#E02828] hover:bg-[#C81E1E] px-5 text-sm font-semibold flex items-center gap-2">
+        <button type="button" onClick={() => void leaveCall()} className="absolute right-4 bottom-4.5 h-10 rounded-xl bg-[#E02828] hover:bg-[#C81E1E] px-5 text-sm font-semibold flex items-center gap-2">
           <PhoneOff className="h-4 w-4" />{isHost ? "End" : "Leave"}
         </button>
       </footer>

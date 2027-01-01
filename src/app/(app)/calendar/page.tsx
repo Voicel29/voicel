@@ -290,7 +290,7 @@ export default function CalendarHubPage() {
       )}
 
       {manualOpen && (
-        <div className="fixed inset-0 z-[70] grid place-items-center bg-black/75 p-4">
+        <div className="fixed inset-0 z-70 grid place-items-center bg-black/75 p-4">
           <form onSubmit={createManual} className="w-full max-w-md rounded-2xl border border-white/10 bg-[#11151A] p-5 shadow-2xl">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold">Book Someone Manually</h2>

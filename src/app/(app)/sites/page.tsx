@@ -237,7 +237,7 @@ export default function SitesPage() {
               ))}
             </div>
 
-            <div className="max-h-[660px] overflow-y-auto p-4">
+            <div className="max-h-165 overflow-y-auto p-4">
               {tab === "brand" && (
                 <div className="space-y-4">
                   <Field label="Business Name" value={draft.business_name} onChange={(value) => patchDraft({ business_name: value })} />
@@ -349,8 +349,8 @@ export default function SitesPage() {
               </div>
             </div>
 
-            <div className="flex min-h-[650px] justify-center overflow-hidden rounded-xl bg-slate-200 p-3">
-              <div className={`h-full overflow-y-auto bg-white text-slate-950 shadow-2xl ${previewMode === "mobile" ? "w-[390px]" : "w-full"}`}>
+            <div className="flex min-h-162.5 justify-center overflow-hidden rounded-xl bg-slate-200 p-3">
+              <div className={`h-full overflow-y-auto bg-white text-slate-950 shadow-2xl ${previewMode === "mobile" ? "w-97.5" : "w-full"}`}>
                 <PreviewCanvas draft={draft} config={config} accent={accent} />
               </div>
             </div>
@@ -402,7 +402,7 @@ function PreviewCanvas({ draft, config, accent }: { draft: LandingPageRow; confi
           </div>
         </div>
       </div>
-      <div className={`grid grid-cols-2 border-y md:grid-cols-4 ${light ? "border-slate-200 bg-white" : "border-white/10 bg-white/[.03]"}`}>
+      <div className={`grid grid-cols-2 border-y md:grid-cols-4 ${light ? "border-slate-200 bg-white" : "border-white/10 bg-white/3"}`}>
         {config.trustStats.map((stat) => (
           <div key={stat.label} className="p-4 text-center">
             <p className="text-lg font-black" style={{ color: accent }}>{stat.value}</p>
@@ -412,7 +412,7 @@ function PreviewCanvas({ draft, config, accent }: { draft: LandingPageRow; confi
       </div>
       <div className="grid gap-3 p-6 md:grid-cols-3">
         {config.services.slice(0, 3).map((service) => (
-          <div key={service.title} className={`rounded-xl border p-4 ${light ? "border-slate-200 bg-white" : "border-white/10 bg-white/[.03]"}`}>
+          <div key={service.title} className={`rounded-xl border p-4 ${light ? "border-slate-200 bg-white" : "border-white/10 bg-white/3"}`}>
             <p className="text-[10px] font-black uppercase" style={{ color: accent }}>{service.price}</p>
             <p className="mt-2 text-sm font-black">{service.title}</p>
             <p className={`mt-2 text-xs ${light ? "text-slate-500" : "text-slate-400"}`}>{service.description}</p>

@@ -23,6 +23,39 @@ const FOUNDER_EMAILS = new Set([
   "arnold@voicel.xyz",
 ]);
 
+function missingOptionalColumn(error: { code?: string; message?: string } | null): string | null {
+  if (!error) return null;
+  const message = String(error.message || "");
+  if (error.code !== "PGRST204" && !/schema cache|could not find the '.*' column/i.test(message)) {
+    return null;
+  }
+  const match = message.match(/(?:'([^']+)' column|column ['"]([^'"]+)['"]|Could not find the '([^']+)' column)/i);
+  return match?.[1] || match?.[2] || match?.[3] || null;
+}
+
+async function insertWithoutMissingOptionalColumns(
+  admin: SupabaseClient,
+  table: "cell_calendar_profiles" | "cell_appointments",
+  initialPayload: Record<string, unknown>,
+  optionalColumns: string[],
+  single: boolean = true
+) {
+  let payload = { ...initialPayload };
+  for (let attempt = 0; attempt <= optionalColumns.length; attempt += 1) {
+    const query = admin.from(table).insert(payload).select("*");
+    const result = single ? await query.single() : await query.maybeSingle();
+    if (!result.error) return result;
+    const missing = missingOptionalColumn(result.error);
+    const columnToRemove =
+      (missing && optionalColumns.includes(missing) ? missing : null) ||
+      optionalColumns.find((column) => optionalColumns.includes(column) && column in payload);
+    if (!columnToRemove) return result;
+    payload = { ...payload };
+    delete payload[columnToRemove];
+  }
+  return { data: null, error: { message: "Unable to insert after optional-column fallback." } };
+}
+
 async function authenticate(req: NextRequest) {
   const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
@@ -86,9 +119,10 @@ async function ensureProfile(
         ? "Arnold"
         : "Host";
 
-  const { data: created, error } = await admin
-    .from("cell_calendar_profiles")
-    .insert({
+  const result = await insertWithoutMissingOptionalColumns(
+    admin,
+    "cell_calendar_profiles",
+    {
       workspace_id: workspaceId,
       owner_id: ownerId,
       slug,
@@ -97,14 +131,23 @@ async function ensureProfile(
       host_name: hostName,
       duration_min: 15,
       timezone: "America/Chicago",
+      availability_json: founder ? {
+        mon: { enabled: true, start: "09:00", end: "18:00" },
+        tue: { enabled: true, start: "09:00", end: "18:00" },
+        wed: { enabled: true, start: "09:00", end: "18:00" },
+        thu: { enabled: true, start: "09:00", end: "18:00" },
+        fri: { enabled: true, start: "09:00", end: "18:00" },
+        sat: { enabled: false, start: "10:00", end: "14:00" },
+        sun: { enabled: false, start: "10:00", end: "14:00" },
+      } : undefined,
       buffer_min: 15,
       auto_create_video_room: true,
       is_founder_demo: founder,
-    })
-    .select("*")
-    .maybeSingle();
-  if (error) return null;
-  return created as CalendarProfileRow | null;
+    },
+    ["availability_json", "booking_link", "is_founder_demo", "auto_create_video_room", "buffer_min", "subtitle", "host_name"]
+  );
+  if (result.error) return null;
+  return result.data as CalendarProfileRow | null;
 }
 
 export async function GET(req: NextRequest) {
@@ -310,9 +353,10 @@ export async function POST(req: NextRequest) {
   }
 
   const guestTelegramToken = randomTelegramToken();
-  const { data: appointment, error } = await admin
-    .from("cell_appointments")
-    .insert({
+  const appointmentResult = await insertWithoutMissingOptionalColumns(
+    admin,
+    "cell_appointments",
+    {
       workspace_id: workspaceId,
       owner_id: access.effectiveOwnerId,
       calendar_profile_id: profile.id,
@@ -333,9 +377,20 @@ export async function POST(req: NextRequest) {
       video_join_url: videoJoinUrl || null,
       host_video_join_url: hostVideoJoinUrl || null,
       confirmation_sent_at: new Date().toISOString(),
-    })
-    .select("*")
-    .single();
+    },
+    [
+      "calendar_profile_id",
+      "prospect_id",
+      "video_room_id",
+      "guest_telegram_token",
+      "guest_telegram_chat_id",
+      "video_join_url",
+      "host_video_join_url",
+      "confirmation_sent_at",
+    ]
+  );
+  const appointment = appointmentResult.data;
+  const error = appointmentResult.error;
   if (error) {
     return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
   }

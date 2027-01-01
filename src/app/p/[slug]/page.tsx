@@ -126,7 +126,7 @@ export default async function PublicLandingPage({
       </section>
 
       {trustStats.length > 0 && (
-        <section className={`border-y ${isLight ? "border-slate-200 bg-white" : "border-white/10 bg-white/[.03]"}`}>
+        <section className={`border-y ${isLight ? "border-slate-200 bg-white" : "border-white/10 bg-white/3"}`}>
           <div className="mx-auto grid max-w-6xl grid-cols-2 px-4 sm:px-6 md:grid-cols-4">
             {trustStats.map((stat, index) => (
               <div key={`${stat.label}-${index}`} className={`px-4 py-6 text-center ${index > 0 ? "border-l border-inherit" : ""}`}>
@@ -144,7 +144,7 @@ export default async function PublicLandingPage({
           <h2 className={`mt-3 text-3xl font-black sm:text-4xl ${textClass}`}>Solutions built around your needs</h2>
           <div className="mt-9 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {services.map((service) => (
-              <article key={service.title} className={`flex min-h-56 flex-col rounded-2xl border p-6 ${isLight ? "border-slate-200 bg-white" : "border-white/10 bg-white/[.03]"}`}>
+              <article key={service.title} className={`flex min-h-56 flex-col rounded-2xl border p-6 ${isLight ? "border-slate-200 bg-white" : "border-white/10 bg-white/3"}`}>
                 <p className="text-xs font-black uppercase tracking-wider" style={{ color: accent }}>{service.price}</p>
                 <h3 className={`mt-4 text-xl font-black ${textClass}`}>{service.title}</h3>
                 <p className={`mt-3 flex-1 text-sm leading-relaxed ${mutedClass}`}>{service.description}</p>
@@ -158,7 +158,7 @@ export default async function PublicLandingPage({
       )}
 
       {processSteps.length > 0 && (
-        <section id="process" className={isLight ? "border-y border-slate-200 bg-white" : "border-y border-white/10 bg-white/[.02]"}>
+        <section id="process" className={isLight ? "border-y border-slate-200 bg-white" : "border-y border-white/10 bg-white/2"}>
           <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
             <h2 className={`text-3xl font-black ${textClass}`}>How it works</h2>
             <div className="mt-9 grid gap-6 md:grid-cols-3">
@@ -179,7 +179,7 @@ export default async function PublicLandingPage({
           <h2 className={`text-3xl font-black ${textClass}`}>What customers say</h2>
           <div className="mt-9 grid gap-4 md:grid-cols-3">
             {testimonials.map((review) => (
-              <blockquote key={`${review.name}-${review.text}`} className={`rounded-2xl border p-6 ${isLight ? "border-slate-200 bg-white" : "border-white/10 bg-white/[.03]"}`}>
+              <blockquote key={`${review.name}-${review.text}`} className={`rounded-2xl border p-6 ${isLight ? "border-slate-200 bg-white" : "border-white/10 bg-white/3"}`}>
                 <div className="text-sm tracking-widest" style={{ color: accent }}>★★★★★</div>
                 <p className={`mt-4 text-sm leading-relaxed ${mutedClass}`}>&ldquo;{review.text}&rdquo;</p>
                 <footer className={`mt-5 text-sm font-black ${textClass}`}>{review.name}</footer>
@@ -204,12 +204,12 @@ export default async function PublicLandingPage({
       )}
 
       {faqs.length > 0 && (
-        <section id="faq" className={isLight ? "border-t border-slate-200 bg-white" : "border-t border-white/10 bg-white/[.02]"}>
+        <section id="faq" className={isLight ? "border-t border-slate-200 bg-white" : "border-t border-white/10 bg-white/2"}>
           <div className="mx-auto max-w-3xl px-4 py-20 sm:px-6">
             <h2 className={`text-center text-3xl font-black ${textClass}`}>Frequently Asked Questions</h2>
             <div className="mt-8 space-y-3">
               {faqs.map((faq) => (
-                <details key={faq.question} className={`rounded-xl border px-5 ${isLight ? "border-slate-200 bg-[#F8FAFC]" : "border-white/10 bg-white/[.03]"}`}>
+                <details key={faq.question} className={`rounded-xl border px-5 ${isLight ? "border-slate-200 bg-[#F8FAFC]" : "border-white/10 bg-white/3"}`}>
                   <summary className={`cursor-pointer py-4 text-sm font-black ${textClass}`}>{faq.question}</summary>
                   <p className={`pb-5 text-sm leading-relaxed ${mutedClass}`}>{faq.answer}</p>
                 </details>

@@ -348,7 +348,7 @@ function MemberBusinessAvatar({
 
   return (
     <div
-      className={`${sizeClass} rounded-full bg-gradient-to-br border flex items-center justify-center font-mono font-extrabold shrink-0 select-none ${avatarStyleForEmail(
+      className={`${sizeClass} rounded-full bg-linear-to-br border flex items-center justify-center font-mono font-extrabold shrink-0 select-none ${avatarStyleForEmail(
         email
       )}`}
     >
@@ -3261,10 +3261,10 @@ export default function FounderHqPage() {
           </div>
 
           {/* Full-Width 2-Pane Split iMessage Shell */}
-          <div className="rounded-3xl border border-white/12 bg-[#11151A] overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[600px] shadow-2xl">
+          <div className="rounded-3xl border border-white/12 bg-[#11151A] overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-150 shadow-2xl">
             {/* LEFT PANE (4 Cols): Searchable Member Directory & Conversations */}
             <div
-              className={`lg:col-span-4 border-b lg:border-b-0 lg:border-r border-white/10 bg-[#0E1217] flex-col h-[620px] ${
+              className={`lg:col-span-4 border-b lg:border-b-0 lg:border-r border-white/10 bg-[#0E1217] flex-col h-155 ${
                 mobileChatThreadOpen ? "hidden lg:flex" : "flex"
               }`}
             >
@@ -3424,7 +3424,7 @@ export default function FounderHqPage() {
 
             {/* RIGHT PANE (8 Cols): Isolated 1-on-1 iOS Bubble Thread */}
             <div
-              className={`lg:col-span-8 flex-col h-[620px] bg-[#0B0D10] ${
+              className={`lg:col-span-8 flex-col h-155 bg-[#0B0D10] ${
                 mobileChatThreadOpen ? "flex" : "hidden lg:flex"
               }`}
             >
@@ -3581,7 +3581,7 @@ export default function FounderHqPage() {
                               <div
                                 className={`px-4 py-2.5 text-xs leading-relaxed whitespace-pre-line shadow-sm ${
                                   isFromFounder
-                                    ? "rounded-2xl rounded-br-sm bg-gradient-to-br from-[#2DD4BF] to-emerald-400 text-[#071312] font-semibold"
+                                    ? "rounded-2xl rounded-br-sm bg-linear-to-br from-[#2DD4BF] to-emerald-400 text-[#071312] font-semibold"
                                     : "rounded-2xl rounded-bl-sm bg-[#1A2029] border border-white/10 text-slate-100"
                                 }`}
                               >

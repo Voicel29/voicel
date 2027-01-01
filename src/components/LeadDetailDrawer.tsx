@@ -679,7 +679,7 @@ export default function LeadDetailDrawer() {
     touchpoints.length + noteHistory.length + callHistory.length + zoeCalls.length;
 
   return (
-    <div className="fixed inset-0 z-[70] flex justify-end bg-black/70 backdrop-blur-xs">
+    <div className="fixed inset-0 z-70 flex justify-end bg-black/70 backdrop-blur-xs">
       <button
         type="button"
         aria-label="Close Unicorn Lead Card"
@@ -876,7 +876,7 @@ export default function LeadDetailDrawer() {
               <span>Book Slot</span>
             </button>
 
-            <div ref={videoMenuRef} className="relative z-[71]">
+            <div ref={videoMenuRef} className="relative z-71">
               <button
                 type="button"
                 onClick={() => setVideoMenuOpen((open) => !open)}
@@ -897,7 +897,7 @@ export default function LeadDetailDrawer() {
                 <span>Video Consult</span>
               </button>
               {videoMenuOpen && (
-                <div className="absolute left-0 top-full mt-2 z-[72] w-64 min-w-[15.5rem] max-w-[calc(100vw-2rem)] origin-top-left rounded-xl border border-white/10 bg-[#16181C] p-2 shadow-2xl">
+                <div className="absolute left-0 top-full mt-2 z-72 w-64 min-w-62 max-w-[calc(100vw-2rem)] origin-top-left rounded-xl border border-white/10 bg-[#16181C] p-2 shadow-2xl">
                   <button
                     type="button"
                     onClick={() => void handleCreateVideoConsult("open")}
@@ -1955,7 +1955,7 @@ export default function LeadDetailDrawer() {
         </div>
 
         {bookSlotOpen && (
-          <div className="fixed inset-0 z-[75] grid place-items-center bg-black/75 p-4">
+          <div className="fixed inset-0 z-75 grid place-items-center bg-black/75 p-4">
             <form onSubmit={handleBookLeadSlot} className="w-full max-w-md rounded-2xl border border-white/10 bg-[#11151A] p-5 shadow-2xl">
               <div className="flex items-center justify-between">
                 <div>

@@ -1208,7 +1208,7 @@ export default function PowerDialerPage() {
                       </button>
                     )}
 
-                    <div ref={videoMenuRef} className="relative z-[71]">
+                    <div ref={videoMenuRef} className="relative z-71">
                       <button
                         type="button"
                         onClick={() => setVideoMenuOpen((open) => !open)}
@@ -1229,7 +1229,7 @@ export default function PowerDialerPage() {
                         <span>Video Consult</span>
                       </button>
                       {videoMenuOpen && (
-                        <div className="absolute left-0 top-full mt-2 z-[72] w-64 min-w-[15.5rem] max-w-[calc(100vw-2rem)] origin-top-left rounded-xl border border-white/10 bg-[#16181C] p-2 shadow-2xl">
+                        <div className="absolute left-0 top-full mt-2 z-72 w-64 min-w-62 max-w-[calc(100vw-2rem)] origin-top-left rounded-xl border border-white/10 bg-[#16181C] p-2 shadow-2xl">
                           <button type="button" onClick={() => { setVideoMenuOpen(false); void handleCreateVideoConsult("open"); }} className="flex w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-left text-xs font-semibold text-white hover:bg-white/8">
                             <ExternalLink className="h-4 w-4 shrink-0" />
                             <span className="whitespace-nowrap">Open Host Room</span>

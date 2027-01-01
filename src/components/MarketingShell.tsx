@@ -192,7 +192,7 @@ export default function MarketingShell({
         onMouseLeave={() => setMenuState({ menu: null, path: "" })}
         className="sticky top-0 z-40 border-b border-white/8 bg-[#0B0D10]/90 backdrop-blur-md"
       >
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:h-[72px] lg:px-8">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:h-18 lg:px-8">
           <Link
             href="/"
             onClick={closeAllMenus}

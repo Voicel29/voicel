@@ -939,7 +939,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* CTRL+K / CMD+K COMMAND PALETTE */}
       {commandPaletteOpen && (
-        <div className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-xs flex items-start justify-center p-4 pt-[14vh]">
+        <div className="fixed inset-0 z-60 bg-black/75 backdrop-blur-xs flex items-start justify-center p-4 pt-[14vh]">
           <div
             role="dialog"
             aria-modal="true"

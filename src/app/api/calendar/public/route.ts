@@ -15,6 +15,36 @@ import {
 
 export const dynamic = "force-dynamic";
 
+function missingOptionalColumn(error: { code?: string; message?: string } | null): string | null {
+  if (!error) return null;
+  const message = String(error.message || "");
+  if (error.code !== "PGRST204" && !/schema cache|could not find the '.*' column/i.test(message)) return null;
+  const match = message.match(/(?:'([^']+)' column|column ['"]([^'"]+)['"]|Could not find the '([^']+)' column)/i);
+  return match?.[1] || match?.[2] || match?.[3] || null;
+}
+
+async function insertCalendarRow(
+  admin: ReturnType<typeof getSupabaseAdmin>,
+  table: "cell_calendar_profiles" | "cell_appointments",
+  initialPayload: Record<string, unknown>,
+  optionalColumns: string[]
+) {
+  if (!admin) return { data: null, error: { message: "Supabase unavailable" } };
+  let payload = { ...initialPayload };
+  for (let attempt = 0; attempt <= optionalColumns.length; attempt += 1) {
+    const result = await admin.from(table).insert(payload).select("*").single();
+    if (!result.error) return result;
+    const missing = missingOptionalColumn(result.error);
+    const columnToRemove =
+      (missing && optionalColumns.includes(missing) ? missing : null) ||
+      optionalColumns.find((column) => column in payload);
+    if (!columnToRemove) return result;
+    payload = { ...payload };
+    delete payload[columnToRemove];
+  }
+  return { data: null, error: { message: "Unable to insert after optional-column fallback." } };
+}
+
 const FOUNDER_EMAILS = [
   "getvoicel@gmail.com",
   "arnold@sivectra.com",
@@ -95,9 +125,10 @@ async function findOrSeedDemoProfile() {
   }
   if (!workspaceId) return null;
 
-  const { data: created } = await admin
-    .from("cell_calendar_profiles")
-    .insert({
+  const result = await insertCalendarRow(
+    admin,
+    "cell_calendar_profiles",
+    {
       workspace_id: workspaceId,
       owner_id: ownerId,
       slug: "voicel-demo",
@@ -110,10 +141,10 @@ async function findOrSeedDemoProfile() {
       buffer_min: 15,
       auto_create_video_room: true,
       is_founder_demo: true,
-    })
-    .select("*")
-    .maybeSingle();
-  return created ? (created as CalendarProfileRow) : null;
+    },
+    ["availability_json", "booking_link", "is_founder_demo", "auto_create_video_room", "buffer_min", "subtitle", "host_name"]
+  );
+  return result.data ? (result.data as CalendarProfileRow) : null;
 }
 
 async function findProfile(slug: string) {
@@ -264,9 +295,10 @@ export async function POST(req: NextRequest) {
   }
 
   const guestTelegramToken = randomTelegramToken();
-  const { data: appointment, error } = await admin
-    .from("cell_appointments")
-    .insert({
+  const appointmentResult = await insertCalendarRow(
+    admin,
+    "cell_appointments",
+    {
       workspace_id: profile.workspace_id,
       owner_id: profile.owner_id,
       calendar_profile_id: profile.id,
@@ -287,9 +319,20 @@ export async function POST(req: NextRequest) {
       video_join_url: videoJoinUrl || null,
       host_video_join_url: hostVideoJoinUrl || null,
       confirmation_sent_at: new Date().toISOString(),
-    })
-    .select("*")
-    .single();
+    },
+    [
+      "calendar_profile_id",
+      "prospect_id",
+      "video_room_id",
+      "guest_telegram_token",
+      "guest_telegram_chat_id",
+      "video_join_url",
+      "host_video_join_url",
+      "confirmation_sent_at",
+    ]
+  );
+  const appointment = appointmentResult.data;
+  const error = appointmentResult.error;
   if (error) {
     return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
   }

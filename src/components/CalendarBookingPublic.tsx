@@ -176,7 +176,7 @@ export default function CalendarBookingPublic({
 
   if (loadingProfile) {
     return (
-      <div className="min-h-[520px] grid place-items-center">
+      <div className="min-h-130 grid place-items-center">
         <Loader2 className="h-6 w-6 animate-spin text-[#2DD4BF]" />
       </div>
     );
