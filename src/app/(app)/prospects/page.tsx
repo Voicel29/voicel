@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import {
   Search,
@@ -49,6 +55,7 @@ import {
   NO_WEBSITE_PITCH_LIST_NAME,
   type CustomScrapeList,
   type RepVaultNote,
+  type CsvMappingPreview,
 } from "@/context/VoicelContext";
 import ChromeExtractorButton from "@/components/ChromeExtractorButton";
 import {
@@ -78,6 +85,25 @@ type ChannelSegment =
   | "website";
 
 type VerifyPreset = "50" | "100" | "250" | "500" | "all" | "custom";
+
+interface IndexedProspectEntry {
+  lead: Prospect;
+  hasPhone10: boolean;
+  hasRealSite: boolean;
+  isUnverifiedWithPhone: boolean;
+  isSmsReady: boolean;
+  isCallOnly: boolean;
+  hasIg: boolean;
+  hasFb: boolean;
+  hasTt: boolean;
+  hasWa: boolean;
+  hasEmail: boolean;
+  hasLi: boolean;
+  hasX: boolean;
+  hasYt: boolean;
+  channelListSet: Set<string>;
+  searchHaystack: string;
+}
 
 const STATUS_TABS: ("All" | ProspectStatus)[] = [
   "All",
@@ -277,8 +303,24 @@ const EMPTY_MAPPING: LeadImportColumnMapping = {
   tags: "",
 };
 
+const EMPTY_CSV_PREVIEW: CsvMappingPreview = {
+  headers: [],
+  sampleRows: [],
+  totalRows: 0,
+  suggestedMapping: EMPTY_MAPPING,
+};
+
 function hasValid10DigitPhone(rawPhone?: string | null): boolean {
-  return String(rawPhone || "").replace(/\D/g, "").length >= 10;
+  if (!rawPhone) return false;
+  let digitCount = 0;
+  for (let i = 0; i < rawPhone.length; i++) {
+    const code = rawPhone.charCodeAt(i);
+    if (code >= 48 && code <= 57) {
+      digitCount++;
+      if (digitCount >= 10) return true;
+    }
+  }
+  return false;
 }
 
 function inferTierLabel(keyword: string): string {
@@ -295,41 +337,39 @@ function inferTierLabel(keyword: string): string {
   return "$1.5k Operator";
 }
 
-function matchesSegment(p: Prospect, seg: ChannelSegment): boolean {
-  const s = p.socials || {};
+function matchesIndexedSegment(
+  item: IndexedProspectEntry,
+  seg: ChannelSegment
+): boolean {
   switch (seg) {
     case "all":
       return true;
     case "unverified_only":
-      return (
-        hasValid10DigitPhone(p.phone) &&
-        (p.lineType === "unverified" || !p.lineType) &&
-        !p.validatedAt
-      );
+      return item.isUnverifiedWithPhone;
     case "no_website":
-      return !hasRealBusinessWebsite(p.website);
+      return !item.hasRealSite;
     case "sms_ready":
-      return p.smsEligible || p.lineType === "mobile";
+      return item.isSmsReady;
     case "call_only":
-      return p.lineType === "landline" || p.lineType === "voip";
+      return item.isCallOnly;
     case "instagram":
-      return Boolean(s.instagram?.trim());
+      return item.hasIg;
     case "facebook":
-      return Boolean(s.facebook?.trim());
+      return item.hasFb;
     case "tiktok":
-      return Boolean(s.tiktok?.trim());
+      return item.hasTt;
     case "whatsapp":
-      return Boolean(s.whatsapp?.trim());
+      return item.hasWa;
     case "email":
-      return Boolean(p.email?.trim());
+      return item.hasEmail;
     case "linkedin":
-      return Boolean(s.linkedin?.trim());
+      return item.hasLi;
     case "x":
-      return Boolean(s.x?.trim());
+      return item.hasX;
     case "youtube":
-      return Boolean(s.youtube?.trim());
+      return item.hasYt;
     case "website":
-      return hasRealBusinessWebsite(p.website);
+      return item.hasRealSite;
   }
 }
 
@@ -561,7 +601,6 @@ export default function ProspectsPage() {
     showToast,
   } = ctx;
 
-  // Safe bindings to Custom Ordered Scrape Lists & Multi-Note Vault
   const scrapeLists: CustomScrapeList[] =
     ctx.scrapeLists && ctx.scrapeLists.length > 0
       ? ctx.scrapeLists
@@ -659,7 +698,7 @@ export default function ProspectsPage() {
   const [newTt, setNewTt] = useState("");
   const [newList, setNewList] = useState("Main List");
 
-  // Auto-select list when arriving via ?list=... deep link (React 19 lint-clean)
+  // Auto-select list when arriving via ?list=... deep link
   useEffect(() => {
     if (typeof window === "undefined") return;
     let cancelled = false;
@@ -687,33 +726,81 @@ export default function ProspectsPage() {
 
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
+  // Lazy CSV parsing: only parse CSV text when the Import Modal is actually open
   const csvPreview = useMemo(
-    () => previewCsvForMapping(csvBuffer),
-    [csvBuffer, previewCsvForMapping]
+    () =>
+      importModalOpen ? previewCsvForMapping(csvBuffer) : EMPTY_CSV_PREVIEW,
+    [importModalOpen, csvBuffer, previewCsvForMapping]
   );
 
-  const masterListLeadCounts = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const p of prospects) {
-      const ln = (p.listName || "").trim();
-      if (!ln) continue;
-      map.set(ln, (map.get(ln) || 0) + 1);
-    }
-    return map;
-  }, [prospects]);
+  // ========================================================================
+  // SINGLE-PASS PRE-INDEXED PROSPECTS (Eliminates 14x regexes & search rebuilds)
+  // ========================================================================
+  const { indexedProspects, masterListLeadCounts, indexedById } =
+    useMemo(() => {
+      const entries: IndexedProspectEntry[] = new Array(prospects.length);
+      const listCounts = new Map<string, number>();
+      const byId = new Map<string, IndexedProspectEntry>();
 
-  const listScopedProspects = useMemo(() => {
-    if (listFilter === "All") return prospects;
-    return prospects.filter(
-      (p) =>
-        p.listName === listFilter ||
-        (p.channelLists || []).includes(listFilter)
+      for (let i = 0; i < prospects.length; i++) {
+        const p = prospects[i];
+        const s = p.socials || {};
+        const ln = (p.listName || "").trim();
+        if (ln) {
+          listCounts.set(ln, (listCounts.get(ln) || 0) + 1);
+        }
+
+        const hasPhone10 = hasValid10DigitPhone(p.phone);
+        const hasRealSite = hasRealBusinessWebsite(p.website);
+        const isUnverifiedWithPhone =
+          hasPhone10 &&
+          (p.lineType === "unverified" || !p.lineType) &&
+          !p.validatedAt;
+
+        const searchHaystack = `${p.name || ""} ${p.company || ""} ${p.phone || ""} ${p.email || ""} ${p.website || ""} ${p.address || ""} ${p.listName || ""} ${p.carrier || ""} ${p.notes || ""} ${s.instagram || ""} ${s.facebook || ""} ${s.tiktok || ""} ${s.whatsapp || ""} ${s.linkedin || ""} ${s.x || ""} ${s.youtube || ""} ${(p.tags || []).join(" ")}`.toLowerCase();
+
+        const entry: IndexedProspectEntry = {
+          lead: p,
+          hasPhone10,
+          hasRealSite,
+          isUnverifiedWithPhone,
+          isSmsReady: Boolean(p.smsEligible || p.lineType === "mobile"),
+          isCallOnly: p.lineType === "landline" || p.lineType === "voip",
+          hasIg: Boolean(s.instagram?.trim()),
+          hasFb: Boolean(s.facebook?.trim()),
+          hasTt: Boolean(s.tiktok?.trim()),
+          hasWa: Boolean(s.whatsapp?.trim()),
+          hasEmail: Boolean(p.email?.trim()),
+          hasLi: Boolean(s.linkedin?.trim()),
+          hasX: Boolean(s.x?.trim()),
+          hasYt: Boolean(s.youtube?.trim()),
+          channelListSet: new Set(p.channelLists || []),
+          searchHaystack,
+        };
+
+        entries[i] = entry;
+        byId.set(p.id, entry);
+      }
+
+      return {
+        indexedProspects: entries,
+        masterListLeadCounts: listCounts,
+        indexedById: byId,
+      };
+    }, [prospects]);
+
+  const listScopedEntries = useMemo(() => {
+    if (listFilter === "All") return indexedProspects;
+    return indexedProspects.filter(
+      (entry) =>
+        entry.lead.listName === listFilter ||
+        entry.channelListSet.has(listFilter)
     );
-  }, [prospects, listFilter]);
+  }, [indexedProspects, listFilter]);
 
-  const segmentCounts = useMemo(() => {
+  const { segmentCounts, noPhoneInScopeCount } = useMemo(() => {
     const counts: Record<ChannelSegment, number> = {
-      all: listScopedProspects.length,
+      all: listScopedEntries.length,
       unverified_only: 0,
       no_website: 0,
       sms_ready: 0,
@@ -728,31 +815,30 @@ export default function ProspectsPage() {
       youtube: 0,
       website: 0,
     };
-    for (const p of listScopedProspects) {
-      if (matchesSegment(p, "unverified_only")) counts.unverified_only++;
-      if (matchesSegment(p, "no_website")) counts.no_website++;
-      if (matchesSegment(p, "sms_ready")) counts.sms_ready++;
-      if (matchesSegment(p, "call_only")) counts.call_only++;
-      if (matchesSegment(p, "instagram")) counts.instagram++;
-      if (matchesSegment(p, "facebook")) counts.facebook++;
-      if (matchesSegment(p, "tiktok")) counts.tiktok++;
-      if (matchesSegment(p, "whatsapp")) counts.whatsapp++;
-      if (matchesSegment(p, "email")) counts.email++;
-      if (matchesSegment(p, "linkedin")) counts.linkedin++;
-      if (matchesSegment(p, "x")) counts.x++;
-      if (matchesSegment(p, "youtube")) counts.youtube++;
-      if (matchesSegment(p, "website")) counts.website++;
+    let noPhone = 0;
+
+    for (let i = 0; i < listScopedEntries.length; i++) {
+      const e = listScopedEntries[i];
+      if (!e.hasPhone10) noPhone++;
+      if (e.isUnverifiedWithPhone) counts.unverified_only++;
+      if (!e.hasRealSite) counts.no_website++;
+      else counts.website++;
+      if (e.isSmsReady) counts.sms_ready++;
+      if (e.isCallOnly) counts.call_only++;
+      if (e.hasIg) counts.instagram++;
+      if (e.hasFb) counts.facebook++;
+      if (e.hasTt) counts.tiktok++;
+      if (e.hasWa) counts.whatsapp++;
+      if (e.hasEmail) counts.email++;
+      if (e.hasLi) counts.linkedin++;
+      if (e.hasX) counts.x++;
+      if (e.hasYt) counts.youtube++;
     }
-    return counts;
-  }, [listScopedProspects]);
+
+    return { segmentCounts: counts, noPhoneInScopeCount: noPhone };
+  }, [listScopedEntries]);
 
   const unverifiedCount = segmentCounts.unverified_only;
-
-  const noPhoneInScopeCount = useMemo(
-    () =>
-      listScopedProspects.filter((p) => !hasValid10DigitPhone(p.phone)).length,
-    [listScopedProspects]
-  );
 
   const resolvedVerifyTargetCount = useMemo(() => {
     if (unverifiedCount === 0) return 0;
@@ -767,49 +853,26 @@ export default function ProspectsPage() {
     return Math.min(parseInt(verifyPreset, 10), unverifiedCount);
   }, [customVerifyCount, unverifiedCount, verifyPreset]);
 
-  const filteredProspects = useMemo(() => {
+  const filteredEntries = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
-    return listScopedProspects.filter((p) => {
-      if (statusTab !== "All" && p.status !== statusTab) return false;
-      if (!matchesSegment(p, segment)) return false;
-      if (!q) return true;
-      const hay = [
-        p.name,
-        p.company,
-        p.phone,
-        p.email,
-        p.website,
-        p.address,
-        p.listName,
-        p.carrier,
-        p.notes,
-        p.socials?.instagram,
-        p.socials?.facebook,
-        p.socials?.tiktok,
-        p.socials?.whatsapp,
-        p.socials?.linkedin,
-        p.socials?.x,
-        p.socials?.youtube,
-        ...(p.tags || []),
-        ...(p.channelLists || []),
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
+    if (statusTab === "All" && segment === "all" && !q) {
+      return listScopedEntries;
+    }
+    return listScopedEntries.filter((entry) => {
+      if (statusTab !== "All" && entry.lead.status !== statusTab) return false;
+      if (!matchesIndexedSegment(entry, segment)) return false;
+      if (q && !entry.searchHaystack.includes(q)) return false;
+      return true;
     });
-  }, [listScopedProspects, statusTab, segment, deferredSearch]);
+  }, [listScopedEntries, statusTab, segment, deferredSearch]);
 
-  const totalPages = Math.max(
-    1,
-    Math.ceil(filteredProspects.length / perPage)
-  );
+  const totalPages = Math.max(1, Math.ceil(filteredEntries.length / perPage));
   const safePage = Math.min(currentPage, totalPages);
   const startIdx = (safePage - 1) * perPage;
-  const endIdx = Math.min(startIdx + perPage, filteredProspects.length);
-  const paginatedProspects = useMemo(
-    () => filteredProspects.slice(startIdx, endIdx),
-    [filteredProspects, startIdx, endIdx]
+  const endIdx = Math.min(startIdx + perPage, filteredEntries.length);
+  const paginatedEntries = useMemo(
+    () => filteredEntries.slice(startIdx, endIdx),
+    [filteredEntries, startIdx, endIdx]
   );
 
   const nucleusMatchedQueries = useMemo(() => {
@@ -869,11 +932,17 @@ export default function ProspectsPage() {
 
   const completedInActiveCityCount = useMemo(() => {
     const prefix = `${scrapePlanner.activeCity}::`;
-    const activeSet = new Set(activeScrapeRows.map((r) => `${prefix}${r.keyword}`));
+    const activeSet = new Set(
+      activeScrapeRows.map((r) => `${prefix}${r.keyword}`)
+    );
     return (scrapePlanner.completedQueryKeys || []).filter((k) =>
       activeSet.has(k)
     ).length;
-  }, [activeScrapeRows, scrapePlanner.activeCity, scrapePlanner.completedQueryKeys]);
+  }, [
+    activeScrapeRows,
+    scrapePlanner.activeCity,
+    scrapePlanner.completedQueryKeys,
+  ]);
 
   const sortedVaultNotes = useMemo(
     () =>
@@ -907,15 +976,16 @@ export default function ProspectsPage() {
   };
 
   const allPageSelected =
-    paginatedProspects.length > 0 &&
-    paginatedProspects.every((p) => selectedIdSet.has(p.id));
+    paginatedEntries.length > 0 &&
+    paginatedEntries.every((e) => selectedIdSet.has(e.lead.id));
 
   const allFilteredSelected =
-    filteredProspects.length > 0 &&
-    filteredProspects.every((p) => selectedIdSet.has(p.id));
+    filteredEntries.length > 0 &&
+    selectedIds.length >= filteredEntries.length &&
+    filteredEntries.every((e) => selectedIdSet.has(e.lead.id));
 
   const toggleSelectPage = () => {
-    const pageIds = paginatedProspects.map((p) => p.id);
+    const pageIds = paginatedEntries.map((e) => e.lead.id);
     if (allPageSelected) {
       const pageSet = new Set(pageIds);
       setSelectedIds((prev) => prev.filter((id) => !pageSet.has(id)));
@@ -926,11 +996,11 @@ export default function ProspectsPage() {
 
   const handleToggleSelectAllFiltered = () => {
     if (allFilteredSelected) {
-      const filteredSet = new Set(filteredProspects.map((p) => p.id));
+      const filteredSet = new Set(filteredEntries.map((e) => e.lead.id));
       setSelectedIds((prev) => prev.filter((id) => !filteredSet.has(id)));
       showToast("Cleared selection");
     } else {
-      const allIds = filteredProspects.map((p) => p.id);
+      const allIds = filteredEntries.map((e) => e.lead.id);
       setSelectedIds((prev) => Array.from(new Set([...prev, ...allIds])));
       showToast(
         `Selected all ${allIds.length.toLocaleString()} matching leads across every page`
@@ -1077,11 +1147,12 @@ export default function ProspectsPage() {
   };
 
   const proceedToColumnMapping = () => {
-    if (!csvBuffer.trim() || csvPreview.headers.length === 0) {
+    const livePreview = previewCsvForMapping(csvBuffer);
+    if (!csvBuffer.trim() || livePreview.headers.length === 0) {
       showToast("Upload a .CSV file or paste CSV rows first");
       return;
     }
-    setColumnMapping(csvPreview.suggestedMapping);
+    setColumnMapping(livePreview.suggestedMapping);
     setImportStep("map");
   };
 
@@ -1203,7 +1274,7 @@ export default function ProspectsPage() {
   const handleExportCsv = () => {
     const header =
       "title,name,phone,lineType,carrier,email,website,has_website,address,rating,opening_hours,instagram,facebook,tiktok,whatsapp,linkedin,x_twitter,youtube,listName,status,notes";
-    const rows = filteredProspects.map((p) =>
+    const rows = filteredEntries.map(({ lead: p, hasRealSite }) =>
       [
         p.company,
         p.name,
@@ -1212,7 +1283,7 @@ export default function ProspectsPage() {
         p.carrier,
         p.email,
         p.website,
-        hasRealBusinessWebsite(p.website) ? "Yes" : "No Website",
+        hasRealSite ? "Yes" : "No Website",
         p.address,
         p.rating,
         (p.openingHours || []).join(" | "),
@@ -1594,7 +1665,7 @@ export default function ProspectsPage() {
             className="inline-flex items-center gap-1.5 bg-[#2DD4BF] hover:bg-[#26bba8] text-[#0B0D10] font-extrabold text-xs px-3.5 py-2 rounded-xl transition-colors cursor-pointer shadow-sm"
           >
             <Zap className="w-3.5 h-3.5" />
-            <span>Blitz ({filteredProspects.length.toLocaleString()}) →</span>
+            <span>Blitz ({filteredEntries.length.toLocaleString()}) →</span>
           </button>
 
           <button
@@ -1608,9 +1679,7 @@ export default function ProspectsPage() {
         </div>
       </div>
 
-      {/* =========================================================
-          1B. FAIL-SAFE STICKY RECEIPT BANNER (STAYS UNTIL USER PRESSES X!)
-          ========================================================= */}
+      {/* 1B. FAIL-SAFE STICKY RECEIPT BANNER */}
       {stickyVaultReceipt && (
         <div className="bg-[#0D181B] border-2 border-[#2DD4BF]/55 rounded-2xl px-4 py-3 flex flex-col gap-2.5 shrink-0 shadow-lg">
           <div className="flex items-start justify-between gap-3">
@@ -1773,9 +1842,7 @@ export default function ProspectsPage() {
         </div>
       )}
 
-      {/* =========================================================
-          2. PINNED VAULT HYGIENE, NO-PHONE GUARD & UNLIMITED CHUNKED VERIFIER (`shrink-0`)
-          ========================================================= */}
+      {/* 2. PINNED VAULT HYGIENE, NO-PHONE GUARD & UNLIMITED CHUNKED VERIFIER */}
       <div className="bg-[#11151A] border border-white/8 rounded-2xl px-4 py-2.5 flex flex-col gap-2 shrink-0">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 text-xs">
@@ -1849,9 +1916,9 @@ export default function ProspectsPage() {
                     return;
                   }
                   const purgedIds = new Set(
-                    listScopedProspects
-                      .filter((p) => !hasValid10DigitPhone(p.phone))
-                      .map((p) => p.id)
+                    listScopedEntries
+                      .filter((e) => !e.hasPhone10)
+                      .map((e) => e.lead.id)
                   );
                   setArmedPurgeNoPhone(false);
                   setSelectedIds((prev) =>
@@ -2047,7 +2114,7 @@ export default function ProspectsPage() {
         )}
       </div>
 
-      {/* 3. PINNED LIVE SOCIAL MEDIA, NO-WEBSITE & UNVERIFIED SEGMENTATION PILLS (`shrink-0`) */}
+      {/* 3. PINNED LIVE SOCIAL MEDIA, NO-WEBSITE & UNVERIFIED SEGMENTATION PILLS */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar shrink-0">
         {SEGMENT_PILLS.map((pill) => {
           const active = segment === pill.id;
@@ -2077,20 +2144,20 @@ export default function ProspectsPage() {
           <button
             type="button"
             onClick={() => {
-              sweepAndTagNoWebsiteLeads();
+              sweepAndTagNoWebsiteLeads({ moveToPitchList: true });
               setListFilter(NO_WEBSITE_PITCH_LIST_NAME);
               setCurrentPage(1);
             }}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-orange-500/18 hover:bg-orange-500/28 border border-orange-400/45 text-orange-200 text-xs font-extrabold whitespace-nowrap cursor-pointer"
-            title="Ensure every lead missing a website in this cell is grouped inside 'No Website · Pitch List'"
+            title="Ensure every lead missing a website in this cell is grouped inside 'No Website · Web Build Pitch'"
           >
             <span>Sync All → &ldquo;{NO_WEBSITE_PITCH_LIST_NAME}&rdquo;</span>
           </button>
         )}
       </div>
 
-      {/* 4. MAIN FIXED-FRAME TABLE SHELL (`flex-1 min-h-0 flex flex-col`) */}
-      <div className="flex-none min-h-[520px] lg:flex-1 lg:min-h-0 bg-[#11151A] border border-white/10 rounded-2xl overflow-hidden flex flex-col">
+      {/* 4. MAIN FIXED-FRAME TABLE SHELL */}
+      <div className="flex-none min-h-130 lg:flex-1 lg:min-h-0 bg-[#11151A] border border-white/10 rounded-2xl overflow-hidden flex flex-col">
         <div className="px-4 py-2.5 border-b border-white/8 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shrink-0">
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
             {STATUS_TABS.map((tab) => {
@@ -2198,7 +2265,7 @@ export default function ProspectsPage() {
               </button>
             )}
 
-            {filteredProspects.length > 0 && (
+            {filteredEntries.length > 0 && (
               <button
                 type="button"
                 onClick={handleToggleSelectAllFiltered}
@@ -2211,8 +2278,8 @@ export default function ProspectsPage() {
                 <CheckSquare className="w-3.5 h-3.5 text-[#2DD4BF]" />
                 <span>
                   {allFilteredSelected
-                    ? `Unselect All (${filteredProspects.length.toLocaleString()})`
-                    : `Select All (${filteredProspects.length.toLocaleString()})`}
+                    ? `Unselect All (${filteredEntries.length.toLocaleString()})`
+                    : `Select All (${filteredEntries.length.toLocaleString()})`}
                 </span>
               </button>
             )}
@@ -2238,18 +2305,18 @@ export default function ProspectsPage() {
                 </button>
               </>
             ) : (
-              filteredProspects.length > 0 && (
+              filteredEntries.length > 0 && (
                 <button
                   type="button"
                   onClick={() =>
-                    requestSafeDelete(filteredProspects.map((p) => p.id))
+                    requestSafeDelete(filteredEntries.map((e) => e.lead.id))
                   }
                   title="Delete all leads in the current view (requires typing DELETE in ALL CAPS)"
                   className="inline-flex items-center gap-1 bg-rose-500/12 hover:bg-rose-500/22 border border-rose-500/30 text-rose-300 text-xs font-bold px-2.5 py-1.5 rounded-lg cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>
-                    Delete All ({filteredProspects.length.toLocaleString()})
+                    Delete All ({filteredEntries.length.toLocaleString()})
                   </span>
                 </button>
               )
@@ -2258,13 +2325,13 @@ export default function ProspectsPage() {
         </div>
 
         {(allPageSelected || selectedIds.length > 0) &&
-          filteredProspects.length > paginatedProspects.length && (
+          filteredEntries.length > paginatedEntries.length && (
             <div className="px-4 py-2 bg-[#0E1618] border-b border-[#2DD4BF]/25 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
               {allFilteredSelected ? (
                 <span className="text-slate-200">
                   All{" "}
                   <strong className="text-[#2DD4BF] font-mono">
-                    {filteredProspects.length.toLocaleString()}
+                    {filteredEntries.length.toLocaleString()}
                   </strong>{" "}
                   leads across all {totalPages.toLocaleString()} pages are
                   selected.
@@ -2281,7 +2348,7 @@ export default function ProspectsPage() {
                     onClick={handleToggleSelectAllFiltered}
                     className="ml-1 font-bold text-[#2DD4BF] hover:underline cursor-pointer"
                   >
-                    Select all {filteredProspects.length.toLocaleString()}{" "}
+                    Select all {filteredEntries.length.toLocaleString()}{" "}
                     matching leads across every page →
                   </button>
                 </span>
@@ -2293,7 +2360,7 @@ export default function ProspectsPage() {
                   onClick={() =>
                     requestSafeDelete(
                       allFilteredSelected
-                        ? filteredProspects.map((p) => p.id)
+                        ? filteredEntries.map((e) => e.lead.id)
                         : selectedIds
                     )
                   }
@@ -2301,7 +2368,7 @@ export default function ProspectsPage() {
                 >
                   Delete{" "}
                   {(allFilteredSelected
-                    ? filteredProspects.length
+                    ? filteredEntries.length
                     : selectedIds.length
                   ).toLocaleString()}{" "}
                   Selected
@@ -2319,7 +2386,7 @@ export default function ProspectsPage() {
 
         <ProspectsPaginationBar
           position="top"
-          totalItems={filteredProspects.length}
+          totalItems={filteredEntries.length}
           perPage={perPage}
           safePage={safePage}
           totalPages={totalPages}
@@ -2354,7 +2421,7 @@ export default function ProspectsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-white/6 text-xs">
-              {paginatedProspects.length === 0 ? (
+              {paginatedEntries.length === 0 ? (
                 <tr>
                   <td
                     colSpan={7}
@@ -2388,9 +2455,9 @@ export default function ProspectsPage() {
                   </td>
                 </tr>
               ) : (
-                paginatedProspects.map((p, idx) => {
+                paginatedEntries.map((entry, idx) => {
+                  const p = entry.lead;
                   const s = p.socials || {};
-                  const hasRealSite = hasRealBusinessWebsite(p.website);
                   const notesCount =
                     (p.noteHistory?.length || 0) +
                     (p.touchpoints?.length || 0) +
@@ -2450,8 +2517,7 @@ export default function ProspectsPage() {
                               Mobile · SMS
                             </span>
                           )}
-                          {(p.lineType === "landline" ||
-                            p.lineType === "voip") && (
+                          {entry.isCallOnly && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
                               <PhoneForwarded className="w-3 h-3" />
                               {p.lineType.toUpperCase()} · Call Only
@@ -2463,15 +2529,13 @@ export default function ProspectsPage() {
                               Bad #
                             </span>
                           )}
-                          {(p.lineType === "unverified" || !p.lineType) &&
-                            hasValid10DigitPhone(p.phone) &&
-                            !p.validatedAt && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-yellow-500/12 text-yellow-200 border border-yellow-400/30">
-                                <HelpCircle className="w-3 h-3" />
-                                Unverified
-                              </span>
-                            )}
-                          {!hasValid10DigitPhone(p.phone) && (
+                          {entry.isUnverifiedWithPhone && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-yellow-500/12 text-yellow-200 border border-yellow-400/30">
+                              <HelpCircle className="w-3 h-3" />
+                              Unverified
+                            </span>
+                          )}
+                          {!entry.hasPhone10 && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-rose-500/10 text-rose-300 border border-rose-500/25">
                               <PhoneOff className="w-3 h-3" />
                               No Phone
@@ -2482,52 +2546,52 @@ export default function ProspectsPage() {
 
                       <td className="py-3 px-3">
                         <div className="flex flex-wrap items-center gap-1">
-                          {(p.smsEligible || p.lineType === "mobile") && (
+                          {entry.isSmsReady && (
                             <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">
                               SMS
                             </span>
                           )}
-                          {s.whatsapp && (
+                          {entry.hasWa && (
                             <span className="px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-300 text-[10px] font-bold">
                               WA
                             </span>
                           )}
-                          {s.instagram && (
+                          {entry.hasIg && (
                             <span className="px-1.5 py-0.5 rounded bg-pink-500/15 text-pink-300 text-[10px] font-bold">
                               IG
                             </span>
                           )}
-                          {s.facebook && (
+                          {entry.hasFb && (
                             <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 text-[10px] font-bold">
                               FB
                             </span>
                           )}
-                          {s.tiktok && (
+                          {entry.hasTt && (
                             <span className="px-1.5 py-0.5 rounded bg-cyan-400/15 text-cyan-200 text-[10px] font-bold">
                               TT
                             </span>
                           )}
-                          {s.linkedin && (
+                          {entry.hasLi && (
                             <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-bold">
                               IN
                             </span>
                           )}
-                          {s.x && (
+                          {entry.hasX && (
                             <span className="px-1.5 py-0.5 rounded bg-white/12 text-slate-200 text-[10px] font-bold">
                               X
                             </span>
                           )}
-                          {s.youtube && (
+                          {entry.hasYt && (
                             <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px] font-bold">
                               YT
                             </span>
                           )}
-                          {p.email && (
+                          {entry.hasEmail && (
                             <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[10px] font-bold">
                               MAIL
                             </span>
                           )}
-                          {hasRealSite ? (
+                          {entry.hasRealSite ? (
                             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 text-[10px] font-bold">
                               <Globe className="w-2.5 h-2.5" />
                               WEB
@@ -2585,7 +2649,10 @@ export default function ProspectsPage() {
                           <button
                             type="button"
                             onClick={() => {
-                              setActiveDialerIndex(startIdx + idx);
+                              const foundEntry = indexedById.get(p.id);
+                              if (foundEntry) {
+                                setActiveDialerIndex(startIdx + idx);
+                              }
                               router.push("/dialer");
                             }}
                             className="px-2.5 py-1 rounded-lg bg-[#1A2027] hover:bg-[#232B35] border border-white/8 text-white font-semibold text-[11px] cursor-pointer"
@@ -2638,7 +2705,7 @@ export default function ProspectsPage() {
 
         <ProspectsPaginationBar
           position="bottom"
-          totalItems={filteredProspects.length}
+          totalItems={filteredEntries.length}
           perPage={perPage}
           safePage={safePage}
           totalPages={totalPages}
@@ -2652,9 +2719,7 @@ export default function ProspectsPage() {
         />
       </div>
 
-      {/* =========================================================
-          SLIDE-OVER DRAWER: ORDERED SCRAPE LISTS (#1 -> #N) & MULTI-NOTE VAULT
-          ========================================================= */}
+      {/* SLIDE-OVER DRAWER: ORDERED SCRAPE LISTS (#1 -> #N) & MULTI-NOTE VAULT */}
       {scrapeDrawerOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex justify-end">
           <div className="w-full max-w-2xl bg-[#0E1217] border-l border-white/12 h-full flex flex-col shadow-2xl">
@@ -2683,7 +2748,6 @@ export default function ProspectsPage() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
-              {/* 1. 40,000-Lead Progress Meter */}
               <div className="rounded-2xl bg-[#11151A] border border-white/10 p-4 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -2713,7 +2777,6 @@ export default function ProspectsPage() {
                 </div>
               </div>
 
-              {/* 2. Reusable 30-Metro Selector */}
               <div className="rounded-2xl bg-[#11151A] border border-white/10 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-bold text-white">
@@ -2764,7 +2827,6 @@ export default function ProspectsPage() {
                 </div>
               </div>
 
-              {/* 3. Custom Named Ordered Scrape Lists (#1 -> #N) */}
               <div className="rounded-2xl bg-[#11151A] border border-white/10 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-bold text-white">
@@ -3080,7 +3142,6 @@ export default function ProspectsPage() {
                 )}
               </div>
 
-              {/* 4. UNLIMITED MULTI-NOTE VAULT + QUICK DAILY SCRATCHPAD */}
               <div className="rounded-2xl bg-[#11151A] border border-white/10 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-bold text-white inline-flex items-center gap-1.5">
@@ -3229,9 +3290,7 @@ export default function ProspectsPage() {
         </div>
       )}
 
-      {/* =========================================================
-          MODAL A: MERGE, RENAME & CONSOLIDATE LISTS + NO-WEBSITE ORGANIZER
-          ========================================================= */}
+      {/* MODAL A: MERGE, RENAME & CONSOLIDATE LISTS */}
       {mergeModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
           <form
@@ -3401,7 +3460,7 @@ export default function ProspectsPage() {
                   type="button"
                   disabled={noWebsiteCount === 0}
                   onClick={() => {
-                    sweepAndTagNoWebsiteLeads();
+                    sweepAndTagNoWebsiteLeads({ moveToPitchList: true });
                     setListFilter(NO_WEBSITE_PITCH_LIST_NAME);
                     setSegment("no_website");
                     setCurrentPage(1);
@@ -3439,9 +3498,7 @@ export default function ProspectsPage() {
         </div>
       )}
 
-      {/* =========================================================
-          MODAL 0: DUPLICATE INSPECTOR PREVIEW MODAL
-          ========================================================= */}
+      {/* MODAL 0: DUPLICATE INSPECTOR PREVIEW MODAL */}
       {dupePreviewModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[#11151A] border border-amber-400/40 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 text-xs">
@@ -3517,9 +3574,7 @@ export default function ProspectsPage() {
         </div>
       )}
 
-      {/* =========================================================
-          MODAL 1: 2-STEP IMPORT & INTERACTIVE COLUMN MAPPER
-          ========================================================= */}
+      {/* MODAL 1: 2-STEP IMPORT & INTERACTIVE COLUMN MAPPER */}
       {importModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[#11151A] border border-white/12 rounded-2xl w-full max-w-4xl max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
@@ -3923,9 +3978,7 @@ export default function ProspectsPage() {
         </div>
       )}
 
-      {/* =========================================================
-          MODAL 2: ALL-CAPS "DELETE" CONFIRMATION SAFETY GUARD
-          ========================================================= */}
+      {/* MODAL 2: ALL-CAPS "DELETE" CONFIRMATION SAFETY GUARD */}
       {pendingDeleteIds && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
           <form
@@ -4071,9 +4124,7 @@ export default function ProspectsPage() {
         </div>
       )}
 
-      {/* =========================================================
-          MODAL 3: ADD SINGLE MULTI-CHANNEL LEAD
-          ========================================================= */}
+      {/* MODAL 3: ADD SINGLE MULTI-CHANNEL LEAD */}
       {addModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
           <form

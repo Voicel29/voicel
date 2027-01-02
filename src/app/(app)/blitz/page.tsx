@@ -42,6 +42,8 @@ import type {
   Prospect,
 } from "@/lib/types";
 
+const QUEUE_WINDOW_SIZE = 80;
+
 const CHANNELS: Array<{
   id: BlitzChannel;
   label: string;
@@ -214,6 +216,7 @@ function BlitzStudioInner() {
     );
     return foundIdx >= 0 ? foundIdx : 0;
   });
+  const [extraVisibleCount, setExtraVisibleCount] = useState<number>(0);
   const [variationSeed, setVariationSeed] = useState<number>(0);
 
   const [aiCache, setAiCache] = useState<Record<string, CookedMessageResult>>(
@@ -250,21 +253,73 @@ function BlitzStudioInner() {
         noWebsitePlaybook.nucleus.coreOffer.trim()
   );
 
+  // Single-pass base list + 6-channel eligibility counter (replaces 7 separate full-array scans)
+  const { baseScopedLeads, channelEligibleCounts } = useMemo(() => {
+    const scoped: Prospect[] = [];
+    const counts: Record<BlitzChannel, number> = {
+      sms: 0,
+      whatsapp: 0,
+      instagram: 0,
+      facebook: 0,
+      tiktok: 0,
+      email: 0,
+    };
+
+    for (let i = 0; i < prospects.length; i++) {
+      const p = prospects[i];
+      if (p.status === "Do not call" || p.status === "Bad number") continue;
+      if (!matchesSelectedList(p, selectedList)) continue;
+      if (noWebsiteOnly && hasRealBusinessWebsite(p.website)) continue;
+
+      scoped.push(p);
+      if (
+        p.phone &&
+        p.lineType !== "landline" &&
+        p.lineType !== "invalid"
+      ) {
+        counts.sms++;
+      }
+      if (p.socials?.whatsapp || p.phone) counts.whatsapp++;
+      if (p.socials?.instagram) counts.instagram++;
+      if (p.socials?.facebook) counts.facebook++;
+      if (p.socials?.tiktok) counts.tiktok++;
+      if (p.email) counts.email++;
+    }
+
+    return { baseScopedLeads: scoped, channelEligibleCounts: counts };
+  }, [prospects, selectedList, noWebsiteOnly]);
+
   const queue = useMemo(() => {
-    return prospects.filter((p) => {
-      if (p.status === "Do not call" || p.status === "Bad number") return false;
-      if (!matchesSelectedList(p, selectedList)) return false;
-      if (noWebsiteOnly && hasRealBusinessWebsite(p.website)) return false;
-      if (eligibleOnly && !isLeadEligibleForChannel(p, channel)) return false;
-      return true;
-    });
-  }, [prospects, selectedList, noWebsiteOnly, eligibleOnly, channel]);
+    if (!eligibleOnly) return baseScopedLeads;
+    return baseScopedLeads.filter((p) => isLeadEligibleForChannel(p, channel));
+  }, [baseScopedLeads, eligibleOnly, channel]);
 
   const safeIdx = queue.length > 0 ? leadIdx % queue.length : 0;
   const activeLead = queue[safeIdx] || null;
-  const activeHasWebsite = activeLead
-    ? hasRealBusinessWebsite(activeLead.website)
-    : true;
+
+  // Windowed DOM slice around safeIdx so 5,000+ leads never mount 5,000 DOM cards simultaneously
+  const { visibleQueueSlice, windowStartIdx, hasMoreBelow } = useMemo(() => {
+    const maxToShow = QUEUE_WINDOW_SIZE + extraVisibleCount;
+    if (queue.length <= maxToShow) {
+      return {
+        visibleQueueSlice: queue,
+        windowStartIdx: 0,
+        hasMoreBelow: false,
+      };
+    }
+    const start = Math.max(0, Math.min(safeIdx - 12, queue.length - maxToShow));
+    const end = Math.min(queue.length, start + maxToShow);
+    return {
+      visibleQueueSlice: queue.slice(start, end),
+      windowStartIdx: start,
+      hasMoreBelow: end < queue.length,
+    };
+  }, [queue, safeIdx, extraVisibleCount]);
+
+  const activeHasWebsite = useMemo(
+    () => (activeLead ? hasRealBusinessWebsite(activeLead.website) : true),
+    [activeLead]
+  );
 
   const activePhoneDigits = (activeLead?.phone || "").replace(/\D/g, "");
   const activeE164 =
@@ -534,10 +589,12 @@ function BlitzStudioInner() {
   };
 
   const preCookedCountInQueue = useMemo(() => {
+    const cacheKeys = Object.keys(aiCache);
+    if (cacheKeys.length === 0) return 0;
+    const suffix = `::${channel}::${stage}::${angle}::${variationSeed}`;
     let total = 0;
-    for (const p of queue) {
-      const k = `${p.id}::${channel}::${stage}::${angle}::${variationSeed}`;
-      if (aiCache[k]?.source === "gemini") total++;
+    for (let i = 0; i < queue.length; i++) {
+      if (aiCache[`${queue[i].id}${suffix}`]?.source === "gemini") total++;
     }
     return total;
   }, [queue, channel, stage, angle, variationSeed, aiCache]);
@@ -633,14 +690,7 @@ function BlitzStudioInner() {
           const guard = socialGuards.find((g) => g.channel === ch.id);
           const sent = guard?.sentToday ?? 0;
           const cap = guard?.dailyCap ?? 50;
-          const eligibleCount = prospects.filter(
-            (p) =>
-              p.status !== "Do not call" &&
-              p.status !== "Bad number" &&
-              matchesSelectedList(p, selectedList) &&
-              (!noWebsiteOnly || !hasRealBusinessWebsite(p.website)) &&
-              isLeadEligibleForChannel(p, ch.id)
-          ).length;
+          const eligibleCount = channelEligibleCounts[ch.id] ?? 0;
 
           return (
             <button
@@ -649,6 +699,7 @@ function BlitzStudioInner() {
               onClick={() => {
                 setChannel(ch.id);
                 setLeadIdx(0);
+                setExtraVisibleCount(0);
               }}
               className={`text-left rounded-2xl p-3.5 border transition-all cursor-pointer ${
                 isActive
@@ -665,7 +716,7 @@ function BlitzStudioInner() {
                   {ch.label}
                 </span>
                 <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#0B0D10] border border-white/10 text-slate-300 tabular-nums">
-                  {eligibleCount}
+                  {eligibleCount.toLocaleString()}
                 </span>
               </div>
               <p className="text-[10px] text-slate-400 mt-1 truncate">
@@ -701,7 +752,7 @@ function BlitzStudioInner() {
 
       {/* MAIN BLITZ WORKBENCH */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* LEFT COLUMN (4 cols): Master + Auto-Segmented Channel Lists + No-Website Toggle + Queue */}
+        {/* LEFT COLUMN (4 cols): Windowed Queue List */}
         <div className="lg:col-span-4 bg-[#11151A] border border-white/8 rounded-2xl p-4 flex flex-col space-y-4">
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
@@ -710,7 +761,7 @@ function BlitzStudioInner() {
                 List &amp; Auto-Segment Filter
               </span>
               <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                {queue.length} eligible
+                {queue.length.toLocaleString()} eligible
               </span>
             </div>
 
@@ -720,11 +771,12 @@ function BlitzStudioInner() {
                 setSelectedList(e.target.value);
                 setSelectedListFilter(e.target.value);
                 setLeadIdx(0);
+                setExtraVisibleCount(0);
               }}
               className="w-full bg-[#0B0D10] border border-white/12 rounded-xl px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#2DD4BF]"
             >
               <option value="All">
-                All Segmented Lists ({prospects.length})
+                All Segmented Lists ({prospects.length.toLocaleString()})
               </option>
               {availableLists.masterLists.length > 0 && (
                 <optgroup label="Master Uploaded Lists">
@@ -754,6 +806,7 @@ function BlitzStudioInner() {
                 onChange={(e) => {
                   setEligibleOnly(e.target.checked);
                   setLeadIdx(0);
+                  setExtraVisibleCount(0);
                 }}
                 className="accent-[#2DD4BF] w-4 h-4"
               />
@@ -775,13 +828,14 @@ function BlitzStudioInner() {
                 onChange={(e) => {
                   setNoWebsiteOnly(e.target.checked);
                   setLeadIdx(0);
+                  setExtraVisibleCount(0);
                 }}
                 className="accent-[#2DD4BF] w-4 h-4"
               />
             </label>
           </div>
 
-          {/* Queue List */}
+          {/* Windowed Queue List */}
           <div className="flex-1 max-h-115 overflow-y-auto space-y-2 pr-1">
             {queue.length === 0 ? (
               <div className="text-center py-10 px-3 space-y-2">
@@ -801,74 +855,110 @@ function BlitzStudioInner() {
                 </p>
               </div>
             ) : (
-              queue.map((item, idx) => {
-                const selected = idx === safeIdx;
-                const itemCacheKey = `${item.id}::${channel}::${stage}::${angle}::${variationSeed}`;
-                const hasGemini = aiCache[itemCacheKey]?.source === "gemini";
-                const itemHasSite = hasRealBusinessWebsite(item.website);
-
-                return (
-                  <div
-                    key={item.id}
+              <>
+                {windowStartIdx > 0 && (
+                  <button
+                    type="button"
                     onClick={() => {
-                      setLeadIdx(idx);
-                      setActiveCallOutcomeBar(null);
+                      setLeadIdx(0);
+                      setExtraVisibleCount(0);
                     }}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") setLeadIdx(idx);
-                    }}
-                    className={`rounded-xl p-3 border transition-colors cursor-pointer ${
-                      selected
-                        ? "bg-[#2DD4BF]/12 border-[#2DD4BF]/50"
-                        : "bg-[#0B0D10] border-white/6 hover:border-white/15"
-                    }`}
+                    className="w-full py-1.5 rounded-lg bg-[#0B0D10] hover:bg-white/6 border border-white/10 font-mono text-[10px] text-[#2DD4BF] cursor-pointer"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-white truncate">
-                        {item.company && item.company !== "Imported Lead"
-                          ? item.company
-                          : item.name}
-                      </span>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {!itemHasSite && (
-                          <span className="px-1.5 py-0.5 rounded bg-orange-500/18 border border-orange-400/35 text-orange-200 font-mono text-[9px] font-extrabold">
-                            NO WEB
+                    ↑ Jump back to #1 of {queue.length.toLocaleString()}
+                  </button>
+                )}
+
+                {visibleQueueSlice.map((item, localOffset) => {
+                  const idx = windowStartIdx + localOffset;
+                  const selected = idx === safeIdx;
+                  const itemCacheKey = `${item.id}::${channel}::${stage}::${angle}::${variationSeed}`;
+                  const hasGemini = aiCache[itemCacheKey]?.source === "gemini";
+                  const itemHasSite = hasRealBusinessWebsite(item.website);
+
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => {
+                        setLeadIdx(idx);
+                        setActiveCallOutcomeBar(null);
+                      }}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") setLeadIdx(idx);
+                      }}
+                      className={`rounded-xl p-3 border transition-colors cursor-pointer ${
+                        selected
+                          ? "bg-[#2DD4BF]/12 border-[#2DD4BF]/50"
+                          : "bg-[#0B0D10] border-white/6 hover:border-white/15"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-white truncate">
+                          <span className="font-mono text-[10px] text-slate-500 mr-1.5">
+                            #{idx + 1}
                           </span>
-                        )}
-                        {hasGemini && (
-                          <span
-                            className="px-1.5 py-0.5 rounded bg-[#2DD4BF]/20 text-[#2DD4BF] font-mono text-[9px] font-bold"
-                            title="Pre-cooked by Gemini 3.8 Flash"
-                          >
-                            AI
-                          </span>
-                        )}
-                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/6 text-slate-300">
-                          {item.status}
+                          {item.company && item.company !== "Imported Lead"
+                            ? item.company
+                            : item.name}
                         </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {!itemHasSite && (
+                            <span className="px-1.5 py-0.5 rounded bg-orange-500/18 border border-orange-400/35 text-orange-200 font-mono text-[9px] font-extrabold">
+                              NO WEB
+                            </span>
+                          )}
+                          {hasGemini && (
+                            <span
+                              className="px-1.5 py-0.5 rounded bg-[#2DD4BF]/20 text-[#2DD4BF] font-mono text-[9px] font-bold"
+                              title="Pre-cooked by Gemini 3.8 Flash"
+                            >
+                              AI
+                            </span>
+                          )}
+                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/6 text-slate-300">
+                            {item.status}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between mt-1 text-[11px] text-slate-400">
+                        <span className="truncate">
+                          {item.name} ·{" "}
+                          {item.phone || item.email || item.listName}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveLeadDrawerId(item.id);
+                          }}
+                          className="text-[#2DD4BF] hover:underline font-semibold ml-2 shrink-0 cursor-pointer"
+                        >
+                          Card
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center justify-between mt-1 text-[11px] text-slate-400">
-                      <span className="truncate">
-                        {item.name} ·{" "}
-                        {item.phone || item.email || item.listName}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveLeadDrawerId(item.id);
-                        }}
-                        className="text-[#2DD4BF] hover:underline font-semibold ml-2 shrink-0 cursor-pointer"
-                      >
-                        Card
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
+                  );
+                })}
+
+                {hasMoreBelow && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExtraVisibleCount((c) => c + QUEUE_WINDOW_SIZE)
+                    }
+                    className="w-full py-2 rounded-xl bg-[#0B0D10] hover:bg-white/6 border border-white/10 font-mono text-[11px] font-bold text-[#2DD4BF] cursor-pointer"
+                  >
+                    Show {QUEUE_WINDOW_SIZE} More Leads (
+                    {(
+                      queue.length -
+                      (windowStartIdx + visibleQueueSlice.length)
+                    ).toLocaleString()}{" "}
+                    remaining) ↓
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -892,7 +982,7 @@ function BlitzStudioInner() {
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-mono text-xs text-[#2DD4BF] font-bold">
-                        #{safeIdx + 1} of {queue.length}
+                        #{safeIdx + 1} of {queue.length.toLocaleString()}
                       </span>
                       <h2 className="text-lg font-bold text-white">
                         {activeLead.company &&
@@ -1004,7 +1094,6 @@ function BlitzStudioInner() {
                   </div>
                 </div>
 
-                {/* 1-CLICK NO-WEBSITE PLAYBOOK ACTIVATOR BANNER */}
                 {!activeHasWebsite &&
                   noWebsitePlaybook &&
                   !isNoWebsiteNucleusActive && (
@@ -1025,7 +1114,6 @@ function BlitzStudioInner() {
                     </div>
                   )}
 
-                {/* DUAL VOICE RUNNER: CALL VIA MY PHONE ($0) + CALL VIA TWILIO */}
                 {activeLead.phone && (
                   <div className="rounded-xl bg-[#0B0D10] border border-white/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs text-slate-300">

@@ -9,6 +9,7 @@ const MAX_PAGINATED_ROWS = 50_000;
 const DELETE_CHUNK_SIZE = 50;
 const UPSERT_CHUNK_SIZE = 200;
 const PATCH_PARALLEL_CHUNK_SIZE = 25;
+const SIGNED_URL_PARALLEL_CHUNK_SIZE = 25;
 
 const ALLOWED_LINE_TYPES = new Set([
   "unverified",
@@ -167,6 +168,8 @@ function parseSocialText(
           ? String((raw as Record<string, unknown>).raw_socials_text || "")
           : "");
 
+  if (!text) return result;
+
   let pieces: string[] = [];
   if (text.trim().startsWith("{")) {
     try {
@@ -269,9 +272,6 @@ function buildDbPatchFromInput(u: Record<string, unknown>): Record<string, unkno
   }
   if (Array.isArray(u.tags)) patch.tags = u.tags;
   if (Array.isArray(u.touchpoints)) patch.touchpoints = u.touchpoints;
-  if (u.socials && typeof u.socials === "object") {
-    patch.socials = u.socials;
-  }
   if (u.lineType && ALLOWED_LINE_TYPES.has(String(u.lineType))) {
     patch.line_type = String(u.lineType);
   }
@@ -396,11 +396,42 @@ function mapDbRowToUiProspect(
   };
 }
 
+async function refreshSignedUrlsInParallel(
+  db: SupabaseClient,
+  fileRows: Array<Record<string, unknown>>
+): Promise<Array<Record<string, unknown>>> {
+  if (fileRows.length === 0) return [];
+  const refreshed: Array<Record<string, unknown>> = [];
+
+  for (const chunk of chunkArray(fileRows, SIGNED_URL_PARALLEL_CHUNK_SIZE)) {
+    const resolvedChunk = await Promise.all(
+      chunk.map(async (f) => {
+        let signedUrl = String(f.public_or_signed_url || "");
+        if (f.storage_path) {
+          const { data: signed } = await db.storage
+            .from("lead-files")
+            .createSignedUrl(String(f.storage_path), 60 * 60 * 24 * 7);
+          if (signed?.signedUrl) {
+            signedUrl = signed.signedUrl;
+          }
+        }
+        return {
+          ...f,
+          public_or_signed_url: signedUrl,
+        };
+      })
+    );
+    refreshed.push(...resolvedChunk);
+  }
+
+  return refreshed;
+}
+
 // ----------------------------------------------------------------------------
-// GET /api/prospects?workspaceId=<uuid>
-// Returns prospects + touchpoints + noteHistory + signed file vault URLs
-// Strictly isolated by owner_id = userId
-// Paginates in 1,000-row .range() chunks so 1,000+ leads never get truncated
+// GET /api/prospects?workspaceId=<uuid>&light=1&prospectId=<uuid>
+// - Fast single-lead detail fetch when ?prospectId=<uuid> is passed
+// - Fast list mode when ?light=1 is passed (skips child notes/files queries)
+// - Parallel signed URL resolution & 1,000-row chunked pagination up to 50k
 // ----------------------------------------------------------------------------
 export async function GET(req: NextRequest) {
   const { db, userId, userEmail, error } =
@@ -412,11 +443,61 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const singleProspectId = req.nextUrl.searchParams.get("prospectId") || "";
+  const lightMode = req.nextUrl.searchParams.get("light") === "1";
   const workspaceId = req.nextUrl.searchParams.get("workspaceId") || "";
   const filterByWorkspace = Boolean(workspaceId && isUuid(workspaceId));
+
+  // Fast single-prospect hydration for Lead Drawer notes & signed attachments
+  if (singleProspectId && isUuid(singleProspectId)) {
+    const [{ data: row, error: rowErr }, { data: notes }, { data: files }] =
+      await Promise.all([
+        db
+          .from("cell_prospects")
+          .select("*")
+          .eq("id", singleProspectId)
+          .eq("owner_id", userId)
+          .maybeSingle(),
+        db
+          .from("cell_prospect_notes")
+          .select("*")
+          .eq("prospect_id", singleProspectId)
+          .eq("owner_id", userId)
+          .order("created_at", { ascending: false }),
+        db
+          .from("cell_prospect_files")
+          .select("*")
+          .eq("prospect_id", singleProspectId)
+          .eq("owner_id", userId)
+          .order("created_at", { ascending: false }),
+      ]);
+
+    if (rowErr || !row) {
+      return NextResponse.json(
+        { ok: false, error: rowErr?.message || "Prospect not found." },
+        { status: 404 }
+      );
+    }
+
+    const signedFiles = await refreshSignedUrlsInParallel(
+      db,
+      (files || []) as Array<Record<string, unknown>>
+    );
+
+    return NextResponse.json({
+      ok: true,
+      prospect: mapDbRowToUiProspect(
+        row as Record<string, unknown>,
+        (notes || []) as Array<Record<string, unknown>>,
+        signedFiles
+      ),
+    });
+  }
+
   let effectiveOwnerId = userId;
   let memberWorkspaceIds: string[] = [];
   let memberOwnerIds: string[] = [];
+
   if (filterByWorkspace) {
     const access = await resolveCellAccess(userId, userEmail, workspaceId);
     if (!access.authorized) {
@@ -432,21 +513,19 @@ export async function GET(req: NextRequest) {
       .select("id")
       .eq("owner_id", userId)
       .limit(1);
-    if (ownedCells && ownedCells.length > 0) {
-      // Direct owner: keep normal owner-scoped access.
-    } else {
-    const normalizedEmail = userEmail.trim().toLowerCase();
-    const { data: memberships } = await db
-      .from("cell_members")
-      .select("agency_owner_id, workspace_id")
-      .eq("status", "active")
-      .or(`member_user_id.eq.${userId},member_email.ilike.${normalizedEmail}`);
-    memberWorkspaceIds = (memberships || [])
-      .map((row) => String(row.workspace_id || "").trim())
-      .filter(Boolean);
-    memberOwnerIds = (memberships || [])
-      .map((row) => String(row.agency_owner_id || "").trim())
-      .filter(Boolean);
+    if (!ownedCells || ownedCells.length === 0) {
+      const normalizedEmail = userEmail.trim().toLowerCase();
+      const { data: memberships } = await db
+        .from("cell_members")
+        .select("agency_owner_id, workspace_id")
+        .eq("status", "active")
+        .or(`member_user_id.eq.${userId},member_email.ilike.${normalizedEmail}`);
+      memberWorkspaceIds = (memberships || [])
+        .map((row) => String(row.workspace_id || "").trim())
+        .filter(Boolean);
+      memberOwnerIds = (memberships || [])
+        .map((row) => String(row.agency_owner_id || "").trim())
+        .filter(Boolean);
     }
   }
 
@@ -479,14 +558,24 @@ export async function GET(req: NextRequest) {
   }
   prospectRows.push(...((first.data || []) as Array<Record<string, unknown>>));
 
-  const exactCount = Math.min(first.count || prospectRows.length, MAX_PAGINATED_ROWS);
+  const exactCount = Math.min(
+    first.count || prospectRows.length,
+    MAX_PAGINATED_ROWS
+  );
   if (exactCount > PAGE_SIZE) {
     const offsets: number[] = [];
-    for (let from = PAGE_SIZE; from < exactCount; from += PAGE_SIZE) offsets.push(from);
+    for (let from = PAGE_SIZE; from < exactCount; from += PAGE_SIZE) {
+      offsets.push(from);
+    }
     for (let i = 0; i < offsets.length; i += 6) {
       const batchOffsets = offsets.slice(i, i + 6);
       const pages = await Promise.all(
-        batchOffsets.map((from) => buildProspectQuery(from, Math.min(from + PAGE_SIZE - 1, exactCount - 1)))
+        batchOffsets.map((from) =>
+          buildProspectQuery(
+            from,
+            Math.min(from + PAGE_SIZE - 1, exactCount - 1)
+          )
+        )
       );
       for (const page of pages) {
         if (page.error) {
@@ -495,13 +584,22 @@ export async function GET(req: NextRequest) {
             { status: 500 }
           );
         }
-        prospectRows.push(...((page.data || []) as Array<Record<string, unknown>>));
+        prospectRows.push(
+          ...((page.data || []) as Array<Record<string, unknown>>)
+        );
       }
     }
   }
 
   if (prospectRows.length === 0) {
     return NextResponse.json({ ok: true, prospects: [] });
+  }
+
+  if (lightMode) {
+    const lightProspects = prospectRows.map((row) =>
+      mapDbRowToUiProspect(row, [], [])
+    );
+    return NextResponse.json({ ok: true, prospects: lightProspects });
   }
 
   async function fetchAllChildRows(tableName: string) {
@@ -534,22 +632,7 @@ export async function GET(req: NextRequest) {
     fetchAllChildRows("cell_prospect_files"),
   ]);
 
-  const refreshedFiles: Array<Record<string, unknown>> = [];
-  for (const f of fileRows) {
-    let signedUrl = String(f.public_or_signed_url || "");
-    if (f.storage_path) {
-      const { data: signed } = await db.storage
-        .from("lead-files")
-        .createSignedUrl(String(f.storage_path), 60 * 60 * 24 * 7);
-      if (signed?.signedUrl) {
-        signedUrl = signed.signedUrl;
-      }
-    }
-    refreshedFiles.push({
-      ...f,
-      public_or_signed_url: signedUrl,
-    });
-  }
+  const refreshedFiles = await refreshSignedUrlsInParallel(db, fileRows);
 
   const notesByProspect = new Map<string, Array<Record<string, unknown>>>();
   for (const n of noteRows) {
@@ -580,9 +663,6 @@ export async function GET(req: NextRequest) {
 
 // ----------------------------------------------------------------------------
 // POST /api/prospects
-// Supports:
-//  1) Single lead or bulk CSV batch upsert: { workspaceId, prospects: [...] }
-//  2) Appending a timestamped Lead Card note (+ optional touchpoint sync)
 // ----------------------------------------------------------------------------
 export async function POST(req: NextRequest) {
   const { db, userId, error } = await resolveAuthenticatedClient(req);
@@ -764,8 +844,6 @@ export async function POST(req: NextRequest) {
 
 // ----------------------------------------------------------------------------
 // PATCH /api/prospects
-// Updates single prospect fields OR batch updates (Merge/Rename Lists,
-// No-Website Sweeps, Dedupe Enrichment & PhoneValidator Carrier Sync)
 // ----------------------------------------------------------------------------
 export async function PATCH(req: NextRequest) {
   const { db, userId, error } = await resolveAuthenticatedClient(req);
@@ -846,9 +924,6 @@ export async function PATCH(req: NextRequest) {
 
 // ----------------------------------------------------------------------------
 // DELETE /api/prospects
-// Accepts UUID `id`s AND non-UUID `client_ref_id`s (or deleteAllInWorkspace).
-// Chunks deletes in batches of 50 so 200+ bulk deletes never hit URL limits,
-// and cleans up files/notes/call links before deleting parent rows.
 // ----------------------------------------------------------------------------
 export async function DELETE(req: NextRequest) {
   const { db, userId, error } = await resolveAuthenticatedClient(req);

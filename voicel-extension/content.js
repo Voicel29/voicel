@@ -1,7 +1,7 @@
 // Voicel Lead Extractor — Multi-Platform Content Engine & Shadow-DOM UI
 // Features:
 // - Google Maps 2-Phase Zero-Scroll Bulk Engine (150 / 300 / 500+ target pills, multi-zone /search?tbm=map harvester)
-// - 24-Worker Turbo Sliding Website Enricher Pool + Domain Fan-Out Dedupe (Emails + fallback Phones + IG, FB, TT, LI, X, YT, WA)
+// - 8x Parallel High-Yield Website Enricher Pool + Domain Fan-Out Dedupe (Emails + fallback Phones + IG, FB, TT, LI, X, YT, WA)
 // - Instagram, TikTok, Facebook Pages/Places & Google Turbo X-Ray Bulk Extractors
 // - Silent Voicel Session Sync, Live Workspace Bridge & Hands-Free AI Chloe Multi-Query Mission Runner (voicel.xyz + localhost:3000)
 
@@ -58,25 +58,50 @@
     }
   }
 
-  async function safeSendMessage(message) {
+  function safeSendMessage(message) {
     if (!isExtensionContextValid()) {
       showExtensionInvalidatedBanner();
-      return {
+      return Promise.resolve({
         ok: false,
         invalidated: true,
         error: "Extension updated — press F5 to reconnect tab",
-      };
+      });
     }
-    try {
-      return await chrome.runtime.sendMessage(message);
-    } catch (_) {
-      showExtensionInvalidatedBanner();
-      return {
-        ok: false,
-        invalidated: true,
-        error: "Extension updated — press F5 to reconnect tab",
-      };
-    }
+
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage(message, (response) => {
+          const err = chrome.runtime.lastError;
+          if (err) {
+            if (
+              /Extension context invalidated/i.test(err.message || "") ||
+              !isExtensionContextValid()
+            ) {
+              showExtensionInvalidatedBanner();
+              resolve({
+                ok: false,
+                invalidated: true,
+                error: "Extension updated — press F5 to reconnect tab",
+              });
+              return;
+            }
+            resolve({
+              ok: false,
+              error: err.message || "Message channel closed",
+            });
+            return;
+          }
+          resolve(response || { ok: false });
+        });
+      } catch (_) {
+        showExtensionInvalidatedBanner();
+        resolve({
+          ok: false,
+          invalidated: true,
+          error: "Extension updated — press F5 to reconnect tab",
+        });
+      }
+    });
   }
 
   function safeStorageOnChanged(listener) {
@@ -117,7 +142,7 @@
                 type: "VOICEL_SYNC_AUTH_TOKEN",
                 rawToken,
                 originUrl: window.location.origin,
-              }).catch(() => {});
+              });
               return;
             }
           }
@@ -160,157 +185,163 @@
               : Number(msg.verifyLimit ?? msg.verifyPhoneCap ?? 50) > 0,
           verifyLimit: Number(msg.verifyLimit ?? msg.verifyPhoneCap ?? 50),
         },
-      }).catch(() => {});
+      });
     });
 
     voicelBridgeMessageListener = (msg) => {
-      if (!msg || typeof msg.type !== "string") return;
+      try {
+        if (!msg || typeof msg.type !== "string") return false;
 
-      // Forward live Chloe multi-query progress & completion straight to Voicel React app
-      if (msg.type === "VOICEL_CHLOE_MISSION_PROGRESS") {
-        window.postMessage(
-          { source: "voicel-chloe-mission-progress", ...(msg.payload || {}) },
-          "*"
-        );
-        return;
-      }
-
-      if (msg.type === "VOICEL_CHLOE_MISSION_COMPLETE") {
-        window.postMessage(
-          { source: "voicel-chloe-mission-complete", ...(msg.payload || {}) },
-          "*"
-        );
-        return;
-      }
-
-      if (msg.type !== "VOICEL_BRIDGE_PROSPECTS_IMPORTED") return;
-      const payload = msg.payload || {};
-
-      if (
-        payload.mode === "local_bridge" &&
-        Array.isArray(payload.prospects) &&
-        payload.prospects.length > 0
-      ) {
-        try {
-          const STORAGE_KEY = "voicel_v3_unicorn_workspace";
-          const rawStore = window.localStorage.getItem(STORAGE_KEY);
-          const parsedStore = rawStore ? JSON.parse(rawStore) : {};
-          const existing = Array.isArray(parsedStore.allProspects)
-            ? parsedStore.allProspects
-            : [];
-          const activeWs =
-            payload.workspaceId || parsedStore.activeCellId || "house";
-
-          const mappedForLocal = payload.prospects.map((p, idx) => ({
-            id: p.id || `ext-${Date.now()}-${idx}`,
-            workspaceId: activeWs,
-            name: p.name || p.company || "(no name)",
-            company: p.company || p.name || "Local Business",
-            phone: p.phone || "",
-            email: p.email || "",
-            website: p.website || "",
-            address: p.address || p.street || "",
-            street: p.street || undefined,
-            rating: p.rating ? String(p.rating) : "4.8",
-            reviewCount: Number(p.reviewsCount || p.reviewCount) || 24,
-            openingHours: p.openingHours
-              ? [String(p.openingHours)]
-              : [
-                  "Mon–Fri: 8:00 AM – 6:00 PM",
-                  "Sat: 9:00 AM – 2:00 PM",
-                  "Sun: Closed",
-                ],
-            status: "New",
-            campaign: payload.listName || "Extension Import",
-            listName: payload.listName || "Extension Import",
-            channelLists: Array.isArray(p.channelLists) ? p.channelLists : [],
-            nextStep: "Multi-channel Blitz",
-            leadScore: p.leadScore || 84,
-            owner: "Voicel Extractor",
-            lastCallAt: "-",
-            lastCallOutcome: "Direct Import",
-            dials: 0,
-            notes:
-              Array.isArray(p.notes) && p.notes[0]
-                ? p.notes[0].text
-                : typeof p.notes === "string"
-                ? p.notes
-                : "",
-            tags: ["Extension"],
-            lineType: p.lineType || "unverified",
-            smsEligible: p.lineType === "mobile",
-            carrier: p.carrier || "",
-            socials: p.socials || {},
-            noteHistory: [],
-            touchpoints: [
-              {
-                id: `tp-ext-${Date.now()}-${idx}`,
-                kind: "note",
-                title: `Imported via Voicel Extension into "${payload.listName}"`,
-                author: "Voicel Extractor",
-                createdAt: "Just now",
-              },
-            ],
-            attachments: [],
-          }));
-
-          parsedStore.allProspects = [...mappedForLocal, ...existing];
-          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsedStore));
-        } catch {
-          // Ignore localStorage parse error
+        if (msg.type === "VOICEL_CHLOE_MISSION_PROGRESS") {
+          window.postMessage(
+            { source: "voicel-chloe-mission-progress", ...(msg.payload || {}) },
+            "*"
+          );
+          return false;
         }
-      }
 
-      const summaryInserted = Number(
-        (payload.summary && payload.summary.inserted) ??
-          payload.insertedCount ??
-          payload.inserted ??
-          0
-      );
-      const summaryEnriched = Number(
-        (payload.summary && payload.summary.enriched) ??
-          payload.enrichedCount ??
-          payload.updatedCount ??
-          0
-      );
-      const count =
-        summaryInserted + summaryEnriched ||
-        (Array.isArray(payload.prospects) ? payload.prospects.length : 0);
+        if (msg.type === "VOICEL_CHLOE_MISSION_COMPLETE") {
+          window.postMessage(
+            { source: "voicel-chloe-mission-complete", ...(msg.payload || {}) },
+            "*"
+          );
+          return false;
+        }
 
-      // Notify Voicel tab (Cloud Synced AND Local Bridge) when leads land
-      window.postMessage(
-        {
-          source: "voicel-extension-leads-imported",
-          count,
-          listName: payload.listName || "Extension Import",
-          workspaceId: payload.workspaceId || "house",
-          mode: payload.mode || "cloud",
-        },
-        "*"
-      );
+        if (msg.type !== "VOICEL_BRIDGE_PROSPECTS_IMPORTED") return false;
+        const payload = msg.payload || {};
 
-      if (count > 0) {
-        const existingBanner = document.getElementById(
-          "voicel-ext-import-toast"
+        if (
+          payload.mode === "local_bridge" &&
+          Array.isArray(payload.prospects) &&
+          payload.prospects.length > 0
+        ) {
+          try {
+            const STORAGE_KEY = "voicel_v3_unicorn_workspace";
+            const rawStore = window.localStorage.getItem(STORAGE_KEY);
+            const parsedStore = rawStore ? JSON.parse(rawStore) : {};
+            const existing = Array.isArray(parsedStore.allProspects)
+              ? parsedStore.allProspects
+              : [];
+            const activeWs =
+              payload.workspaceId || parsedStore.activeCellId || "house";
+
+            const mappedForLocal = payload.prospects.map((p, idx) => ({
+              id: p.id || `ext-${Date.now()}-${idx}`,
+              workspaceId: activeWs,
+              name: p.name || p.company || "(no name)",
+              company: p.company || p.name || "Local Business",
+              phone: p.phone || "",
+              email: p.email || "",
+              website: p.website || "",
+              address: p.address || p.street || "",
+              street: p.street || undefined,
+              rating: p.rating ? String(p.rating) : "4.8",
+              reviewCount: Number(p.reviewsCount || p.reviewCount) || 24,
+              openingHours: p.openingHours
+                ? [String(p.openingHours)]
+                : [
+                    "Mon–Fri: 8:00 AM – 6:00 PM",
+                    "Sat: 9:00 AM – 2:00 PM",
+                    "Sun: Closed",
+                  ],
+              status: "New",
+              campaign: payload.listName || "Extension Import",
+              listName: payload.listName || "Extension Import",
+              channelLists: Array.isArray(p.channelLists) ? p.channelLists : [],
+              nextStep: "Multi-channel Blitz",
+              leadScore: p.leadScore || 84,
+              owner: "Voicel Extractor",
+              lastCallAt: "-",
+              lastCallOutcome: "Direct Import",
+              dials: 0,
+              notes:
+                Array.isArray(p.notes) && p.notes[0]
+                  ? p.notes[0].text
+                  : typeof p.notes === "string"
+                  ? p.notes
+                  : "",
+              tags: ["Extension"],
+              lineType: p.lineType || "unverified",
+              smsEligible: p.lineType === "mobile",
+              carrier: p.carrier || "",
+              socials: p.socials || {},
+              noteHistory: [],
+              touchpoints: [
+                {
+                  id: `tp-ext-${Date.now()}-${idx}`,
+                  kind: "note",
+                  title: `Imported via Voicel Extension into "${payload.listName}"`,
+                  author: "Voicel Extractor",
+                  createdAt: "Just now",
+                },
+              ],
+              attachments: [],
+            }));
+
+            parsedStore.allProspects = [...mappedForLocal, ...existing];
+            window.localStorage.setItem(
+              STORAGE_KEY,
+              JSON.stringify(parsedStore)
+            );
+          } catch {
+            // Ignore localStorage parse error
+          }
+        }
+
+        const summaryInserted = Number(
+          (payload.summary && payload.summary.inserted) ??
+            payload.insertedCount ??
+            payload.inserted ??
+            0
         );
-        if (existingBanner) existingBanner.remove();
+        const summaryEnriched = Number(
+          (payload.summary && payload.summary.enriched) ??
+            payload.enrichedCount ??
+            payload.updatedCount ??
+            0
+        );
+        const count =
+          summaryInserted + summaryEnriched ||
+          (Array.isArray(payload.prospects) ? payload.prospects.length : 0);
 
-        const banner = document.createElement("div");
-        banner.id = "voicel-ext-import-toast";
-        banner.style.cssText =
-          "position:fixed;bottom:22px;right:22px;z-index:2147483647;background:#0B0D10;color:#F8FAFC;border:1px solid rgba(45,212,191,0.45);border-radius:14px;padding:12px 16px;font-family:Inter,system-ui,sans-serif;font-size:13px;box-shadow:0 18px 40px rgba(0,0,0,0.45);display:flex;align-items:center;gap:12px;";
-        banner.innerHTML = `
-          <span style="width:9px;height:9px;border-radius:999px;background:#2DD4BF;box-shadow:0 0 10px #2DD4BF;display:inline-block;"></span>
-          <span><strong>${count} leads</strong> pushed into <strong>${
-          payload.listName || "Voicel"
-        }</strong></span>
-          <button id="voicel-ext-reload-btn" style="background:#2DD4BF;color:#042F2E;border:none;border-radius:8px;padding:5px 10px;font-weight:700;font-size:12px;cursor:pointer;">Refresh View</button>
-        `;
-        document.body.appendChild(banner);
-        const btn = banner.querySelector("#voicel-ext-reload-btn");
-        if (btn) btn.addEventListener("click", () => window.location.reload());
-        safeSetTimeout(() => banner.remove(), 8000);
+        window.postMessage(
+          {
+            source: "voicel-extension-leads-imported",
+            count,
+            listName: payload.listName || "Extension Import",
+            workspaceId: payload.workspaceId || "house",
+            mode: payload.mode || "cloud",
+          },
+          "*"
+        );
+
+        if (count > 0 && document.body) {
+          const existingBanner = document.getElementById(
+            "voicel-ext-import-toast"
+          );
+          if (existingBanner) existingBanner.remove();
+
+          const banner = document.createElement("div");
+          banner.id = "voicel-ext-import-toast";
+          banner.style.cssText =
+            "position:fixed;bottom:22px;right:22px;z-index:2147483647;background:#0B0D10;color:#F8FAFC;border:1px solid rgba(45,212,191,0.45);border-radius:14px;padding:12px 16px;font-family:Inter,system-ui,sans-serif;font-size:13px;box-shadow:0 18px 40px rgba(0,0,0,0.45);display:flex;align-items:center;gap:12px;";
+          banner.innerHTML = `
+            <span style="width:9px;height:9px;border-radius:999px;background:#2DD4BF;box-shadow:0 0 10px #2DD4BF;display:inline-block;"></span>
+            <span><strong>${count} leads</strong> pushed into <strong>${
+            payload.listName || "Voicel"
+          }</strong></span>
+            <button id="voicel-ext-reload-btn" style="background:#2DD4BF;color:#042F2E;border:none;border-radius:8px;padding:5px 10px;font-weight:700;font-size:12px;cursor:pointer;">Refresh View</button>
+          `;
+          document.body.appendChild(banner);
+          const btn = banner.querySelector("#voicel-ext-reload-btn");
+          if (btn) btn.addEventListener("click", () => window.location.reload());
+          safeSetTimeout(() => banner.remove(), 8000);
+        }
+      } catch {
+        // Never allow content listener to throw into Chrome event handler
       }
+      return false;
     };
     chrome.runtime.onMessage.addListener(voicelBridgeMessageListener);
 
@@ -362,9 +393,9 @@
   }
 
   // ============================================================================
-  // 3. STATE & 24-WORKER TURBO SLIDING CONCURRENCY POOL
+  // 3. STATE & 8X PARALLEL HIGH-YIELD CONCURRENCY POOL
   // ============================================================================
-  const MAX_ENRICH_WORKERS = 24;
+  const MAX_ENRICH_WORKERS = 8;
 
   const state = {
     platform: initialPlatform,
@@ -394,7 +425,7 @@
     phoneIndex: new Map(), // last-10 digits -> dedupKey
     statusText:
       initialPlatform === "google_maps"
-        ? "Zero-Scroll 2-Phase Turbo Engine ready."
+        ? "Zero-Scroll 2-Phase Engine ready."
         : "Ready to extract leads directly into Voicel.",
     isImporting: false,
     lastImportResult: null,
@@ -406,7 +437,7 @@
   let idleRounds = 0;
   let scheduledRender = null;
 
-  // 24-worker sliding website enrichment queue with domain-level fan-out deduplication
+  // 8-worker parallel website enrichment queue with domain-level fan-out deduplication
   const enrichPendingQueue = []; // Array<{ domainKey: string, url: string }>
   const domainSubscribers = new Map(); // domainKey -> Set<leadKey>
   const finishedDomainResults = new Map(); // domainKey -> enrichment response
@@ -601,7 +632,9 @@
       return { website: "", socials };
     }
     if (lower.includes("facebook.com/") || lower.includes("fb.com/")) {
-      socials.facebook = stripped;
+      socials.facebook = lower.includes("profile.php")
+        ? clean.replace(/\/$/, "")
+        : stripped;
       return { website: "", socials };
     }
     if (lower.includes("tiktok.com/")) {
@@ -634,7 +667,6 @@
     const hadTelPrefix = /^tel:/i.test(s);
     s = s.replace(/^tel:/i, "").trim();
 
-    // Reject hex IDs, decimal coordinates, and URLs
     if (
       /0x[0-9a-f]{4,}/i.test(s) ||
       /\d+\.\d{3,}/.test(s) ||
@@ -643,7 +675,6 @@
       return "";
     }
 
-    // Reject bare unformatted integer timestamps unless explicitly prefixed with tel: or +
     if (!hadTelPrefix && !s.startsWith("+") && /^\d{10,15}$/.test(s)) {
       return "";
     }
@@ -728,7 +759,7 @@
   }
 
   // ============================================================================
-  // 5. LEAD QUEUE MANAGEMENT + 24-WORKER TURBO SLIDING ENRICHER
+  // 5. LEAD QUEUE MANAGEMENT + 8X PARALLEL WEBSITE ENRICHER
   // ============================================================================
   function scheduleRender() {
     if (scheduledRender) return;
@@ -741,11 +772,10 @@
   let persistTimer = null;
   function persistQueueDebounced(immediate = false) {
     if (persistTimer) clearTimeout(persistTimer);
-    // Use lighter storage write frequency while active workers are streaming so IPC stays unblocked
     const delayMs = immediate
       ? 60
       : state.isRunning || state.activeWorkers > 0
-      ? 900
+      ? 800
       : 300;
     persistTimer = safeSetTimeout(() => {
       persistTimer = null;
@@ -755,7 +785,7 @@
         leads,
         listName: state.listName,
         sourcePlatform: state.platform,
-      }).catch(() => {});
+      });
     }, delayMs);
   }
 
@@ -867,7 +897,11 @@
     domainSubscribers.set(domainKey, new Set([leadKey]));
     enrichPendingQueue.push({ domainKey, url: websiteUrl });
     state.enrichTotalQueued += 1;
-    pumpEnrichWorkers();
+
+    // During Google Maps Phase 1 bulk harvest, queue domains cleanly and unleash all 8 workers right when Phase 1 finishes!
+    if (!(state.platform === "google_maps" && state.phase === "harvesting")) {
+      pumpEnrichWorkers();
+    }
   }
 
   function pumpEnrichWorkers() {
@@ -903,7 +937,7 @@
           type: "VOICEL_CHLOE_STEP_FINISHED",
           importedCount: 0,
           listName: state.listName,
-        }).catch(() => {});
+        });
       }
     }
   }
@@ -913,12 +947,20 @@
     scheduleRender();
 
     try {
-      const res = await safeSendMessage({
-        type: "VOICEL_ENRICH_WEBSITE",
-        url: job.url,
-      });
+      // Hard 11.5s IPC watchdog prevents any sleeping MV3 worker or hung site from wedging Phase 2
+      const res = await Promise.race([
+        safeSendMessage({
+          type: "VOICEL_ENRICH_WEBSITE",
+          url: job.url,
+        }),
+        new Promise((resolve) =>
+          safeSetTimeout(() => resolve({ ok: false, timedOut: true }), 11500)
+        ),
+      ]);
 
-      finishedDomainResults.set(job.domainKey, res || { ok: false });
+      if (res && !res.timedOut && !res.invalidated) {
+        finishedDomainResults.set(job.domainKey, res);
+      }
       const subscribers = domainSubscribers.get(job.domainKey);
       if (subscribers && subscribers.size > 0) {
         for (const leadKey of subscribers) {
@@ -937,7 +979,7 @@
         if (enrichPendingQueue.length === 0 && state.activeWorkers === 0) {
           finalizeCompletedRun();
         } else {
-          state.statusText = `Phase 2 · Enriching sites (${state.enrichCompleted}/${state.enrichTotalQueued}) · ${state.activeWorkers}x turbo`;
+          state.statusText = `Phase 2 · Enriching sites (${state.enrichCompleted}/${state.enrichTotalQueued}) · ${state.activeWorkers}x parallel`;
         }
       }
 
@@ -1065,7 +1107,6 @@
       }
     }
 
-    // Extract viewport coordinates from @lat,lng,zoom
     let lat = null;
     let lng = null;
     let altitude = 14500;
@@ -1085,7 +1126,6 @@
         altitude = Math.max(3500, Math.min(28000, Math.round(val)));
       }
     } else {
-      // Fallback: inspect meta og:image / staticmap center if URL hasn't updated @lat,lng yet
       const metaImg = document.querySelector(
         'meta[itemprop="image"], meta[property="og:image"]'
       );
@@ -1107,7 +1147,6 @@
       ? Math.round(altitude || 14500)
       : 1800000;
 
-    // Exact 12-token !4m12 viewport protobuf block + top-level count (!7i20) & offset (!8i)
     const pb =
       `!4m12!1m3!1d${safeAlt}!2d${safeLng}!3d${safeLat}` +
       `!2m3!1f0!2f0!3f0!3m2!1i1280!2i900!4f13.1` +
@@ -1121,7 +1160,6 @@
   }
 
   function extractPhoneFromPlaceNode(placeArr) {
-    // 1. Primary phone block in Google Maps Place protobuf (index 178 / nearby indices)
     const priorityBlocks = [placeArr[178], placeArr[177], placeArr[179]];
     for (const block of priorityBlocks) {
       if (!block) continue;
@@ -1129,7 +1167,6 @@
       if (found) return found;
     }
 
-    // 2. Shallow scan across placeArr for tel: URIs or strictly formatted phone strings
     for (let i = 0; i < placeArr.length; i++) {
       if (i === 9 || i === 10 || i === 7) continue;
       const found = findPhoneInSubtree(placeArr[i], 0, 3);
@@ -1166,7 +1203,6 @@
   }
 
   function extractHoursFromPlaceNode(placeArr) {
-    // Check structured schedule at [203][0] or summary text at [34]
     const sched = placeArr[203];
     if (Array.isArray(sched) && Array.isArray(sched[0])) {
       const parts = [];
@@ -1223,8 +1259,6 @@
       const curr = stack.pop();
       if (!Array.isArray(curr)) continue;
 
-      // Signature of a Google Maps Place record array:
-      // [10] = "0x...:0x..." hex Feature ID, [11] = Title string, [9] = [.., .., lat, lng]
       const fid = curr[10];
       const title = curr[11];
       const coords = curr[9];
@@ -1319,7 +1353,7 @@
             lng,
           });
         }
-        continue; // Do not descend inside a matched place record
+        continue;
       }
 
       for (let i = curr.length - 1; i >= 0; i--) {
@@ -1332,7 +1366,6 @@
     return discovered;
   }
 
-  // Concentric 25-zone spatial spiral around city center (~6km step per ring)
   const ZONE_SPIRAL = [
     [0, 0],
     [1, 0],
@@ -1365,7 +1398,6 @@
     return new Promise((resolve) => safeSetTimeout(resolve, ms));
   }
 
-  // Fallback / single-pass visible DOM clipper on Google Maps
   function scrapeGoogleMapsVisibleDom(shouldScroll = false) {
     let added = 0;
 
@@ -1479,7 +1511,6 @@
       }
     });
 
-    // Also clip open Place Detail Drawer if open
     const detailHeading = document.querySelector("h1.DUwDvf");
     if (detailHeading && detailHeading.textContent) {
       const dTitle = detailHeading.textContent.trim();
@@ -1552,7 +1583,6 @@
   }
 
   async function runGoogleMapsZeroScrollBulk(myToken) {
-    // Clip any already-rendered cards on screen right away (zero scroll)
     scrapeGoogleMapsVisibleDom(false);
     scheduleRender();
 
@@ -1572,7 +1602,7 @@
 
     const maxZones =
       state.targetMax >= 500 ? 25 : state.targetMax >= 300 ? 15 : 9;
-    const stepDeg = 0.055; // ~6.1 km shift per zone ring
+    const stepDeg = 0.055;
     let totalTbmFetched = 0;
 
     for (let z = 0; z < maxZones; z++) {
@@ -1580,7 +1610,6 @@
       if (state.leadsMap.size >= goalTotal) break;
 
       const [dLatIdx, dLngIdx] = ZONE_SPIRAL[z];
-      // If initial URL didn't have coordinates yet, Zone 0 resolves coordinates from the text query
       if (z > 0 && (!Number.isFinite(baseLat) || !Number.isFinite(baseLng))) {
         break;
       }
@@ -1655,7 +1684,6 @@
 
         if (!state.isRunning || runAbortToken !== myToken) return;
 
-        // Lock onto real city centroid from Batch 1 if URL lacked @lat,lng
         if (
           (!Number.isFinite(baseLat) || !Number.isFinite(baseLng)) &&
           places.length > 0
@@ -1694,7 +1722,7 @@
         scheduleRender();
 
         if (places.length < 8) {
-          break; // End of results in this geographic zone
+          break;
         }
 
         if (addedOnPage === 0) {
@@ -1710,7 +1738,6 @@
 
     if (!state.isRunning || runAbortToken !== myToken) return;
 
-    // Fallback: if /search?tbm=map returned 0 leads for any unexpected reason, run DOM feed loop
     if (totalTbmFetched === 0 && state.leadsMap.size <= startBaseline) {
       state.statusText = "Fallback feed scan active...";
       scheduleRender();
@@ -1723,14 +1750,14 @@
       }
     }
 
-    // Transition seamlessly into Phase 2 (24-Worker Turbo Sliding Website Enricher)
+    // Transition cleanly into Phase 2 (8x Parallel High-Yield Website Enricher)
     if (
       state.enrichWebsites &&
       (enrichPendingQueue.length > 0 || state.activeWorkers > 0)
     ) {
       state.phase = "enriching";
       state.harvestProgressPct = 95;
-      state.statusText = `Phase 2 · Enriching sites (${state.enrichCompleted}/${state.enrichTotalQueued}) · ${MAX_ENRICH_WORKERS}x turbo`;
+      state.statusText = `Phase 2 · Enriching sites (${state.enrichCompleted}/${state.enrichTotalQueued}) · ${MAX_ENRICH_WORKERS}x parallel`;
       pumpEnrichWorkers();
       scheduleRender();
     } else {
@@ -2405,6 +2432,15 @@
       state.listName = inferSuggestedListName();
     }
 
+    // Re-queue any previously scraped leads in storage that haven't been website-enriched yet
+    if (state.enrichWebsites) {
+      for (const [k, item] of state.leadsMap.entries()) {
+        if (item.website && !item.enriched) {
+          enqueueWebsiteForEnrichment(k, item.website);
+        }
+      }
+    }
+
     if (state.platform === "google_maps") {
       state.statusText = `Phase 1 · Zero-scroll Maps harvest (target ${
         state.targetMax >= 500 ? "500+" : state.targetMax
@@ -2414,7 +2450,6 @@
       return;
     }
 
-    // Social & Google X-Ray auto-scroll loop
     state.statusText = "Auto-scrolling & enriching leads live...";
     renderUI();
 
@@ -2438,7 +2473,7 @@
           (enrichPendingQueue.length > 0 || state.activeWorkers > 0)
         ) {
           state.phase = "enriching";
-          state.statusText = `Phase 2 · Enriching sites (${state.enrichCompleted}/${state.enrichTotalQueued}) · ${MAX_ENRICH_WORKERS}x turbo`;
+          state.statusText = `Phase 2 · Enriching sites (${state.enrichCompleted}/${state.enrichTotalQueued}) · ${MAX_ENRICH_WORKERS}x parallel`;
           pumpEnrichWorkers();
           scheduleRender();
         } else {
@@ -2497,7 +2532,7 @@
     state.lastImportResult = null;
     state.errorMessage = "";
     state.statusText = "Queue cleared · Ready for bulk extraction.";
-    safeSendMessage({ type: "VOICEL_CLEAR_QUEUE" }).catch(() => {});
+    safeSendMessage({ type: "VOICEL_CLEAR_QUEUE" });
     renderUI();
   }
 
@@ -2518,7 +2553,6 @@
       const finalListName =
         (state.listName || "").trim() || inferSuggestedListName();
 
-      // Chunk in batches of 250 so 300–550+ imports finish cleanly
       const CHUNK_SIZE = 250;
       const chunks = [];
       for (let i = 0; i < leads.length; i += CHUNK_SIZE) {
@@ -2590,7 +2624,7 @@
               type: "VOICEL_CHLOE_STEP_FINISHED",
               importedCount: importedTotal,
               listName: finalListName,
-            }).catch(() => {});
+            });
           }, 600);
         }
       }
@@ -2682,7 +2716,6 @@
 
   const shadow = hostEl.attachShadow({ mode: "open" });
 
-  // Isolate typing inside Shadow DOM from Google Maps / IG / FB keyboard shortcuts
   ["keydown", "keyup", "keypress"].forEach((evtName) => {
     shadow.addEventListener(evtName, (e) => {
       e.stopPropagation();
@@ -3273,7 +3306,6 @@
   }
 
   function renderUI() {
-    // Preserve input cursor if user is actively typing while background workers update counters
     const activeEl = shadow.activeElement;
     const activeId = activeEl && activeEl.id ? activeEl.id : "";
     const selStart =
@@ -3513,7 +3545,7 @@
               ? `<div class="vc-xray-box">
                   <div class="vc-xray-head">
                     <span>⚡ Keyword / Turbo X-Ray Bulk Search</span>
-                    <span style="font-weight:500;color:var(--text-secondary);">0% Ban Risk</span>
+                    <span style="font-weight:500;color:var(--text-secondary);">Google Search Mode</span>
                   </div>
                   <div class="vc-xray-row">
                     <input class="vc-input" id="vc-kw-input" placeholder="e.g. med spa Las Vegas" value="${escapeHtml(
@@ -3541,7 +3573,7 @@
           </div>
 
           <label class="vc-toggle-row">
-            <span><strong>24x Turbo Website Enricher</strong> (Emails + 7 Socials)</span>
+            <span><strong>8x Parallel Website Enricher</strong> (Emails + 7 Socials)</span>
             <input type="checkbox" class="vc-check" id="vc-enrich-toggle" ${
               state.enrichWebsites ? "checked" : ""
             } />
@@ -3600,7 +3632,6 @@
     }
   }
 
-  // Draggable Floating Header
   let isDragging = false;
   let dragOffsetX = 0;
   let dragOffsetY = 0;
@@ -3643,7 +3674,7 @@
         safeSendMessage({
           type: "VOICEL_SAVE_SETTINGS",
           voicelTheme: state.theme,
-        }).catch(() => {});
+        });
         renderUI();
       });
     }
@@ -3662,9 +3693,7 @@
         state.targetMax = val;
         renderUI();
       });
-    }
-
-    );
+    });
 
     const runBtn = rootWrap.querySelector("#vc-run-btn");
     if (runBtn) {
@@ -3699,7 +3728,7 @@
         safeSendMessage({
           type: "VOICEL_SAVE_SETTINGS",
           selectedWorkspaceId: state.selectedWorkspaceId,
-        }).catch(() => {});
+        });
       });
     }
 
@@ -3718,7 +3747,7 @@
         safeSendMessage({
           type: "VOICEL_SAVE_SETTINGS",
           enrichWebsites: state.enrichWebsites,
-        }).catch(() => {});
+        });
         if (state.enrichWebsites) {
           for (const [k, item] of state.leadsMap.entries()) {
             if (item.website && !item.enriched) {
@@ -3754,7 +3783,7 @@
           type: "VOICEL_OPEN_SEARCH",
           platform: xrayPlatform,
           keyword: kw,
-        }).catch(() => {});
+        });
       });
     }
 
@@ -3800,7 +3829,6 @@
       // Use defaults if background worker is waking up
     }
 
-    // Use INITIAL_BOOT_HREF captured at millisecond 0 so Google Maps URL rewrites never erase auto-run flags
     const bootUrl = new URL(INITIAL_BOOT_HREF);
     let isChloeAutoRun =
       bootUrl.searchParams.get("voicel_auto") === "1" ||
@@ -3820,7 +3848,6 @@
     let autoList = bootUrl.searchParams.get("voicel_list");
     let chloeStepLabel = "";
 
-    // Check background mission controller by Chrome Tab ID
     try {
       const chloeCheck = await safeSendMessage({
         type: "VOICEL_GET_CHLOE_TAB_MISSION",
@@ -3860,27 +3887,24 @@
 
     renderUI();
 
-    safeSendMessage({ type: "VOICEL_SYNC_SESSION" })
-      .then((session) => {
-        if (session && session.ok) {
-          state.voicelConnected = Boolean(session.voicelConnected);
-          state.voicelMode = session.voicelMode || "local_bridge";
-          if (
-            Array.isArray(session.voicelWorkspaces) &&
-            session.voicelWorkspaces.length > 0
-          ) {
-            state.workspaces = session.voicelWorkspaces;
-          }
-          if (!autoWs) {
-            state.selectedWorkspaceId =
-              session.selectedWorkspaceId || state.selectedWorkspaceId;
-          }
-          scheduleRender();
+    safeSendMessage({ type: "VOICEL_SYNC_SESSION" }).then((session) => {
+      if (session && session.ok) {
+        state.voicelConnected = Boolean(session.voicelConnected);
+        state.voicelMode = session.voicelMode || "local_bridge";
+        if (
+          Array.isArray(session.voicelWorkspaces) &&
+          session.voicelWorkspaces.length > 0
+        ) {
+          state.workspaces = session.voicelWorkspaces;
         }
-      })
-      .catch(() => {});
+        if (!autoWs) {
+          state.selectedWorkspaceId =
+            session.selectedWorkspaceId || state.selectedWorkspaceId;
+        }
+        scheduleRender();
+      }
+    });
 
-    // Hands-free AI Chloe Auto-Start & Auto-Import once Google Maps hydrates
     if (isChloeAutoRun && state.platform === "google_maps") {
       state.autoImportOnComplete = true;
       state.leadsMap.clear();

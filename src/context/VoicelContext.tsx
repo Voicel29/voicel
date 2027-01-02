@@ -2093,32 +2093,20 @@ function saveScopedWorkspaceSnapshot(
   isCloudSynced: boolean
 ): void {
   if (typeof window === "undefined") return;
-  const cappedSnapshot: PersistedWorkspaceState = {
+  // When cloud-synced to Supabase, NEVER serialize thousands of leads/calls into localStorage!
+  const lightweightSnapshot: PersistedWorkspaceState = {
     ...snapshot,
-    allProspects: snapshot.allProspects.slice(0, 10_000),
+    allProspects: isCloudSynced ? [] : snapshot.allProspects.slice(0, 250),
+    allCalls: isCloudSynced ? [] : snapshot.allCalls.slice(0, 100),
+    notifications: (snapshot.notifications || []).slice(0, 60),
   };
   try {
-    window.localStorage.setItem(storageKey, JSON.stringify(cappedSnapshot));
-  } catch (error) {
-    const isQuotaError =
-      error instanceof DOMException &&
-      (error.name === "QuotaExceededError" ||
-        error.name === "NS_ERROR_DOM_QUOTA_REACHED");
-    if (!isQuotaError || !isCloudSynced) return;
-
-    const recentProspects = [...cappedSnapshot.allProspects].slice(0, 10_000);
-    try {
-      window.localStorage.setItem(
-        storageKey,
-        JSON.stringify({
-          ...snapshot,
-          allProspects: recentProspects,
-          allCalls: snapshot.allCalls.slice(0, 500),
-        })
-      );
-    } catch {
-      // Keep React memory intact; local cache remains optional.
-    }
+    window.localStorage.setItem(
+      storageKey,
+      JSON.stringify(lightweightSnapshot)
+    );
+  } catch {
+    // Keep React memory intact; local cache remains optional.
   }
 }
 
@@ -3095,7 +3083,11 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       (a, b) => scorePrimaryCandidate(b) - scorePrimaryCandidate(a)
     );
 
-    const keptPrimaries: Prospect[] = [];
+    const phoneMap = new Map<string, Prospect>();
+    const emailMap = new Map<string, Prospect>();
+    const webMap = new Map<string, Prospect>();
+    const companyAddrMap = new Map<string, Prospect>();
+
     const duplicateIds: string[] = [];
     let unverifiedDups = 0;
     const groupCounts = new Map<
@@ -3104,16 +3096,37 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
     >();
 
     for (const candidate of ordered) {
+      const phoneKey = normalizeDigits10(candidate.phone);
+      const hasValidPhone = phoneKey.length === 10;
+      const emailKey = (candidate.email || "").trim().toLowerCase();
+      const hasValidEmail = Boolean(emailKey && emailKey.includes("@"));
+      const webKey = cleanWebsiteDedupeKey(candidate.website);
+      const caKey =
+        !hasValidPhone && !hasValidEmail
+          ? cleanCompanyAddressDedupeKey(candidate.company, candidate.address)
+          : "";
+
       let matchedPrimary: Prospect | null = null;
       let matchReason = "";
 
-      for (const prim of keptPrimaries) {
-        const check = areProspectsDuplicates(prim, candidate);
-        if (check.isDup) {
+      if (hasValidPhone && phoneMap.has(phoneKey)) {
+        matchedPrimary = phoneMap.get(phoneKey)!;
+        matchReason = `Same phone (${candidate.phone})`;
+      } else if (hasValidEmail && emailMap.has(emailKey)) {
+        matchedPrimary = emailMap.get(emailKey)!;
+        matchReason = `Same email (${emailKey})`;
+      } else if (webKey && webMap.has(webKey)) {
+        const prim = webMap.get(webKey)!;
+        const primPhone = normalizeDigits10(prim.phone);
+        const twoDifferentPhones =
+          hasValidPhone && primPhone.length === 10 && primPhone !== phoneKey;
+        if (!twoDifferentPhones) {
           matchedPrimary = prim;
-          matchReason = check.reason;
-          break;
+          matchReason = `Same website (${webKey})`;
         }
+      } else if (caKey && companyAddrMap.has(caKey)) {
+        matchedPrimary = companyAddrMap.get(caKey)!;
+        matchReason = "Same business & address";
       }
 
       if (matchedPrimary) {
@@ -3136,7 +3149,18 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           });
         }
       } else {
-        keptPrimaries.push(candidate);
+        if (hasValidPhone && !phoneMap.has(phoneKey)) {
+          phoneMap.set(phoneKey, candidate);
+        }
+        if (hasValidEmail && !emailMap.has(emailKey)) {
+          emailMap.set(emailKey, candidate);
+        }
+        if (webKey && !webMap.has(webKey)) {
+          webMap.set(webKey, candidate);
+        }
+        if (caKey && !companyAddrMap.has(caKey)) {
+          companyAddrMap.set(caKey, candidate);
+        }
       }
     }
 
@@ -4930,7 +4954,7 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
       const token = await getAccessToken();
       if (token) {
         try {
-          const freshRes = await fetch("/api/prospects", {
+          const freshRes = await fetch("/api/prospects?light=1", {
             headers: { Authorization: `Bearer ${token}` },
             cache: "no-store",
           });
@@ -5649,15 +5673,37 @@ export function VoicelProvider({ children }: { children: React.ReactNode }) {
           (b) => !existingNotifIds.has(b.id)
         );
 
+        const nextTickets: SupportTicket[] = Array.isArray(data.tickets)
+          ? data.tickets
+          : prev.supportTickets;
+        const nextMessages: DirectThreadMessage[] =
+          Array.isArray(data.messages) && data.messages.length > 0
+            ? data.messages
+            : prev.directMessages;
+
+        const ticketsUnchanged =
+          nextTickets.length === (prev.supportTickets || []).length &&
+          nextTickets[0]?.id === prev.supportTickets?.[0]?.id &&
+          nextTickets[0]?.updatedAt === prev.supportTickets?.[0]?.updatedAt &&
+          nextTickets[0]?.replies?.length ===
+            prev.supportTickets?.[0]?.replies?.length;
+
+        const messagesUnchanged =
+          nextMessages.length === (prev.directMessages || []).length &&
+          nextMessages[nextMessages.length - 1]?.id ===
+            prev.directMessages?.[prev.directMessages.length - 1]?.id &&
+          nextMessages.filter((m) => !m.read).length ===
+            (prev.directMessages || []).filter((m) => !m.read).length;
+
+        // Return exact `prev` reference if nothing changed -> ZERO React re-renders!
+        if (ticketsUnchanged && messagesUnchanged && freshBcasts.length === 0) {
+          return prev;
+        }
+
         return {
           ...prev,
-          supportTickets: Array.isArray(data.tickets)
-            ? data.tickets
-            : prev.supportTickets,
-          directMessages:
-            Array.isArray(data.messages) && data.messages.length > 0
-              ? data.messages
-              : prev.directMessages,
+          supportTickets: nextTickets,
+          directMessages: nextMessages,
           notifications:
             freshBcasts.length > 0
               ? [...freshBcasts, ...(prev.notifications || [])].slice(0, 120)

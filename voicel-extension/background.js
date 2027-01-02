@@ -1,5 +1,5 @@
 // Voicel Lead Extractor — Manifest V3 Background Service Worker
-// Zero-Scroll Google Maps /search?tbm=map Engine + Turbo Streamed Website Contact Enricher ($0 Server Cost)
+// Zero-Scroll Google Maps /search?tbm=map Engine + High-Yield 8x Parallel Website Contact Enricher ($0 Server Cost)
 // + AI Chloe Autonomous Multi-Query Mission Controller (Immune to Google Maps URL rewrites)
 
 const DEFAULT_SETTINGS = {
@@ -96,13 +96,11 @@ const JUNK_EMAIL_REGEXES = [
   /@wixpress\./i,
   /@wix\.com$/i,
   /@squarespace\./i,
-  /@godaddy\./i,
   /@example\./i,
   /@domain\./i,
   /@email\.com$/i,
   /@yoursite\./i,
   /@yourdomain\./i,
-  /@wordpress\./i,
   /@wpengine\./i,
   /@cloudflare\./i,
   /@w3\.org$/i,
@@ -111,7 +109,7 @@ const JUNK_EMAIL_REGEXES = [
   /@googleapis\.com$/i,
   /@gstatic\.com$/i,
   /\.(png|jpe?g|gif|webp|svg|avif|css|js|mjs|map|woff2?|ttf|ico|mp4|pdf)$/i,
-  /^(noreply|no-reply|donotreply|do-not-reply|postmaster|webmaster|hostmaster|mailer-daemon)@/i,
+  /^(noreply|no-reply|donotreply|do-not-reply|postmaster|mailer-daemon)@/i,
   /^[0-9a-f]{24,}@/i,
 ];
 
@@ -142,67 +140,78 @@ const SOCIAL_SKIP_SEGMENTS = [
   "/wordpress",
 ];
 
-chrome.runtime.onInstalled.addListener(async (details) => {
-  try {
-    const existing = await chrome.storage.local.get(null);
-    const merged = { ...DEFAULT_SETTINGS, ...existing };
-    await chrome.storage.local.set(merged);
-    updateBadgeCount(
-      Array.isArray(merged.voicelLeadQueue) ? merged.voicelLeadQueue.length : 0
-    );
+chrome.runtime.onInstalled.addListener((details) => {
+  (async () => {
+    try {
+      const existing = await chrome.storage.local.get(null);
+      const merged = { ...DEFAULT_SETTINGS, ...existing };
+      await chrome.storage.local.set(merged);
+      updateBadgeCount(
+        Array.isArray(merged.voicelLeadQueue) ? merged.voicelLeadQueue.length : 0
+      );
 
-    if (details.reason === "install" || details.reason === "update") {
-      const tabs = await chrome.tabs.query({
-        url: [
-          "https://www.google.com/maps*",
-          "https://maps.google.com/*",
-          "https://www.google.com/search*",
-          "https://www.instagram.com/*",
-          "https://www.tiktok.com/*",
-          "https://www.facebook.com/*",
-          "https://voicel.xyz/*",
-          "https://www.voicel.xyz/*",
-          "http://localhost:3000/*",
-        ],
-      });
+      if (details && (details.reason === "install" || details.reason === "update")) {
+        const tabs = await chrome.tabs.query({
+          url: [
+            "https://www.google.com/maps*",
+            "https://maps.google.com/*",
+            "https://www.google.com/search*",
+            "https://www.instagram.com/*",
+            "https://www.tiktok.com/*",
+            "https://www.facebook.com/*",
+            "https://voicel.xyz/*",
+            "https://www.voicel.xyz/*",
+            "https://*.voicel.xyz/*",
+            "http://localhost:3000/*",
+          ],
+        });
 
-      for (const tab of tabs) {
-        if (!tab.id) continue;
-        try {
-          await chrome.scripting.executeScript({
-            target: { tabId: tab.id },
-            files: ["content.js"],
-          });
-        } catch (_) {
-          // Permission, navigation, or tab shutdown races are harmless.
+        for (const tab of tabs) {
+          if (!tab.id) continue;
+          try {
+            await chrome.scripting.executeScript({
+              target: { tabId: tab.id },
+              files: ["content.js"],
+            });
+          } catch {
+            // Permission, navigation, or tab shutdown races are harmless.
+          }
         }
       }
+    } catch {
+      // Installed/update setup must never throw out of event handler.
     }
-  } catch (_) {
-    // Installed/update setup must never prevent the service worker from starting.
-  }
+  })();
 });
 
 // Cleanly cancel Chloe mission if user manually closes the worker tab mid-run
-chrome.tabs.onRemoved.addListener(async (closedTabId) => {
-  try {
-    const state = await chrome.storage.local.get(DEFAULT_SETTINGS);
-    const mission = state.chloeMission;
-    if (mission && mission.active && mission.workerTabId === closedTabId) {
-      await chrome.storage.local.set({ chloeMission: null });
+chrome.tabs.onRemoved.addListener((closedTabId) => {
+  (async () => {
+    try {
+      const state = await chrome.storage.local.get(DEFAULT_SETTINGS);
+      const mission = state.chloeMission;
+      if (mission && mission.active && mission.workerTabId === closedTabId) {
+        await chrome.storage.local.set({ chloeMission: null });
+      }
+    } catch {
+      // Ignore tab cleanup errors
     }
-  } catch {
-    // Ignore tab cleanup errors
-  }
+  })();
 });
 
 function updateBadgeCount(count) {
   try {
     const text = count > 0 ? (count > 999 ? "999+" : String(count)) : "";
-    chrome.action.setBadgeText({ text });
-    chrome.action.setBadgeBackgroundColor({ color: "#0D9488" });
+    chrome.action.setBadgeText({ text }, () => {
+      void chrome.runtime.lastError;
+    });
+    chrome.action.setBadgeBackgroundColor({ color: "#0D9488" }, () => {
+      void chrome.runtime.lastError;
+    });
     if (chrome.action.setBadgeTextColor) {
-      chrome.action.setBadgeTextColor({ color: "#FFFFFF" });
+      chrome.action.setBadgeTextColor({ color: "#FFFFFF" }, () => {
+        void chrome.runtime.lastError;
+      });
     }
   } catch {
     // Ignore badge errors
@@ -579,7 +588,6 @@ function injectPaginationAndZoneIntoTbmUrl(
     const u = new URL(templateUrl, "https://www.google.com");
     let pb = u.searchParams.get("pb") || "";
 
-    // 1. Update or inject !7i20!8i<offset>
     if (/!8i\d+/.test(pb)) {
       pb = pb.replace(/!8i\d+/, `!8i${offset}`);
       if (/!7i\d+/.test(pb)) {
@@ -591,7 +599,6 @@ function injectPaginationAndZoneIntoTbmUrl(
       pb += `!7i20!8i${offset}`;
     }
 
-    // 2. Shift coordinate center when sweeping surrounding neighborhood zones
     if (Number.isFinite(zoneLat) && Number.isFinite(zoneLng)) {
       if (/!2d-?[\d.]+!3d-?[\d.]+/.test(pb)) {
         pb = pb.replace(
@@ -605,7 +612,6 @@ function injectPaginationAndZoneIntoTbmUrl(
     }
 
     u.searchParams.set("pb", pb);
-    // Remove ech/psi streaming tokens so Google returns clean full JSON array
     u.searchParams.delete("ech");
     u.searchParams.delete("psi");
     return u.toString();
@@ -635,8 +641,6 @@ function parseGoogleMapRpcPayload(rawText) {
 function collectPlaceInfoArrays(node, found, depth = 0) {
   if (!Array.isArray(node) || depth > 10) return;
 
-  // Signature of a Google Maps Place detail array (place[14]):
-  // arr[11] is Title string, plus hex cid at arr[10] OR ChIJ at arr[78] OR [lat,lng] at arr[9]
   if (
     node.length >= 15 &&
     typeof node[11] === "string" &&
@@ -686,7 +690,6 @@ function extractPlaceFromInfoArray(info) {
   const lng =
     Array.isArray(info[9]) && typeof info[9][3] === "number" ? info[9][3] : null;
 
-  // 1. Address & Street
   let street = "";
   let address = "";
   if (Array.isArray(info[2]) && info[2].length > 0) {
@@ -707,13 +710,11 @@ function extractPlaceFromInfoArray(info) {
     street = address.split(",")[0].trim();
   }
 
-  // 2. Category
   const category =
     Array.isArray(info[13]) && typeof info[13][0] === "string"
       ? info[13][0].trim()
       : "";
 
-  // 3. Rating & Review Count
   let rating = "";
   let reviewsCount = "";
   if (Array.isArray(info[4])) {
@@ -721,7 +722,6 @@ function extractPlaceFromInfoArray(info) {
     if (typeof info[4][8] === "number") reviewsCount = String(info[4][8]);
   }
 
-  // 4. Phone Number (Primary index info[178] + deep tel: fallback)
   let phone = "";
   if (Array.isArray(info[178]) && Array.isArray(info[178][0])) {
     const pBlock = info[178][0];
@@ -732,7 +732,6 @@ function extractPlaceFromInfoArray(info) {
     }
   }
 
-  // 5. Website (Primary index info[7] + deep fallback)
   let website = "";
   if (Array.isArray(info[7])) {
     const rawWeb =
@@ -744,7 +743,6 @@ function extractPlaceFromInfoArray(info) {
     }
   }
 
-  // 6. Deep scan fallback if phone or website was at a shifted index
   if (!phone || !website) {
     const allStrings = [];
     findDeepStringsInPlace(info, allStrings);
@@ -782,7 +780,6 @@ function extractPlaceFromInfoArray(info) {
     }
   }
 
-  // 7. Weekly Opening Hours (info[34][1] or info[203][0])
   let openingHours = "";
   const hoursCandidate =
     (Array.isArray(info[34]) && Array.isArray(info[34][1]) && info[34][1]) ||
@@ -804,7 +801,6 @@ function extractPlaceFromInfoArray(info) {
     }
   }
 
-  // Route social links used as a business's primary website cleanly
   const socials = {};
   if (website) {
     const lw = website.toLowerCase();
@@ -812,7 +808,9 @@ function extractPlaceFromInfoArray(info) {
       socials.instagram = website.split("?")[0].replace(/\/$/, "");
       website = "";
     } else if (lw.includes("facebook.com/") || lw.includes("fb.com/")) {
-      socials.facebook = website.split("?")[0].replace(/\/$/, "");
+      socials.facebook = lw.includes("profile.php")
+        ? website.replace(/\/$/, "")
+        : website.split("?")[0].replace(/\/$/, "");
       website = "";
     } else if (lw.includes("tiktok.com/")) {
       socials.tiktok = website.split("?")[0].replace(/\/$/, "");
@@ -931,7 +929,7 @@ async function fetchGoogleMapsRpcPage(options) {
 }
 
 // ============================================================================
-// 3. TURBO STREAMED WEBSITE ENRICHER (180KB CUTOFF + IN-FLIGHT DEDUPE + 7 SOCIALS)
+// 3. HIGH-YIELD 8X PARALLEL WEBSITE ENRICHER (FULL FOOTER + JSON-LD + 7 SOCIALS)
 // ============================================================================
 
 function shouldSkipWebsiteCrawl(urlStr) {
@@ -995,6 +993,8 @@ function decodeHtmlEntities(html) {
     .replace(/\\u0040/gi, "@")
     .replace(/\\u002f/gi, "/")
     .replace(/\\u003a/gi, ":")
+    .replace(/%2F/gi, "/")
+    .replace(/%3A/gi, ":")
     .replace(/\\\//g, "/");
 }
 
@@ -1010,7 +1010,11 @@ function extractDirectSocialFromWebsiteUrl(urlStr) {
     lower.includes("fb.com/") ||
     lower.includes("fb.me/")
   ) {
-    return { facebook: clean };
+    return {
+      facebook: lower.includes("profile.php")
+        ? urlStr.replace(/\/$/, "")
+        : clean,
+    };
   }
   if (lower.includes("tiktok.com/")) return { tiktok: clean };
   if (lower.includes("wa.me/") || lower.includes("whatsapp.com/")) {
@@ -1040,7 +1044,7 @@ function extractContactsFromHtml(rawHtml, pageUrl) {
   };
   let discoveredBusinessSite = "";
 
-  // 0. Decode Cloudflare protected emails first!
+  // 0. Decode Cloudflare protected emails first
   for (const cfEmail of decodeCloudflareEmails(rawHtml)) {
     if (!JUNK_EMAIL_REGEXES.some((rx) => rx.test(cfEmail))) {
       emails.add(cfEmail);
@@ -1051,7 +1055,7 @@ function extractContactsFromHtml(rawHtml, pageUrl) {
 
   // 1. Extract mailto: links
   const mailtoRegex =
-    /mailto:([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,15})/gi;
+    /mailto:\s*([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,15})/gi;
   let match;
   while ((match = mailtoRegex.exec(html)) !== null) {
     const candidate = match[1].trim().toLowerCase();
@@ -1060,7 +1064,7 @@ function extractContactsFromHtml(rawHtml, pageUrl) {
     }
   }
 
-  // 2. Extract inline/JSON-LD business emails
+  // 2. Extract inline & JSON-LD business emails
   const emailRegex =
     /\b[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]{1,120}\.[a-zA-Z]{2,12}\b/g;
   while ((match = emailRegex.exec(html)) !== null) {
@@ -1068,7 +1072,7 @@ function extractContactsFromHtml(rawHtml, pageUrl) {
     if (!JUNK_EMAIL_REGEXES.some((rx) => rx.test(candidate))) {
       emails.add(candidate);
     }
-    if (emails.size >= 6) break;
+    if (emails.size >= 8) break;
   }
 
   // 3. Extract tel: links for missing phone enrichment
@@ -1086,16 +1090,32 @@ function extractContactsFromHtml(rawHtml, pageUrl) {
     }
   }
 
-  // 4. Extract all 7 social platforms (supports https://, http://, and protocol-relative //)
+  // 4. Extract all 7 social platforms (https://, http://, //, and bare domain links in href/JSON-LD)
   const urlRegex =
-    /(?:https?:)?\/\/(?:www\.|m\.|business\.)?(?:instagram\.com|facebook\.com|fb\.com|fb\.me|tiktok\.com|wa\.me|api\.whatsapp\.com|chat\.whatsapp\.com|linkedin\.com|x\.com|twitter\.com|youtube\.com|youtu\.be)\/[^\s"'<>\\)\]]+/gi;
+    /(?:https?:\/\/|\/\/|["'\s(])(?:www\.|m\.|business\.)?(?:instagram\.com|facebook\.com|fb\.com|fb\.me|tiktok\.com|wa\.me|api\.whatsapp\.com|chat\.whatsapp\.com|linkedin\.com|x\.com|twitter\.com|youtube\.com|youtu\.be)\/[^\s"'<>\\)\]]+/gi;
 
   while ((match = urlRegex.exec(html)) !== null) {
-    let found = match[0].replace(/[.,;:'"]+$/, "");
-    if (found.startsWith("//")) found = `https:${found}`;
+    let found = match[0]
+      .replace(/^["'\s(]+/, "")
+      .replace(/[.,;:'")\]\\]+$/, "");
+    if (found.startsWith("//")) {
+      found = `https:${found}`;
+    } else if (!/^https?:\/\//i.test(found)) {
+      found = `https://${found}`;
+    }
     const lower = found.toLowerCase();
 
     if (SOCIAL_SKIP_SEGMENTS.some((seg) => lower.includes(seg))) {
+      continue;
+    }
+
+    try {
+      const parsedSoc = new URL(found);
+      const cleanPath = parsedSoc.pathname
+        .replace(/\/+/g, "/")
+        .replace(/^\/|\/$/g, "");
+      if (!cleanPath && !parsedSoc.search) continue;
+    } catch {
       continue;
     }
 
@@ -1107,7 +1127,9 @@ function extractContactsFromHtml(rawHtml, pageUrl) {
         lower.includes("fb.me/")) &&
       !socials.facebook
     ) {
-      socials.facebook = found.split("?")[0].replace(/\/$/, "");
+      socials.facebook = lower.includes("profile.php")
+        ? found.replace(/\/$/, "")
+        : found.split("?")[0].replace(/\/$/, "");
     } else if (lower.includes("tiktok.com/") && !socials.tiktok) {
       socials.tiktok = found.split("?")[0].replace(/\/$/, "");
     } else if (
@@ -1173,7 +1195,9 @@ function findInternalContactUrls(rawHtml, baseUrlStr) {
       ) {
         continue;
       }
-      if (!/(contact|about|connect|get-in-touch|reach)/i.test(href)) {
+      if (
+        !/(contact|about|connect|get-in-touch|reach|team|locations)/i.test(href)
+      ) {
         continue;
       }
       try {
@@ -1200,73 +1224,74 @@ function findInternalContactUrls(rawHtml, baseUrlStr) {
       return aScore - bScore;
     });
 
-    return candidates.slice(0, 1);
+    return candidates.slice(0, 2);
   } catch {
     return [];
   }
 }
 
-// Streamed HTML reader: cuts off heavy 3MB–5MB WordPress pages immediately at 180 KB!
-async function fetchHtmlSafe(url, timeoutMs = 3000, maxBytes = 184320) {
+// Full-footer HTML reader with hard Promise.race timeout (no reader.cancel() stream hangs!)
+async function fetchHtmlSafe(url, timeoutMs = 5500, maxChars = 650000) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      method: "GET",
-      credentials: "omit",
-      redirect: "follow",
-      cache: "force-cache",
-      signal: controller.signal,
-      headers: {
-        Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
-      },
-    });
-    if (!res.ok) return "";
+  let timer = null;
 
-    const contentType = (res.headers.get("content-type") || "").toLowerCase();
-    if (
-      contentType &&
-      !contentType.includes("text/html") &&
-      !contentType.includes("application/xhtml") &&
-      !contentType.includes("text/plain")
-    ) {
+  const timeoutPromise = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      try {
+        controller.abort();
+      } catch {
+        // Ignore abort error
+      }
+      resolve("");
+    }, timeoutMs);
+  });
+
+  const networkPromise = (async () => {
+    try {
+      const res = await fetch(url, {
+        method: "GET",
+        credentials: "omit",
+        redirect: "follow",
+        signal: controller.signal,
+        headers: {
+          Accept:
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+      });
+      if (!res.ok) return "";
+
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      if (
+        contentType &&
+        !contentType.includes("text/html") &&
+        !contentType.includes("application/xhtml") &&
+        !contentType.includes("text/plain")
+      ) {
+        return "";
+      }
+
+      const contentLength = Number(res.headers.get("content-length") || 0);
+      if (contentLength > 4500000) {
+        try {
+          controller.abort();
+        } catch {}
+        return "";
+      }
+
+      const fullText = await res.text();
+      if (fullText.length <= maxChars) return fullText;
+
+      // Keep BOTH first 400 KB (header/nav/body) AND last 250 KB (footer socials & emails!)
+      return `${fullText.slice(0, 400000)}\n${fullText.slice(-250000)}`;
+    } catch {
       return "";
     }
+  })();
 
-    if (!res.body || typeof res.body.getReader !== "function") {
-      const fallback = await res.text();
-      return fallback.slice(0, maxBytes);
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder("utf-8", { fatal: false });
-    let bytesRead = 0;
-    let html = "";
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        bytesRead += value.byteLength;
-        html += decoder.decode(value, { stream: true });
-        if (bytesRead >= maxBytes) {
-          try {
-            await reader.cancel();
-          } catch {
-            // Ignore stream cancel race
-          }
-          controller.abort();
-          break;
-        }
-      }
-    }
-
-    html += decoder.decode();
-    return html.length > maxBytes ? html.slice(0, maxBytes) : html;
-  } catch {
-    return "";
+  try {
+    return await Promise.race([networkPromise, timeoutPromise]);
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -1276,6 +1301,7 @@ async function enrichWebsiteUrl(rawUrl) {
     return {
       ok: false,
       skipped: true,
+      email: "",
       emails: [],
       phones: [],
       socials: {},
@@ -1288,6 +1314,7 @@ async function enrichWebsiteUrl(rawUrl) {
   if (directSocial) {
     return {
       ok: true,
+      email: "",
       emails: [],
       phones: [],
       socials: directSocial,
@@ -1299,6 +1326,7 @@ async function enrichWebsiteUrl(rawUrl) {
     return {
       ok: false,
       skipped: true,
+      email: "",
       emails: [],
       phones: [],
       socials: {},
@@ -1313,23 +1341,48 @@ async function enrichWebsiteUrl(rawUrl) {
       ? `${parsed.origin.toLowerCase()}${parsed.pathname.toLowerCase()}`
       : parsed.hostname.toLowerCase().replace(/^www\./, "");
   } catch {
-    return { ok: false, skipped: true, emails: [], phones: [], socials: {} };
+    return {
+      ok: false,
+      skipped: true,
+      email: "",
+      emails: [],
+      phones: [],
+      socials: {},
+    };
   }
 
   if (websiteEnrichCache.has(cacheKey)) {
     return websiteEnrichCache.get(cacheKey);
   }
 
-  // Coalesce concurrent workers hitting the same franchise domain at the exact same millisecond
   if (websiteEnrichInFlight.has(cacheKey)) {
     return websiteEnrichInFlight.get(cacheKey);
   }
 
   const job = (async () => {
-    const homeHtml = await fetchHtmlSafe(unwrapped, 3000, 184320);
+    let homeHtml = await fetchHtmlSafe(unwrapped, 5500);
+
+    // Quick root-origin or HTTPS fallback if deep URL 404'd or timed out
+    if (!homeHtml) {
+      try {
+        const u = new URL(unwrapped);
+        if (u.pathname && u.pathname !== "/") {
+          homeHtml = await fetchHtmlSafe(u.origin, 4000);
+        } else if (u.protocol === "http:") {
+          homeHtml = await fetchHtmlSafe(
+            unwrapped.replace(/^http:/i, "https:"),
+            4000
+          );
+        }
+      } catch {
+        // Ignore fallback parse error
+      }
+    }
+
     if (!homeHtml) {
       const emptyResult = {
         ok: false,
+        email: "",
         emails: [],
         phones: [],
         socials: {},
@@ -1345,23 +1398,30 @@ async function enrichWebsiteUrl(rawUrl) {
     const mergedSocials = { ...firstPass.socials };
     let finalWebsite = firstPass.discoveredBusinessSite || unwrapped;
 
-    // Only fire a 2nd subpage hop (2.0s max) if we have 0 emails (or Linktree pointed to a real website)
-    // Social icons live in site headers/footers on the homepage 95%+ of the time, so skipping redundant /contact crawls doubles speed!
-    let followUpTarget = "";
+    const hasAnySocial = Object.values(mergedSocials).some(Boolean);
+    const followUpTargets = [];
+
     if (
       firstPass.discoveredBusinessSite &&
       !shouldSkipWebsiteCrawl(firstPass.discoveredBusinessSite)
     ) {
-      followUpTarget = firstPass.discoveredBusinessSite;
-    } else if (allEmails.size === 0 && !isLinkHub(unwrapped)) {
-      const candidates = findInternalContactUrls(homeHtml, unwrapped);
-      if (candidates.length > 0) followUpTarget = candidates[0];
+      followUpTargets.push(firstPass.discoveredBusinessSite);
+    } else if ((allEmails.size === 0 || !hasAnySocial) && !isLinkHub(unwrapped)) {
+      const discoveredInternal = findInternalContactUrls(homeHtml, unwrapped);
+      if (discoveredInternal.length > 0) {
+        followUpTargets.push(discoveredInternal[0]);
+      } else if (allEmails.size === 0) {
+        try {
+          const origin = new URL(unwrapped).origin;
+          followUpTargets.push(`${origin}/contact`);
+        } catch {}
+      }
     }
 
-    if (followUpTarget) {
-      const subHtml = await fetchHtmlSafe(followUpTarget, 2000, 163840);
+    for (const target of followUpTargets.slice(0, 1)) {
+      const subHtml = await fetchHtmlSafe(target, 4000);
       if (subHtml) {
-        const subPass = extractContactsFromHtml(subHtml, followUpTarget);
+        const subPass = extractContactsFromHtml(subHtml, target);
         for (const e of subPass.emails) allEmails.add(e);
         for (const p of subPass.phones) allPhones.add(p);
         for (const [k, v] of Object.entries(subPass.socials)) {
@@ -1419,7 +1479,13 @@ async function broadcastToVoicelAppTabs(baseUrl, messagePayload) {
 
     for (const tab of matchingTabs) {
       if (!tab.id) continue;
-      chrome.tabs.sendMessage(tab.id, messagePayload).catch(() => {});
+      try {
+        chrome.tabs.sendMessage(tab.id, messagePayload, () => {
+          void chrome.runtime.lastError;
+        });
+      } catch {
+        // Non-fatal if tab doesn't have listener mounted yet
+      }
     }
   } catch {
     // Non-fatal
@@ -1482,7 +1548,6 @@ async function importLeadsToVoicel(payload) {
     headers["x-voicel-token"] = token;
   }
 
-  // Send in fast 250-lead chunks so 300–550 lead batches never hit request body/timeout caps
   const CHUNK_SIZE = 250;
   let totalInserted = 0;
   let totalEnriched = 0;
@@ -1516,10 +1581,18 @@ async function importLeadsToVoicel(payload) {
 
     lastData = data;
     totalInserted += Number(
-      data.insertedCount ?? data.inserted ?? data.savedCount ?? 0
+      data.insertedCount ??
+        data.inserted ??
+        (data.summary && data.summary.inserted) ??
+        data.savedCount ??
+        0
     );
     totalEnriched += Number(
-      data.enrichedCount ?? data.updatedCount ?? data.updated ?? 0
+      data.enrichedCount ??
+        data.updatedCount ??
+        (data.summary && data.summary.enriched) ??
+        data.updated ??
+        0
     );
     totalSkipped += Number(
       data.skippedCount ?? data.duplicateCount ?? data.duplicatesSkipped ?? 0
@@ -1677,7 +1750,6 @@ async function advanceChloeAutonomousMission(stepReport, senderTabId) {
 
   const nextIndex = (mission.currentIndex || 0) + 1;
 
-  // More queries left in Chloe's queue -> navigate same worker tab to next query
   if (nextIndex < mission.queries.length) {
     const nextQuery = mission.queries[nextIndex];
     const nextListName = `${nextQuery} · Chloe`;
@@ -1722,7 +1794,6 @@ async function advanceChloeAutonomousMission(stepReport, senderTabId) {
     return { ok: true, done: false, nextQuery };
   }
 
-  // All queries scraped & imported! Clear mission, close worker tab, and trigger Dedupe + Verify
   const finishedSummary = {
     missionId: mission.missionId,
     workspaceId: mission.workspaceId,
@@ -1757,18 +1828,45 @@ async function advanceChloeAutonomousMission(stepReport, senderTabId) {
 }
 
 // ============================================================================
-// 5. MESSAGE ROUTER
+// 5. MESSAGE ROUTER (GUARDED AGAINST PORT-CLOSED "Error in event handler")
 // ============================================================================
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message.type !== "string") return false;
+
+  let responded = false;
+  const safeRespond = (payload) => {
+    if (responded) return;
+    responded = true;
+    try {
+      sendResponse(payload);
+    } catch {
+      // Sender tab navigated, closed, or port disconnected; swallow cleanly.
+    }
+  };
+
+  // Hard ceiling for enrichment messages so Chrome never kills an unclosed message channel
+  const safetyWatchdog =
+    message.type === "VOICEL_ENRICH_WEBSITE" ||
+    message.type === "VOICEL_ENRICH_BATCH"
+      ? setTimeout(() => {
+          safeRespond({
+            ok: false,
+            timedOut: true,
+            email: "",
+            emails: [],
+            phones: [],
+            socials: {},
+          });
+        }, 10500)
+      : null;
 
   (async () => {
     try {
       switch (message.type) {
         case "VOICEL_GET_STATE": {
           const state = await chrome.storage.local.get(DEFAULT_SETTINGS);
-          sendResponse({ ok: true, ...state });
+          safeRespond({ ok: true, ...state });
           break;
         }
 
@@ -1799,7 +1897,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
           await chrome.storage.local.set(patch);
           const updated = await chrome.storage.local.get(DEFAULT_SETTINGS);
-          sendResponse({ ok: true, ...updated });
+          safeRespond({ ok: true, ...updated });
           break;
         }
 
@@ -1815,22 +1913,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             }
             await chrome.storage.local.set(updates);
             const session = await syncVoicelSession(updates.voicelBaseUrl);
-            sendResponse(session);
+            safeRespond(session);
           } else {
-            sendResponse({ ok: false, error: "No valid token found" });
+            safeRespond({ ok: false, error: "No valid token found" });
           }
           break;
         }
 
         case "VOICEL_SYNC_SESSION": {
           const result = await syncVoicelSession(message.baseUrl);
-          sendResponse(result);
+          safeRespond(result);
           break;
         }
 
         case "VOICEL_FETCH_MAPS_RPC_PAGE": {
           const pageResult = await fetchGoogleMapsRpcPage(message);
-          sendResponse(pageResult);
+          safeRespond(pageResult);
           break;
         }
 
@@ -1838,7 +1936,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const enriched = await enrichWebsiteUrl(
             message.url || message.website || ""
           );
-          sendResponse(enriched);
+          safeRespond(enriched);
           break;
         }
 
@@ -1847,9 +1945,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             ? message.urls.filter((url) => typeof url === "string")
             : [];
           const results = await Promise.all(
-            urls.slice(0, 24).map((url) => enrichWebsiteUrl(url))
+            urls.slice(0, 12).map((url) => enrichWebsiteUrl(url))
           );
-          sendResponse({ ok: true, results });
+          safeRespond({ ok: true, results });
           break;
         }
 
@@ -1864,20 +1962,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
           await chrome.storage.local.set(patch);
           updateBadgeCount(leads.length);
-          sendResponse({ ok: true, count: leads.length });
+          safeRespond({ ok: true, count: leads.length });
           break;
         }
 
         case "VOICEL_CLEAR_QUEUE": {
           await chrome.storage.local.set({ voicelLeadQueue: [] });
           updateBadgeCount(0);
-          sendResponse({ ok: true, count: 0 });
+          safeRespond({ ok: true, count: 0 });
           break;
         }
 
         case "VOICEL_IMPORT_LEADS": {
           const importResult = await importLeadsToVoicel(message);
-          sendResponse(importResult);
+          safeRespond(importResult);
           break;
         }
 
@@ -1890,7 +1988,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             url: targetUrl,
             active: true,
           });
-          sendResponse({ ok: true, tabId: tab.id, url: targetUrl });
+          safeRespond({ ok: true, tabId: tab.id, url: targetUrl });
           break;
         }
 
@@ -1898,7 +1996,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const started = await startChloeAutonomousMission(
             message.payload || message
           );
-          sendResponse(started);
+          safeRespond(started);
           break;
         }
 
@@ -1907,9 +2005,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const m = state.chloeMission;
           const tabId = sender && sender.tab ? sender.tab.id : null;
           if (m && m.active && tabId && m.workerTabId === tabId) {
-            sendResponse({ ok: true, isChloeWorker: true, mission: m });
+            safeRespond({ ok: true, isChloeWorker: true, mission: m });
           } else {
-            sendResponse({ ok: true, isChloeWorker: false, mission: null });
+            safeRespond({ ok: true, isChloeWorker: false, mission: null });
           }
           break;
         }
@@ -1917,21 +2015,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         case "VOICEL_CHLOE_STEP_FINISHED": {
           const tabId = sender && sender.tab ? sender.tab.id : null;
           const nextRes = await advanceChloeAutonomousMission(message, tabId);
-          sendResponse(nextRes);
+          safeRespond(nextRes);
           break;
         }
 
         default:
-          sendResponse({
+          safeRespond({
             ok: false,
             error: `Unknown message type: ${message.type}`,
           });
       }
     } catch (err) {
-      sendResponse({
+      safeRespond({
         ok: false,
         error: err instanceof Error ? err.message : "Background worker error",
       });
+    } finally {
+      if (safetyWatchdog) clearTimeout(safetyWatchdog);
     }
   })();
 
