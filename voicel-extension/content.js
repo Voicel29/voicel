@@ -6,8 +6,87 @@
 // - Silent Voicel Session Sync, Live Workspace Bridge & Hands-Free AI Chloe Multi-Query Mission Runner (voicel.xyz + localhost:3000)
 
 (() => {
-  if (window.__VOICEL_EXTRACTOR_MOUNTED__) return;
-  window.__VOICEL_EXTRACTOR_MOUNTED__ = true;
+  if (typeof window.__VOICEL_EXTRACTOR_CLEANUP__ === "function") {
+    try {
+      window.__VOICEL_EXTRACTOR_CLEANUP__();
+    } catch (_) {}
+  }
+
+  const ACTIVE_INTERVALS = new Set();
+  const ACTIVE_TIMEOUTS = new Set();
+
+  function safeSetInterval(callback, delay) {
+    const id = setInterval(() => {
+      if (isExtensionContextValid()) callback();
+    }, delay);
+    ACTIVE_INTERVALS.add(id);
+    return id;
+  }
+
+  function safeSetTimeout(callback, delay) {
+    const id = setTimeout(() => {
+      ACTIVE_TIMEOUTS.delete(id);
+      callback();
+    }, delay);
+    ACTIVE_TIMEOUTS.add(id);
+    return id;
+  }
+
+  function isExtensionContextValid() {
+    try {
+      return Boolean(globalThis.chrome?.runtime?.id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function showExtensionInvalidatedBanner() {
+    if (!isExtensionContextValid()) {
+      let banner = document.getElementById("voicel-ext-context-invalid-banner");
+      if (!banner) {
+        banner = document.createElement("div");
+        banner.id = "voicel-ext-context-invalid-banner";
+        banner.style.cssText =
+          "position:fixed;z-index:2147483647;left:50%;bottom:24px;transform:translateX(-50%);background:#1A1111;color:#FFF7F7;border:1px solid #EF4444;border-radius:12px;padding:12px 14px;font-family:Inter,system-ui,sans-serif;font-size:13px;box-shadow:0 18px 40px rgba(0,0,0,.45);display:flex;align-items:center;gap:12px;";
+        banner.innerHTML =
+          '<span>Extension updated — press F5 to reconnect tab</span><button id="voicel-ext-refresh-page" style="border:0;border-radius:8px;padding:7px 10px;background:#EF4444;color:white;font-weight:800;cursor:pointer;">Refresh Page</button>';
+        document.documentElement.appendChild(banner);
+        banner
+          .querySelector("#voicel-ext-refresh-page")
+          ?.addEventListener("click", () => window.location.reload());
+      }
+    }
+  }
+
+  async function safeSendMessage(message) {
+    if (!isExtensionContextValid()) {
+      showExtensionInvalidatedBanner();
+      return {
+        ok: false,
+        invalidated: true,
+        error: "Extension updated — press F5 to reconnect tab",
+      };
+    }
+    try {
+      return await chrome.runtime.sendMessage(message);
+    } catch (_) {
+      showExtensionInvalidatedBanner();
+      return {
+        ok: false,
+        invalidated: true,
+        error: "Extension updated — press F5 to reconnect tab",
+      };
+    }
+  }
+
+  function safeStorageOnChanged(listener) {
+    if (!isExtensionContextValid()) return;
+    try {
+      chrome.storage.onChanged.addListener(listener);
+    } catch (_) {
+      showExtensionInvalidatedBanner();
+    }
+  }
 
   // Capture initial URL at millisecond 0 BEFORE Google Maps rewrites query params or hash
   const INITIAL_BOOT_HREF = window.location.href;
@@ -17,6 +96,8 @@
     HOST === "voicel.xyz" ||
     HOST.endsWith(".voicel.xyz") ||
     (HOST === "localhost" && window.location.port === "3000");
+  let voicelBridgeMessageListener = null;
+  let storageChangedListener = null;
 
   // ============================================================================
   // 1. SILENT VOICEL APP BRIDGE + AI CHLOE MULTI-QUERY LISTENER (voicel.xyz & localhost:3000)
@@ -32,13 +113,11 @@
           ) {
             const rawToken = window.localStorage.getItem(key);
             if (rawToken) {
-              chrome.runtime
-                .sendMessage({
+              safeSendMessage({
                   type: "VOICEL_SYNC_AUTH_TOKEN",
                   rawToken,
                   originUrl: window.location.origin,
-                })
-                .catch(() => {});
+                }).catch(() => {});
               return;
             }
           }
@@ -62,8 +141,7 @@
         "*"
       );
 
-      chrome.runtime
-        .sendMessage({
+      safeSendMessage({
           type: "VOICEL_START_CHLOE_MISSION",
           payload: {
             missionId: msg.missionId,
@@ -85,11 +163,10 @@
               msg.verifyLimit ?? msg.verifyPhoneCap ?? 50
             ),
           },
-        })
-        .catch(() => {});
+        }).catch(() => {});
     });
 
-    chrome.runtime.onMessage.addListener((msg) => {
+    voicelBridgeMessageListener = (msg) => {
       if (!msg || typeof msg.type !== "string") return;
 
       // Forward live Chloe multi-query progress & completion straight to Voicel React app
@@ -222,9 +299,10 @@
         document.body.appendChild(banner);
         const btn = banner.querySelector("#voicel-ext-reload-btn");
         if (btn) btn.addEventListener("click", () => window.location.reload());
-        setTimeout(() => banner.remove(), 8000);
+        safeSetTimeout(() => banner.remove(), 8000);
       }
-    });
+    };
+    chrome.runtime.onMessage.addListener(voicelBridgeMessageListener);
 
     return; // Do not mount floating scraper panel inside Voicel itself
   }
@@ -437,6 +515,41 @@
     }
   }
 
+  function extractGoogleMapsBusinessWebsite(scope) {
+    if (!scope) return "";
+
+    const preferredSelectors = [
+      'a[data-value="Website"]',
+      'a[aria-label*="Website" i]',
+      'a[data-item-id="authority"]',
+    ];
+
+    for (const selector of preferredSelectors) {
+      const anchor = scope.querySelector(selector);
+      if (!anchor) continue;
+      const raw = anchor.href || anchor.getAttribute("href") || "";
+      const clean = unwrapUrl(raw);
+      if (clean && /^https?:\/\//i.test(clean) && !isInternalGoogleUrl(clean)) {
+        return clean;
+      }
+    }
+
+    for (const anchor of scope.querySelectorAll("a[href]")) {
+      const raw = anchor.href || anchor.getAttribute("href") || "";
+      const clean = unwrapUrl(raw);
+      if (
+        clean &&
+        /^https?:\/\//i.test(clean) &&
+        !isInternalGoogleUrl(clean) &&
+        !/^(tel|mailto):/i.test(clean)
+      ) {
+        return clean;
+      }
+    }
+
+    return "";
+  }
+
   function isInternalGoogleUrl(urlStr) {
     if (!urlStr) return true;
     try {
@@ -597,7 +710,7 @@
   // ============================================================================
   function scheduleRender() {
     if (scheduledRender) return;
-    scheduledRender = setTimeout(() => {
+    scheduledRender = safeSetTimeout(() => {
       scheduledRender = null;
       renderUI();
     }, 250);
@@ -606,16 +719,14 @@
   let persistTimer = null;
   function persistQueueDebounced() {
     if (persistTimer) clearTimeout(persistTimer);
-    persistTimer = setTimeout(() => {
+    persistTimer = safeSetTimeout(() => {
       const leads = Array.from(state.leadsMap.values());
-      chrome.runtime
-        .sendMessage({
+      safeSendMessage({
           type: "VOICEL_UPDATE_QUEUE",
           leads,
           listName: state.listName,
           sourcePlatform: state.platform,
-        })
-        .catch(() => {});
+        }).catch(() => {});
     }, 350);
   }
 
@@ -701,18 +812,16 @@
     if (state.autoImportOnComplete) {
       state.autoImportOnComplete = false;
       if (state.leadsMap.size > 0) {
-        setTimeout(() => {
+        safeSetTimeout(() => {
           pushDirectlyToVoicel();
         }, 450);
       } else if (state.isChloeWorkerTab) {
         state.isChloeWorkerTab = false;
-        chrome.runtime
-          .sendMessage({
+        safeSendMessage({
             type: "VOICEL_CHLOE_STEP_FINISHED",
             importedCount: 0,
             listName: state.listName,
-          })
-          .catch(() => {});
+          }).catch(() => {});
       }
     }
   }
@@ -722,7 +831,7 @@
     scheduleRender();
 
     try {
-      const res = await chrome.runtime.sendMessage({
+      const res = await safeSendMessage({
         type: "VOICEL_ENRICH_WEBSITE",
         url: job.url,
       });
@@ -1174,7 +1283,7 @@
   ];
 
   function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    return new Promise((resolve) => safeSetTimeout(resolve, ms));
   }
 
   // Fallback / single-pass visible DOM clipper on Google Maps
@@ -1215,18 +1324,7 @@
         }
       }
 
-      let rawWebsite = "";
-      const anchors = card.querySelectorAll("a[href]");
-      anchors.forEach((a) => {
-        const href = a.getAttribute("href") || "";
-        if (
-          href.startsWith("http") &&
-          !href.includes("google.com/maps") &&
-          !href.includes("accounts.google.")
-        ) {
-          rawWebsite = href;
-        }
-      });
+      let rawWebsite = extractGoogleMapsBusinessWebsite(card);
       const { website, socials } = classifySocialOrWebsite(rawWebsite);
 
       const rawText = card.innerText || "";
@@ -1310,7 +1408,10 @@
       const phoneBtn = document.querySelector(
         'button[data-item-id^="phone:tel:"]'
       );
-      const webAnchor = document.querySelector('a[data-item-id="authority"]');
+      const webAnchor =
+        document.querySelector('a[data-value="Website"]') ||
+        document.querySelector('a[aria-label*="Website" i]') ||
+        document.querySelector('a[data-item-id="authority"]');
       const catBtn = document.querySelector(
         'button[jsaction*="pane.rating.category"]'
       );
@@ -1332,9 +1433,11 @@
             .replace(/^Address:\s*/i, "")
             .trim()
         : "";
-      const { website: dWeb, socials: dSocials } = classifySocialOrWebsite(
-        webAnchor ? webAnchor.href : ""
-      );
+      const dRawWebsite = webAnchor
+        ? unwrapUrl(webAnchor.href || webAnchor.getAttribute("href") || "")
+        : "";
+      const { website: dWeb, socials: dSocials } =
+        classifySocialOrWebsite(dRawWebsite);
       const dCat = catBtn ? catBtn.textContent.trim() : "";
 
       if (
@@ -2109,7 +2212,7 @@
     if (nearBottom && nextPageLink && nextPageLink.href && state.isRunning) {
       state.statusText = `Saved ${state.leadsMap.size} leads — advancing to next X-Ray page...`;
       scheduleRender();
-      setTimeout(() => {
+      safeSetTimeout(() => {
         if (state.isRunning) window.location.href = nextPageLink.href;
       }, 1400);
       return { added, reachedEnd: false };
@@ -2264,7 +2367,7 @@
           ? 2400 + Math.floor(Math.random() * 800)
           : 1550 + Math.floor(Math.random() * 550);
 
-      loopTimer = setTimeout(step, nextDelay);
+      loopTimer = safeSetTimeout(step, nextDelay);
     };
 
     step();
@@ -2306,7 +2409,7 @@
     state.lastImportResult = null;
     state.errorMessage = "";
     state.statusText = "Queue cleared · Ready for bulk extraction.";
-    chrome.runtime.sendMessage({ type: "VOICEL_CLEAR_QUEUE" }).catch(() => {});
+    safeSendMessage({ type: "VOICEL_CLEAR_QUEUE" }).catch(() => {});
     renderUI();
   }
 
@@ -2345,7 +2448,7 @@
             : `Pushing ${leads.length} leads directly into Voicel...`;
         renderUI();
 
-        const res = await chrome.runtime.sendMessage({
+        const res = await safeSendMessage({
           type: "VOICEL_IMPORT_LEADS",
           workspaceId: state.selectedWorkspaceId,
           listName: finalListName,
@@ -2385,14 +2488,12 @@
             totalInserted + totalEnriched || leads.length;
           state.statusText = `Imported ${importedTotal} leads · advancing Chloe mission...`;
           renderUI();
-          setTimeout(() => {
-            chrome.runtime
-              .sendMessage({
+          safeSetTimeout(() => {
+            safeSendMessage({
                 type: "VOICEL_CHLOE_STEP_FINISHED",
                 importedCount: importedTotal,
                 listName: finalListName,
-              })
-              .catch(() => {});
+              }).catch(() => {});
           }, 600);
         }
       }
@@ -3442,12 +3543,10 @@
     if (themeBtn) {
       themeBtn.addEventListener("click", () => {
         state.theme = state.theme === "dark" ? "light" : "dark";
-        chrome.runtime
-          .sendMessage({
+        safeSendMessage({
             type: "VOICEL_SAVE_SETTINGS",
             voicelTheme: state.theme,
-          })
-          .catch(() => {});
+          }).catch(() => {});
         renderUI();
       });
     }
@@ -3498,12 +3597,10 @@
     if (wsSelect) {
       wsSelect.addEventListener("change", (e) => {
         state.selectedWorkspaceId = e.target.value;
-        chrome.runtime
-          .sendMessage({
+        safeSendMessage({
             type: "VOICEL_SAVE_SETTINGS",
             selectedWorkspaceId: state.selectedWorkspaceId,
-          })
-          .catch(() => {});
+          }).catch(() => {});
       });
     }
 
@@ -3519,12 +3616,10 @@
     if (enrichToggle) {
       enrichToggle.addEventListener("change", (e) => {
         state.enrichWebsites = Boolean(e.target.checked);
-        chrome.runtime
-          .sendMessage({
+        safeSendMessage({
             type: "VOICEL_SAVE_SETTINGS",
             enrichWebsites: state.enrichWebsites,
-          })
-          .catch(() => {});
+          }).catch(() => {});
         if (state.enrichWebsites) {
           for (const [k, item] of state.leadsMap.entries()) {
             if (item.website && !item.enriched) {
@@ -3556,13 +3651,11 @@
             ? "xray_facebook"
             : "xray_instagram";
 
-        chrome.runtime
-          .sendMessage({
+        safeSendMessage({
             type: "VOICEL_OPEN_SEARCH",
             platform: xrayPlatform,
             keyword: kw,
-          })
-          .catch(() => {});
+          }).catch(() => {});
       });
     }
 
@@ -3577,7 +3670,7 @@
   // ============================================================================
   async function bootstrap() {
     try {
-      const saved = await chrome.runtime.sendMessage({
+      const saved = await safeSendMessage({
         type: "VOICEL_GET_STATE",
       });
       if (saved && saved.ok) {
@@ -3630,7 +3723,7 @@
 
     // Check background mission controller by Chrome Tab ID
     try {
-      const chloeCheck = await chrome.runtime.sendMessage({
+      const chloeCheck = await safeSendMessage({
         type: "VOICEL_GET_CHLOE_TAB_MISSION",
       });
       if (
@@ -3668,8 +3761,7 @@
 
     renderUI();
 
-    chrome.runtime
-      .sendMessage({ type: "VOICEL_SYNC_SESSION" })
+    safeSendMessage({ type: "VOICEL_SYNC_SESSION" })
       .then((session) => {
         if (session && session.ok) {
           state.voicelConnected = Boolean(session.voicelConnected);
@@ -3705,14 +3797,14 @@
         if (ctx.query || attempt >= 4) {
           startExtraction();
         } else {
-          setTimeout(() => tryAutoStart(attempt + 1), 800);
+          safeSetTimeout(() => tryAutoStart(attempt + 1), 800);
         }
       };
-      setTimeout(() => tryAutoStart(1), 1500);
+      safeSetTimeout(() => tryAutoStart(1), 1500);
     }
   }
 
-  chrome.storage.onChanged.addListener((changes, area) => {
+  storageChangedListener = (changes, area) => {
     if (area !== "local") return;
     let needsRender = false;
 
@@ -3744,10 +3836,11 @@
     }
 
     if (needsRender) scheduleRender();
-  });
+  };
+  safeStorageOnChanged(storageChangedListener);
 
   let lastHref = window.location.href;
-  setInterval(() => {
+  const hrefWatcherTimer = safeSetInterval(() => {
     if (window.location.href !== lastHref) {
       lastHref = window.location.href;
       state.platform = detectCurrentPlatform();
@@ -3757,6 +3850,39 @@
       }
     }
   }, 1500);
+
+  window.__VOICEL_EXTRACTOR_CLEANUP__ = () => {
+    try {
+      runAbortToken += 1;
+      if (typeof loopTimer === "number") clearTimeout(loopTimer);
+      if (typeof scheduledRender === "number") clearTimeout(scheduledRender);
+      if (typeof persistTimer === "number") clearTimeout(persistTimer);
+      if (typeof hrefWatcherTimer === "number") clearInterval(hrefWatcherTimer);
+      ACTIVE_INTERVALS.forEach((id) => clearInterval(id));
+      ACTIVE_TIMEOUTS.forEach((id) => clearTimeout(id));
+      ACTIVE_INTERVALS.clear();
+      ACTIVE_TIMEOUTS.clear();
+      enrichPendingQueue.length = 0;
+      queuedOrEnrichedUrls.clear();
+      if (voicelBridgeMessageListener) {
+        try {
+          chrome.runtime.onMessage.removeListener(voicelBridgeMessageListener);
+        } catch (_) {}
+      }
+      if (storageChangedListener) {
+        try {
+          chrome.storage.onChanged.removeListener(storageChangedListener);
+        } catch (_) {}
+      }
+      document
+        .getElementById("voicel-extractor-shadow-host")
+        ?.remove();
+      document
+        .getElementById("voicel-ext-context-invalid-banner")
+        ?.remove();
+      delete window.__VOICEL_EXTRACTOR_CLEANUP__;
+    } catch (_) {}
+  };
 
   bootstrap();
 })();

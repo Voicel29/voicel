@@ -110,13 +110,41 @@ const SOCIAL_SKIP_SEGMENTS = [
   "/wordpress",
 ];
 
-chrome.runtime.onInstalled.addListener(async () => {
-  const existing = await chrome.storage.local.get(null);
-  const merged = { ...DEFAULT_SETTINGS, ...existing };
-  await chrome.storage.local.set(merged);
-  updateBadgeCount(
-    Array.isArray(merged.voicelLeadQueue) ? merged.voicelLeadQueue.length : 0
-  );
+chrome.runtime.onInstalled.addListener(async (details) => {
+  try {
+    const existing = await chrome.storage.local.get(null);
+    const merged = { ...DEFAULT_SETTINGS, ...existing };
+    await chrome.storage.local.set(merged);
+    updateBadgeCount(
+      Array.isArray(merged.voicelLeadQueue) ? merged.voicelLeadQueue.length : 0
+    );
+
+    if (details.reason === "install" || details.reason === "update") {
+      const tabs = await chrome.tabs.query({
+        url: [
+          "https://www.google.com/maps*",
+          "https://maps.google.com/*",
+          "https://voicel.xyz/*",
+          "https://www.voicel.xyz/*",
+          "http://localhost:3000/*",
+        ],
+      });
+
+      for (const tab of tabs) {
+        if (!tab.id) continue;
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            files: ["content.js"],
+          });
+        } catch (_) {
+          // Permission, navigation, or tab shutdown races are harmless.
+        }
+      }
+    }
+  } catch (_) {
+    // Installed/update setup must never prevent the service worker from starting.
+  }
 });
 
 // Cleanly cancel Chloe mission if user manually closes the worker tab mid-run
@@ -378,9 +406,12 @@ function unwrapRedirectUrl(rawUrl) {
   if (!trimmed) return "";
 
   try {
-    if (trimmed.startsWith("/url?")) {
+    if (trimmed.startsWith("/url?") || trimmed.startsWith("url?")) {
       const rel = new URL(trimmed, "https://www.google.com");
-      const q = rel.searchParams.get("q") || rel.searchParams.get("url");
+      const q =
+        rel.searchParams.get("q") ||
+        rel.searchParams.get("url") ||
+        rel.searchParams.get("u");
       if (q) return decodeURIComponent(q).trim();
     }
 
@@ -401,8 +432,11 @@ function unwrapRedirectUrl(rawUrl) {
       if (target) return decodeURIComponent(target).trim();
     }
 
-    if (host.includes("google.") && u.pathname === "/url") {
-      const target = u.searchParams.get("q") || u.searchParams.get("url");
+    if ((host.includes("google.") && u.pathname === "/url") || u.searchParams.has("url")) {
+      const target =
+        u.searchParams.get("q") ||
+        u.searchParams.get("url") ||
+        u.searchParams.get("u");
       if (target) return decodeURIComponent(target).trim();
     }
 
@@ -1573,8 +1607,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case "VOICEL_ENRICH_WEBSITE": {
-          const enriched = await enrichWebsiteUrl(message.url || "");
+          const enriched = await enrichWebsiteUrl(message.url || message.website || "");
           sendResponse(enriched);
+          break;
+        }
+
+        case "VOICEL_ENRICH_BATCH": {
+          const urls = Array.isArray(message.urls)
+            ? message.urls.filter((url) => typeof url === "string")
+            : [];
+          const results = await Promise.all(
+            urls.slice(0, 8).map((url) => enrichWebsiteUrl(url))
+          );
+          sendResponse({ ok: true, results });
           break;
         }
 

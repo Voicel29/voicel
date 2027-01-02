@@ -138,6 +138,89 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function parseSocialText(
+  raw: unknown,
+  rawText = ""
+): Record<string, string> {
+  const result: Record<string, string> = {
+    instagram: "",
+    facebook: "",
+    tiktok: "",
+    whatsapp: "",
+    linkedin: "",
+    x: "",
+    youtube: "",
+  };
+
+  if (raw && typeof raw === "object") {
+    const socials = raw as Record<string, unknown>;
+    for (const key of Object.keys(result)) {
+      if (typeof socials[key] === "string") result[key] = socials[key] as string;
+    }
+  }
+
+  const text =
+    typeof raw === "string"
+      ? raw
+      : rawText ||
+        (raw && typeof raw === "object"
+          ? String((raw as Record<string, unknown>).raw_socials_text || "")
+          : "");
+
+  let pieces: string[] = [];
+  if (text.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      pieces = Object.values(parsed)
+        .map(String)
+        .flatMap((value) => value.split(/[\s,;|]+/));
+    } catch {
+      pieces = text.split(/[\s,;|]+/);
+    }
+  } else {
+    pieces = text.split(/[\s,;|]+/);
+  }
+
+  for (const piece of pieces) {
+    const token = piece.trim().replace(/^["']+|["',;]+$/g, "");
+    if (!token) continue;
+    const lower = token.toLowerCase();
+    if (lower.includes("instagram.com") && !result.instagram) {
+      result.instagram = token;
+    } else if (
+      (lower.includes("facebook.com") ||
+        lower.includes("fb.com") ||
+        lower.includes("m.me/")) &&
+      !result.facebook
+    ) {
+      result.facebook = token;
+    } else if (lower.includes("tiktok.com") && !result.tiktok) {
+      result.tiktok = token;
+    } else if (
+      (lower.includes("wa.me/") ||
+        lower.includes("whatsapp.com") ||
+        lower.startsWith("whatsapp:")) &&
+      !result.whatsapp
+    ) {
+      result.whatsapp = token;
+    } else if (lower.includes("linkedin.com") && !result.linkedin) {
+      result.linkedin = token;
+    } else if (
+      (lower.includes("twitter.com") || lower.includes("x.com/")) &&
+      !result.x
+    ) {
+      result.x = token;
+    } else if (
+      (lower.includes("youtube.com") || lower.includes("youtu.be")) &&
+      !result.youtube
+    ) {
+      result.youtube = token;
+    }
+  }
+
+  return result;
+}
+
 function buildDbPatchFromInput(u: Record<string, unknown>): Record<string, unknown> {
   const patch: Record<string, unknown> = {};
 
@@ -176,6 +259,14 @@ function buildDbPatchFromInput(u: Record<string, unknown>): Record<string, unkno
   }
   if (typeof u.dials === "number") patch.dials = u.dials;
   if (typeof u.notes === "string") patch.notes = u.notes;
+  if (typeof u.rawSocialsText === "string") {
+    patch.raw_socials_text = u.rawSocialsText;
+  }
+  if (u.socials && typeof u.socials === "object") {
+    patch.socials = u.socials;
+  } else if (typeof u.socials === "string") {
+    patch.socials = parseSocialText(u.socials);
+  }
   if (Array.isArray(u.tags)) patch.tags = u.tags;
   if (Array.isArray(u.touchpoints)) patch.touchpoints = u.touchpoints;
   if (u.socials && typeof u.socials === "object") {
@@ -198,7 +289,10 @@ function mapDbRowToUiProspect(
   notes: Array<Record<string, unknown>> = [],
   files: Array<Record<string, unknown>> = []
 ) {
-  const socials = (row.socials as Record<string, string> | null) || {};
+  const socials = parseSocialText(
+    row.socials,
+    row.raw_socials_text ? String(row.raw_socials_text) : ""
+  );
   const rawHours = row.opening_hours;
   const openingHours =
     Array.isArray(rawHours) && rawHours.length > 0
@@ -575,8 +669,10 @@ export async function POST(req: NextRequest) {
     const lineType = ALLOWED_LINE_TYPES.has(lineTypeRaw)
       ? lineTypeRaw
       : "unverified";
-    const socialsObj =
-      (item.socials as Record<string, string> | undefined) || {};
+    const socialsObj = parseSocialText(
+      item.socials,
+      item.rawSocialsText ? String(item.rawSocialsText) : ""
+    );
     const rawClientRef = item.clientRefId || item.client_ref_id || item.id;
     const clientRefId =
       rawClientRef && !isUuid(String(rawClientRef))

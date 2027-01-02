@@ -360,6 +360,34 @@ function parseSocials(rawLead: IncomingLead): Required<IncomingSocials> {
   return socials;
 }
 
+function serializeSocials(socials: Required<IncomingSocials>): string {
+  return Object.values(socials)
+    .map((url) => String(url || "").trim())
+    .filter(Boolean)
+    .join(", ");
+}
+
+function parseStoredSocials(raw: unknown): Required<IncomingSocials> {
+  const result: Required<IncomingSocials> = {
+    instagram: "",
+    facebook: "",
+    tiktok: "",
+    whatsapp: "",
+    x: "",
+    linkedin: "",
+    youtube: "",
+  };
+  if (raw && typeof raw === "object") {
+    const socials = raw as Record<string, unknown>;
+    for (const key of Object.keys(result) as Array<keyof IncomingSocials>) {
+      if (typeof socials[key] === "string") result[key] = socials[key] as string;
+    }
+  } else if (typeof raw === "string" && raw.trim()) {
+    return parseSocials({ socialsRaw: raw });
+  }
+  return result;
+}
+
 function buildChannelLists(
   masterList: string,
   lead: {
@@ -629,6 +657,35 @@ async function adaptiveInsertRows(
       continue;
     }
 
+    if (rows.length > 1) {
+      const middle = Math.ceil(rows.length / 2);
+      const left = await adaptiveInsertRows(
+        client,
+        tableName,
+        rows.slice(0, middle),
+        knownColumns
+      );
+      const right = await adaptiveInsertRows(
+        client,
+        tableName,
+        rows.slice(middle),
+        knownColumns
+      );
+      if (!left.error && !right.error) {
+        return { inserted: left.inserted + right.inserted, error: null };
+      }
+      if (left.error && right.error) {
+        return {
+          inserted: left.inserted + right.inserted,
+          error: `${left.error}; ${right.error}`,
+        };
+      }
+      return {
+        inserted: left.inserted + right.inserted,
+        error: left.error || right.error,
+      };
+    }
+
     return { inserted: 0, error: msg };
   }
 
@@ -640,6 +697,7 @@ function toFrontendProspect(lead: PreparedLead) {
   for (const [k, v] of Object.entries(lead.socials)) {
     if (v) cleanSocials[k] = v;
   }
+  const serializedSocials = serializeSocials(lead.socials);
 
   const tags = lead.website ? ["Extension"] : ["Extension", "No Website"];
 
@@ -672,6 +730,7 @@ function toFrontendProspect(lead: PreparedLead) {
     smsEligible: lead.smsEligible,
     carrier: lead.carrier,
     socials: cleanSocials,
+    rawSocialsText: serializeSocials(lead.socials) || undefined,
     noteHistory: [],
     touchpoints: [
       {
@@ -699,7 +758,9 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = (await req.json()) as ImportRequestBody;
-    const rawLeads = Array.isArray(body.leads) ? body.leads : [];
+    const rawLeads = Array.isArray(body.leads)
+      ? body.leads.slice(0, 2_000)
+      : [];
 
     if (rawLeads.length === 0) {
       return NextResponse.json(
@@ -1035,6 +1096,8 @@ export async function POST(req: NextRequest) {
       "email",
       "website",
       "socials",
+      "raw_socials_text",
+      "extra",
       "list_name",
       "notes",
       "channel_lists",
@@ -1076,17 +1139,12 @@ export async function POST(req: NextRequest) {
       const domain = normalizeDomain(String(row.website ?? ""));
       if (domain) existingByDomain.set(domain, row);
 
-      if (row.socials && typeof row.socials === "object") {
-        const rs = row.socials as Record<string, string>;
-        const sk = socialDedupKey({
-          instagram: rs.instagram || "",
-          facebook: rs.facebook || "",
-          tiktok: rs.tiktok || "",
-          whatsapp: rs.whatsapp || "",
-          x: rs.x || "",
-          linkedin: rs.linkedin || "",
-          youtube: rs.youtube || "",
-        });
+      if (row.socials !== undefined) {
+        const rs = parseStoredSocials(row.socials);
+        if (!Object.values(rs).some(Boolean) && row.raw_socials_text) {
+          Object.assign(rs, parseStoredSocials(row.raw_socials_text));
+        }
+        const sk = socialDedupKey(rs);
         if (sk) existingBySocial.set(sk, row);
       }
     }
@@ -1113,18 +1171,35 @@ export async function POST(req: NextRequest) {
           if (!match.website && lead.website) patch.website = lead.website;
           if (!match.phone && lead.phone) patch.phone = lead.phone;
 
-          const oldSocials =
-            match.socials && typeof match.socials === "object"
-              ? { ...(match.socials as Record<string, string>) }
-              : {};
+          const oldSocials = parseStoredSocials(match.socials);
+          if (!Object.values(oldSocials).some(Boolean) && match.raw_socials_text) {
+            Object.assign(oldSocials, parseStoredSocials(match.raw_socials_text));
+          }
           let socialsAdded = false;
           for (const [k, v] of Object.entries(lead.socials)) {
-            if (v && !oldSocials[k]) {
-              oldSocials[k] = v;
+            const socialKey = k as keyof IncomingSocials;
+            if (v && !oldSocials[socialKey]) {
+              oldSocials[socialKey] = v;
               socialsAdded = true;
             }
           }
-          if (socialsAdded) patch.socials = oldSocials;
+          if (socialsAdded) {
+            const serializedSocials = serializeSocials(oldSocials);
+            patch.socials = oldSocials;
+            patch.raw_socials_text = serializedSocials;
+            if (match.extra && typeof match.extra === "object") {
+              patch.extra = {
+                ...(match.extra as Record<string, unknown>),
+                socials: oldSocials,
+                raw_socials_text: serializedSocials,
+              };
+            } else {
+              patch.extra = {
+                socials: oldSocials,
+                raw_socials_text: serializedSocials,
+              };
+            }
+          }
 
           const oldLists = Array.isArray(match.channel_lists)
             ? (match.channel_lists as string[])
@@ -1142,11 +1217,11 @@ export async function POST(req: NextRequest) {
           }
 
           if (Object.keys(safePatch).length > 0) {
-            await dbClient
+            const updateRes = await dbClient
               .from(targetTable)
               .update(safePatch)
               .eq("id", String(match.id));
-            enrichedCount++;
+            if (!updateRes.error) enrichedCount++;
             continue;
           }
         }
@@ -1158,6 +1233,7 @@ export async function POST(req: NextRequest) {
       for (const [k, v] of Object.entries(lead.socials)) {
         if (v) cleanSocials[k] = v;
       }
+      const serializedSocials = serializeSocials(lead.socials);
 
       const tags = lead.website ? ["Extension"] : ["Extension", "No Website"];
 
@@ -1188,6 +1264,10 @@ export async function POST(req: NextRequest) {
         carrier: lead.carrier,
         phone_carrier: lead.carrier,
         socials: cleanSocials,
+        raw_socials_text: serializedSocials || null,
+        extra: serializedSocials
+          ? { socials: cleanSocials, raw_socials_text: serializedSocials }
+          : {},
         lead_score: lead.leadScore,
         notes: lead.noteSummary,
         tags,
@@ -1216,7 +1296,8 @@ export async function POST(req: NextRequest) {
     }
 
     let totalInserted = 0;
-    for (let i = 0; i < rowsToInsert.length; i += 250) {
+    const insertErrors: string[] = [];
+    for (let i = 0; i < rowsToInsert.length; i += 100) {
       const chunk = rowsToInsert.slice(i, i + 100);
       const { inserted, error } = await adaptiveInsertRows(
         dbClient,
@@ -1224,13 +1305,20 @@ export async function POST(req: NextRequest) {
         chunk,
         knownColumns
       );
-      if (error) {
-        return NextResponse.json(
-          { ok: false, error: `Database import failed: ${error}` },
-          { status: 500, headers }
-        );
-      }
       totalInserted += inserted;
+      if (error) {
+        insertErrors.push(error);
+      }
+    }
+
+    if (rowsToInsert.length > 0 && totalInserted === 0 && insertErrors.length > 0) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `Database import failed: ${insertErrors.slice(0, 3).join("; ")}`,
+        },
+        { status: 500, headers }
+      );
     }
 
     // Fire Instant Telegram Notification for Scraped / Imported Lead Batch

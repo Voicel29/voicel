@@ -1646,7 +1646,19 @@ export function extractSocialsFromRawCell(
   };
 
   if (rawSocialsCell) {
-    const pieces = rawSocialsCell.split(/[\s,;|]+/).filter(Boolean);
+    let pieces: string[] = [];
+    if (rawSocialsCell.trim().startsWith("{")) {
+      try {
+        const parsed = JSON.parse(rawSocialsCell) as Record<string, unknown>;
+        pieces = Object.values(parsed)
+          .map(String)
+          .flatMap((value) => value.split(/[\s,;|]+/));
+      } catch {
+        pieces = rawSocialsCell.split(/[\s,;|]+/);
+      }
+    } else {
+      pieces = rawSocialsCell.split(/[\s,;|]+/);
+    }
     for (const p of pieces) {
       assignToken(p);
     }
@@ -2083,7 +2095,7 @@ function saveScopedWorkspaceSnapshot(
   if (typeof window === "undefined") return;
   const cappedSnapshot: PersistedWorkspaceState = {
     ...snapshot,
-    allProspects: snapshot.allProspects.slice(0, 750),
+    allProspects: snapshot.allProspects.slice(0, 10_000),
   };
   try {
     window.localStorage.setItem(storageKey, JSON.stringify(cappedSnapshot));
@@ -2094,7 +2106,7 @@ function saveScopedWorkspaceSnapshot(
         error.name === "NS_ERROR_DOM_QUOTA_REACHED");
     if (!isQuotaError || !isCloudSynced) return;
 
-    const recentProspects = [...cappedSnapshot.allProspects].slice(0, 500);
+    const recentProspects = [...cappedSnapshot.allProspects].slice(0, 10_000);
     try {
       window.localStorage.setItem(
         storageKey,

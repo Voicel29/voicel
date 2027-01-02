@@ -46,7 +46,8 @@
         "https://web.facebook.com/*",
         "https://voicel.xyz/*",
         "https://www.voicel.xyz/*",
-        "https://*.voicel.xyz/*"
+        "https://*.voicel.xyz/*",
+        "http://localhost:3000/*"
       ],
       "js": [
         "content.js"
