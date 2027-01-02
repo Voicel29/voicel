@@ -1,7 +1,7 @@
 // Voicel Lead Extractor — Multi-Platform Content Engine & Shadow-DOM UI
 // Features:
 // - Google Maps 2-Phase Zero-Scroll Bulk Engine (150 / 300 / 500+ target pills, multi-zone /search?tbm=map harvester)
-// - 12-Worker Parallel Website Enricher Pool (Emails + fallback Phones + IG, FB, TT, LI, X, YT, WA)
+// - 24-Worker Turbo Sliding Website Enricher Pool + Domain Fan-Out Dedupe (Emails + fallback Phones + IG, FB, TT, LI, X, YT, WA)
 // - Instagram, TikTok, Facebook Pages/Places & Google Turbo X-Ray Bulk Extractors
 // - Silent Voicel Session Sync, Live Workspace Bridge & Hands-Free AI Chloe Multi-Query Mission Runner (voicel.xyz + localhost:3000)
 
@@ -114,10 +114,10 @@
             const rawToken = window.localStorage.getItem(key);
             if (rawToken) {
               safeSendMessage({
-                  type: "VOICEL_SYNC_AUTH_TOKEN",
-                  rawToken,
-                  originUrl: window.location.origin,
-                }).catch(() => {});
+                type: "VOICEL_SYNC_AUTH_TOKEN",
+                rawToken,
+                originUrl: window.location.origin,
+              }).catch(() => {});
               return;
             }
           }
@@ -142,28 +142,25 @@
       );
 
       safeSendMessage({
-          type: "VOICEL_START_CHLOE_MISSION",
-          payload: {
-            missionId: msg.missionId,
-            workspaceId: msg.workspaceId || msg.targetWorkspaceId || "house",
-            queries: Array.isArray(msg.queries) ? msg.queries : [],
-            city: msg.city || "",
-            targetMax:
-              Number(msg.targetMax || msg.maxLeadsPerQuery) || 200,
-            listName: msg.listName || "",
-            autoDedupe:
-              msg.autoDedupe !== undefined
-                ? msg.autoDedupe !== false
-                : msg.runDedupeAfter !== false,
-            autoVerify:
-              msg.autoVerify !== undefined
-                ? msg.autoVerify !== false
-                : Number(msg.verifyLimit ?? msg.verifyPhoneCap ?? 50) > 0,
-            verifyLimit: Number(
-              msg.verifyLimit ?? msg.verifyPhoneCap ?? 50
-            ),
-          },
-        }).catch(() => {});
+        type: "VOICEL_START_CHLOE_MISSION",
+        payload: {
+          missionId: msg.missionId,
+          workspaceId: msg.workspaceId || msg.targetWorkspaceId || "house",
+          queries: Array.isArray(msg.queries) ? msg.queries : [],
+          city: msg.city || "",
+          targetMax: Number(msg.targetMax || msg.maxLeadsPerQuery) || 200,
+          listName: msg.listName || "",
+          autoDedupe:
+            msg.autoDedupe !== undefined
+              ? msg.autoDedupe !== false
+              : msg.runDedupeAfter !== false,
+          autoVerify:
+            msg.autoVerify !== undefined
+              ? msg.autoVerify !== false
+              : Number(msg.verifyLimit ?? msg.verifyPhoneCap ?? 50) > 0,
+          verifyLimit: Number(msg.verifyLimit ?? msg.verifyPhoneCap ?? 50),
+        },
+      }).catch(() => {});
     });
 
     voicelBridgeMessageListener = (msg) => {
@@ -264,12 +261,23 @@
         }
       }
 
+      const summaryInserted = Number(
+        (payload.summary && payload.summary.inserted) ??
+          payload.insertedCount ??
+          payload.inserted ??
+          0
+      );
+      const summaryEnriched = Number(
+        (payload.summary && payload.summary.enriched) ??
+          payload.enrichedCount ??
+          payload.updatedCount ??
+          0
+      );
       const count =
-        (payload.summary &&
-          (payload.summary.inserted || 0) + (payload.summary.enriched || 0)) ||
+        summaryInserted + summaryEnriched ||
         (Array.isArray(payload.prospects) ? payload.prospects.length : 0);
 
-      // ALWAYS notify Voicel tab (Cloud Synced AND Local Bridge) when leads land!
+      // Notify Voicel tab (Cloud Synced AND Local Bridge) when leads land
       window.postMessage(
         {
           source: "voicel-extension-leads-imported",
@@ -282,7 +290,9 @@
       );
 
       if (count > 0) {
-        const existingBanner = document.getElementById("voicel-ext-import-toast");
+        const existingBanner = document.getElementById(
+          "voicel-ext-import-toast"
+        );
         if (existingBanner) existingBanner.remove();
 
         const banner = document.createElement("div");
@@ -292,8 +302,8 @@
         banner.innerHTML = `
           <span style="width:9px;height:9px;border-radius:999px;background:#2DD4BF;box-shadow:0 0 10px #2DD4BF;display:inline-block;"></span>
           <span><strong>${count} leads</strong> pushed into <strong>${
-            payload.listName || "Voicel"
-          }</strong></span>
+          payload.listName || "Voicel"
+        }</strong></span>
           <button id="voicel-ext-reload-btn" style="background:#2DD4BF;color:#042F2E;border:none;border-radius:8px;padding:5px 10px;font-weight:700;font-size:12px;cursor:pointer;">Refresh View</button>
         `;
         document.body.appendChild(banner);
@@ -352,9 +362,9 @@
   }
 
   // ============================================================================
-  // 3. STATE & CONCURRENCY POOL
+  // 3. STATE & 24-WORKER TURBO SLIDING CONCURRENCY POOL
   // ============================================================================
-  const MAX_ENRICH_WORKERS = 12;
+  const MAX_ENRICH_WORKERS = 24;
 
   const state = {
     platform: initialPlatform,
@@ -384,7 +394,7 @@
     phoneIndex: new Map(), // last-10 digits -> dedupKey
     statusText:
       initialPlatform === "google_maps"
-        ? "Zero-Scroll 2-Phase Bulk Engine ready."
+        ? "Zero-Scroll 2-Phase Turbo Engine ready."
         : "Ready to extract leads directly into Voicel.",
     isImporting: false,
     lastImportResult: null,
@@ -396,9 +406,10 @@
   let idleRounds = 0;
   let scheduledRender = null;
 
-  // 8-worker parallel website enrichment queue
-  const enrichPendingQueue = []; // Array<{ key: string, url: string }>
-  const queuedOrEnrichedUrls = new Set();
+  // 24-worker sliding website enrichment queue with domain-level fan-out deduplication
+  const enrichPendingQueue = []; // Array<{ domainKey: string, url: string }>
+  const domainSubscribers = new Map(); // domainKey -> Set<leadKey>
+  const finishedDomainResults = new Map(); // domainKey -> enrichment response
   const deepCheckedHandles = new Set();
 
   // ============================================================================
@@ -483,7 +494,10 @@
 
   function unwrapUrl(rawUrl) {
     if (!rawUrl || typeof rawUrl !== "string") return "";
-    const trimmed = rawUrl.trim();
+    const trimmed = rawUrl
+      .trim()
+      .replace(/&amp;/gi, "&")
+      .replace(/&#38;/g, "&");
     if (!trimmed) return "";
 
     try {
@@ -499,15 +513,23 @@
         h.includes("lm.facebook.com")
       ) {
         const target = u.searchParams.get("u");
-        if (target) return safeDecodeURIComponent(target).trim();
+        if (target) return unwrapUrl(safeDecodeURIComponent(target).trim());
       }
-      if (h.includes("google.") && u.pathname === "/url") {
-        const target = u.searchParams.get("q") || u.searchParams.get("url");
-        if (target) return safeDecodeURIComponent(target).trim();
+      if (
+        h.includes("google.") &&
+        (u.pathname === "/url" ||
+          u.pathname.startsWith("/url/") ||
+          u.pathname === "/aclk")
+      ) {
+        const target =
+          u.searchParams.get("q") ||
+          u.searchParams.get("url") ||
+          u.searchParams.get("adurl");
+        if (target) return unwrapUrl(safeDecodeURIComponent(target).trim());
       }
       if (h.includes("tiktok.com") && u.pathname.includes("/link/")) {
         const target = u.searchParams.get("target");
-        if (target) return safeDecodeURIComponent(target).trim();
+        if (target) return unwrapUrl(safeDecodeURIComponent(target).trim());
       }
       return u.toString();
     } catch {
@@ -706,28 +728,35 @@
   }
 
   // ============================================================================
-  // 5. LEAD QUEUE MANAGEMENT + 8-WORKER PARALLEL WEBSITE ENRICHER
+  // 5. LEAD QUEUE MANAGEMENT + 24-WORKER TURBO SLIDING ENRICHER
   // ============================================================================
   function scheduleRender() {
     if (scheduledRender) return;
     scheduledRender = safeSetTimeout(() => {
       scheduledRender = null;
       renderUI();
-    }, 250);
+    }, 150);
   }
 
   let persistTimer = null;
-  function persistQueueDebounced() {
+  function persistQueueDebounced(immediate = false) {
     if (persistTimer) clearTimeout(persistTimer);
+    // Use lighter storage write frequency while active workers are streaming so IPC stays unblocked
+    const delayMs = immediate
+      ? 60
+      : state.isRunning || state.activeWorkers > 0
+      ? 900
+      : 300;
     persistTimer = safeSetTimeout(() => {
+      persistTimer = null;
       const leads = Array.from(state.leadsMap.values());
       safeSendMessage({
-          type: "VOICEL_UPDATE_QUEUE",
-          leads,
-          listName: state.listName,
-          sourcePlatform: state.platform,
-        }).catch(() => {});
-    }, 350);
+        type: "VOICEL_UPDATE_QUEUE",
+        leads,
+        listName: state.listName,
+        sourcePlatform: state.platform,
+      }).catch(() => {});
+    }, delayMs);
   }
 
   function makeLeadKey(lead) {
@@ -757,33 +786,86 @@
     const nameKey = String(lead.company || lead.title || lead.name || "")
       .toLowerCase()
       .trim();
-    const addrKey = String(
-      lead.street || lead.address || lead.website || ""
-    )
+    const addrKey = String(lead.street || lead.address || lead.website || "")
       .toLowerCase()
       .trim();
     return `biz:${nameKey}|${addrKey}`;
   }
 
-  function enqueueWebsiteForEnrichment(leadKey, websiteUrl) {
-    if (!state.enrichWebsites || !websiteUrl) return;
-    let domainKey = websiteUrl.trim().toLowerCase();
+  function normalizeDomainKey(websiteUrl) {
     try {
       const u = new URL(websiteUrl);
-      domainKey = /linktr\.ee|beacons\.ai|stan\.store|bio\.site|lnk\.bio|carrd\.co/i.test(
-        u.hostname
-      )
-        ? `${u.origin}${u.pathname}`.toLowerCase()
-        : u.origin.toLowerCase();
+      const host = u.hostname.toLowerCase().replace(/^www\./, "");
+      if (
+        /linktr\.ee|beacons\.ai|stan\.store|bio\.site|lnk\.bio|carrd\.co|taplink\.cc|msha\.ke|solo\.to/i.test(
+          host
+        )
+      ) {
+        return `${host}${u.pathname.toLowerCase().replace(/\/$/, "")}`;
+      }
+      return host;
     } catch {
+      return "";
+    }
+  }
+
+  function applyEnrichmentToLead(leadKey, res, originalUrl) {
+    const item = state.leadsMap.get(leadKey);
+    if (!item) return;
+
+    if (res && res.ok) {
+      if (!item.email) {
+        const bestEmail =
+          (Array.isArray(res.emails) && res.emails[0]) || res.email || "";
+        if (bestEmail) item.email = bestEmail;
+      }
+      if (!item.phone && Array.isArray(res.phones) && res.phones[0]) {
+        const formatted = normalizePhoneDisplay(res.phones[0]);
+        if (formatted) {
+          item.phone = formatted;
+          const d = formatted.replace(/\D/g, "").slice(-10);
+          if (d.length === 10) state.phoneIndex.set(d, leadKey);
+        }
+      }
+      if (res.website && res.website !== originalUrl) {
+        item.website = res.website;
+      }
+      if (res.socials && typeof res.socials === "object") {
+        for (const [k, v] of Object.entries(res.socials)) {
+          if (v && !item.socials[k]) item.socials[k] = v;
+        }
+      }
+    }
+
+    item.enriched = true;
+    state.leadsMap.set(leadKey, item);
+  }
+
+  function enqueueWebsiteForEnrichment(leadKey, websiteUrl) {
+    if (!state.enrichWebsites || !websiteUrl) return;
+    const domainKey = normalizeDomainKey(websiteUrl);
+    if (!domainKey) return;
+
+    // 0ms instant fan-out if this domain already finished during the current session
+    if (finishedDomainResults.has(domainKey)) {
+      applyEnrichmentToLead(
+        leadKey,
+        finishedDomainResults.get(domainKey),
+        websiteUrl
+      );
+      persistQueueDebounced();
+      scheduleRender();
       return;
     }
 
-    const pairKey = `${leadKey}::${domainKey}`;
-    if (queuedOrEnrichedUrls.has(pairKey)) return;
-    queuedOrEnrichedUrls.add(pairKey);
+    // Attach lead to in-flight/queued domain subscriber set so 1 HTTP crawl enriches all franchise locations
+    if (domainSubscribers.has(domainKey)) {
+      domainSubscribers.get(domainKey).add(leadKey);
+      return;
+    }
 
-    enrichPendingQueue.push({ key: leadKey, url: websiteUrl });
+    domainSubscribers.set(domainKey, new Set([leadKey]));
+    enrichPendingQueue.push({ domainKey, url: websiteUrl });
     state.enrichTotalQueued += 1;
     pumpEnrichWorkers();
   }
@@ -807,21 +889,21 @@
     state.harvestProgressPct = 100;
     const m = computeMetrics();
     state.statusText = `Complete · ${m.total} leads (${m.phones} phones, ${m.emails} emails, ${m.socials} w/ socials).`;
-    persistQueueDebounced();
+    persistQueueDebounced(true);
 
     if (state.autoImportOnComplete) {
       state.autoImportOnComplete = false;
       if (state.leadsMap.size > 0) {
         safeSetTimeout(() => {
           pushDirectlyToVoicel();
-        }, 450);
+        }, 350);
       } else if (state.isChloeWorkerTab) {
         state.isChloeWorkerTab = false;
         safeSendMessage({
-            type: "VOICEL_CHLOE_STEP_FINISHED",
-            importedCount: 0,
-            listName: state.listName,
-          }).catch(() => {});
+          type: "VOICEL_CHLOE_STEP_FINISHED",
+          importedCount: 0,
+          listName: state.listName,
+        }).catch(() => {});
       }
     }
   }
@@ -836,36 +918,18 @@
         url: job.url,
       });
 
-      const item = state.leadsMap.get(job.key);
-      if (item && res && res.ok) {
-        if (!item.email && Array.isArray(res.emails) && res.emails[0]) {
-          item.email = res.emails[0];
+      finishedDomainResults.set(job.domainKey, res || { ok: false });
+      const subscribers = domainSubscribers.get(job.domainKey);
+      if (subscribers && subscribers.size > 0) {
+        for (const leadKey of subscribers) {
+          applyEnrichmentToLead(leadKey, res, job.url);
         }
-        if (!item.phone && Array.isArray(res.phones) && res.phones[0]) {
-          const formatted = normalizePhoneDisplay(res.phones[0]);
-          if (formatted) {
-            item.phone = formatted;
-            const d = formatted.replace(/\D/g, "").slice(-10);
-            if (d.length === 10) state.phoneIndex.set(d, job.key);
-          }
-        }
-        if (res.website && res.website !== job.url) {
-          item.website = res.website;
-        }
-        if (res.socials && typeof res.socials === "object") {
-          for (const [k, v] of Object.entries(res.socials)) {
-            if (v && !item.socials[k]) item.socials[k] = v;
-          }
-        }
-        item.enriched = true;
-        state.leadsMap.set(job.key, item);
         persistQueueDebounced();
-      } else if (item) {
-        item.enriched = true;
       }
     } catch {
       // Non-fatal timeout on external business site
     } finally {
+      domainSubscribers.delete(job.domainKey);
       state.activeWorkers = Math.max(0, state.activeWorkers - 1);
       state.enrichCompleted += 1;
 
@@ -873,7 +937,7 @@
         if (enrichPendingQueue.length === 0 && state.activeWorkers === 0) {
           finalizeCompletedRun();
         } else {
-          state.statusText = `Phase 2 · Enriching websites (${state.enrichCompleted}/${state.enrichTotalQueued}) · ${state.activeWorkers}x parallel`;
+          state.statusText = `Phase 2 · Enriching sites (${state.enrichCompleted}/${state.enrichTotalQueued}) · ${state.activeWorkers}x turbo`;
         }
       }
 
@@ -969,7 +1033,11 @@
     const searchBox = document.querySelector(
       "input#searchboxinput, input[name='q']"
     );
-    if (searchBox && typeof searchBox.value === "string" && searchBox.value.trim()) {
+    if (
+      searchBox &&
+      typeof searchBox.value === "string" &&
+      searchBox.value.trim()
+    ) {
       query = searchBox.value.trim();
     }
 
@@ -981,8 +1049,11 @@
     }
 
     if (!query) {
-      query =
-        (url.searchParams.get("q") || url.searchParams.get("query") || "").trim();
+      query = (
+        url.searchParams.get("q") ||
+        url.searchParams.get("query") ||
+        ""
+      ).trim();
     }
 
     if (!query) {
@@ -1032,7 +1103,9 @@
   function buildMapsTbmUrl(query, lat, lng, altitude, offset) {
     const safeLat = Number.isFinite(lat) ? lat : 39.8283;
     const safeLng = Number.isFinite(lng) ? lng : -98.5795;
-    const safeAlt = Number.isFinite(lat) ? Math.round(altitude || 14500) : 1800000;
+    const safeAlt = Number.isFinite(lat)
+      ? Math.round(altitude || 14500)
+      : 1800000;
 
     // Exact 12-token !4m12 viewport protobuf block + top-level count (!7i20) & offset (!8i)
     const pb =
@@ -1040,7 +1113,9 @@
       `!2m3!1f0!2f0!3f0!3m2!1i1280!2i900!4f13.1` +
       `!7i20!8i${offset}!10b1`;
 
-    return `${window.location.origin}/search?tbm=map&authuser=0&hl=en&gl=us&pb=${pb}&q=${encodeURIComponent(
+    return `${
+      window.location.origin
+    }/search?tbm=map&authuser=0&hl=en&gl=us&pb=${pb}&q=${encodeURIComponent(
       query
     )}`;
   }
@@ -1071,7 +1146,11 @@
       if (/^tel:/i.test(s)) {
         return normalizePhoneDisplay(s);
       }
-      if (s.length >= 10 && s.length <= 26 && STRICT_FORMATTED_PHONE_RX.test(s)) {
+      if (
+        s.length >= 10 &&
+        s.length <= 26 &&
+        STRICT_FORMATTED_PHONE_RX.test(s)
+      ) {
         const m = s.match(STRICT_FORMATTED_PHONE_RX);
         if (m) return normalizePhoneDisplay(m[0]);
       }
@@ -1324,7 +1403,7 @@
         }
       }
 
-      let rawWebsite = extractGoogleMapsBusinessWebsite(card);
+      const rawWebsite = extractGoogleMapsBusinessWebsite(card);
       const { website, socials } = classifySocialOrWebsite(rawWebsite);
 
       const rawText = card.innerText || "";
@@ -1425,11 +1504,7 @@
           )
         : "";
       const dAddr = addrBtn
-        ? (
-            addrBtn.getAttribute("aria-label") ||
-            addrBtn.textContent ||
-            ""
-          )
+        ? (addrBtn.getAttribute("aria-label") || addrBtn.textContent || "")
             .replace(/^Address:\s*/i, "")
             .trim()
         : "";
@@ -1465,7 +1540,9 @@
       const feed = document.querySelector('div[role="feed"]');
       if (feed) {
         feed.scrollBy({ top: 780, behavior: "smooth" });
-        if ((feed.innerText || "").includes("You've reached the end of the list")) {
+        if (
+          (feed.innerText || "").includes("You've reached the end of the list")
+        ) {
           reachedEnd = true;
         }
       }
@@ -1520,7 +1597,11 @@
 
       let emptyStreakInZone = 0;
 
-      for (let offset = 0; offset <= 100; offset += state.targetMax >= 300 ? 40 : 20) {
+      for (
+        let offset = 0;
+        offset <= 100;
+        offset += state.targetMax >= 300 ? 40 : 20
+      ) {
         if (!state.isRunning || runAbortToken !== myToken) return;
         if (state.leadsMap.size >= goalTotal) break;
 
@@ -1559,7 +1640,9 @@
             for (const place of page) {
               const key =
                 place.featureId ||
-                `${place.title || ""}|${place.phone || ""}|${place.address || ""}`;
+                `${place.title || ""}|${place.phone || ""}|${
+                  place.address || ""
+                }`;
               if (!seen.has(key)) {
                 seen.add(key);
                 places.push(place);
@@ -1621,7 +1704,7 @@
           emptyStreakInZone = 0;
         }
 
-        await sleep(120 + Math.floor(Math.random() * 81));
+        await sleep(90 + Math.floor(Math.random() * 65));
       }
     }
 
@@ -1640,14 +1723,14 @@
       }
     }
 
-    // Transition seamlessly into Phase 2 (8-Worker Website & Social Crawler)
+    // Transition seamlessly into Phase 2 (24-Worker Turbo Sliding Website Enricher)
     if (
       state.enrichWebsites &&
       (enrichPendingQueue.length > 0 || state.activeWorkers > 0)
     ) {
       state.phase = "enriching";
       state.harvestProgressPct = 95;
-      state.statusText = `Phase 2 · Enriching websites (${state.enrichCompleted}/${state.enrichTotalQueued}) · ${MAX_ENRICH_WORKERS}x pool`;
+      state.statusText = `Phase 2 · Enriching sites (${state.enrichCompleted}/${state.enrichTotalQueued}) · ${MAX_ENRICH_WORKERS}x turbo`;
       pumpEnrichWorkers();
       scheduleRender();
     } else {
@@ -2253,7 +2336,10 @@
       query = url.searchParams.get("q") || "";
       if (!query) {
         const parts = url.pathname.split("/").filter(Boolean);
-        if (parts.length === 1 && !RESERVED_IG_PATHS.has(parts[0].toLowerCase())) {
+        if (
+          parts.length === 1 &&
+          !RESERVED_IG_PATHS.has(parts[0].toLowerCase())
+        ) {
           query = `@${parts[0]}`;
         } else if (parts[0] === "explore" && parts[1] === "tags" && parts[2]) {
           query = `#${parts[2]}`;
@@ -2352,7 +2438,7 @@
           (enrichPendingQueue.length > 0 || state.activeWorkers > 0)
         ) {
           state.phase = "enriching";
-          state.statusText = `Phase 2 · Enriching websites (${state.enrichCompleted}/${state.enrichTotalQueued})...`;
+          state.statusText = `Phase 2 · Enriching sites (${state.enrichCompleted}/${state.enrichTotalQueued}) · ${MAX_ENRICH_WORKERS}x turbo`;
           pumpEnrichWorkers();
           scheduleRender();
         } else {
@@ -2383,9 +2469,10 @@
       loopTimer = null;
     }
     enrichPendingQueue.length = 0;
+    domainSubscribers.clear();
     state.statusText =
       customStatus || `Paused · ${state.leadsMap.size} leads queued for Voicel.`;
-    persistQueueDebounced();
+    persistQueueDebounced(true);
     renderUI();
   }
 
@@ -2400,7 +2487,8 @@
       loopTimer = null;
     }
     enrichPendingQueue.length = 0;
-    queuedOrEnrichedUrls.clear();
+    domainSubscribers.clear();
+    finishedDomainResults.clear();
     state.enrichCompleted = 0;
     state.enrichTotalQueued = 0;
     state.leadsMap.clear();
@@ -2430,7 +2518,7 @@
       const finalListName =
         (state.listName || "").trim() || inferSuggestedListName();
 
-      // Chunk in batches of 250 so 300–500+ imports finish in fewer requests
+      // Chunk in batches of 250 so 300–550+ imports finish cleanly
       const CHUNK_SIZE = 250;
       const chunks = [];
       for (let i = 0; i < leads.length; i += CHUNK_SIZE) {
@@ -2464,8 +2552,18 @@
         }
 
         lastRes = res;
-        totalInserted += (res.summary && res.summary.inserted) || 0;
-        totalEnriched += (res.summary && res.summary.enriched) || 0;
+        totalInserted += Number(
+          (res.summary && res.summary.inserted) ??
+            res.insertedCount ??
+            res.inserted ??
+            0
+        );
+        totalEnriched += Number(
+          (res.summary && res.summary.enriched) ??
+            res.enrichedCount ??
+            res.updatedCount ??
+            0
+        );
       }
 
       if (lastRes) {
@@ -2484,16 +2582,15 @@
 
         if (state.isChloeWorkerTab) {
           state.isChloeWorkerTab = false;
-          const importedTotal =
-            totalInserted + totalEnriched || leads.length;
+          const importedTotal = totalInserted + totalEnriched || leads.length;
           state.statusText = `Imported ${importedTotal} leads · advancing Chloe mission...`;
           renderUI();
           safeSetTimeout(() => {
             safeSendMessage({
-                type: "VOICEL_CHLOE_STEP_FINISHED",
-                importedCount: importedTotal,
-                listName: finalListName,
-              }).catch(() => {});
+              type: "VOICEL_CHLOE_STEP_FINISHED",
+              importedCount: importedTotal,
+              listName: finalListName,
+            }).catch(() => {});
           }, 600);
         }
       }
@@ -3444,7 +3541,7 @@
           </div>
 
           <label class="vc-toggle-row">
-            <span><strong>8x Parallel Website Enricher</strong> (Emails + 7 Socials)</span>
+            <span><strong>24x Turbo Website Enricher</strong> (Emails + 7 Socials)</span>
             <input type="checkbox" class="vc-check" id="vc-enrich-toggle" ${
               state.enrichWebsites ? "checked" : ""
             } />
@@ -3544,9 +3641,9 @@
       themeBtn.addEventListener("click", () => {
         state.theme = state.theme === "dark" ? "light" : "dark";
         safeSendMessage({
-            type: "VOICEL_SAVE_SETTINGS",
-            voicelTheme: state.theme,
-          }).catch(() => {});
+          type: "VOICEL_SAVE_SETTINGS",
+          voicelTheme: state.theme,
+        }).catch(() => {});
         renderUI();
       });
     }
@@ -3565,7 +3662,9 @@
         state.targetMax = val;
         renderUI();
       });
-    });
+    }
+
+    );
 
     const runBtn = rootWrap.querySelector("#vc-run-btn");
     if (runBtn) {
@@ -3598,9 +3697,9 @@
       wsSelect.addEventListener("change", (e) => {
         state.selectedWorkspaceId = e.target.value;
         safeSendMessage({
-            type: "VOICEL_SAVE_SETTINGS",
-            selectedWorkspaceId: state.selectedWorkspaceId,
-          }).catch(() => {});
+          type: "VOICEL_SAVE_SETTINGS",
+          selectedWorkspaceId: state.selectedWorkspaceId,
+        }).catch(() => {});
       });
     }
 
@@ -3617,9 +3716,9 @@
       enrichToggle.addEventListener("change", (e) => {
         state.enrichWebsites = Boolean(e.target.checked);
         safeSendMessage({
-            type: "VOICEL_SAVE_SETTINGS",
-            enrichWebsites: state.enrichWebsites,
-          }).catch(() => {});
+          type: "VOICEL_SAVE_SETTINGS",
+          enrichWebsites: state.enrichWebsites,
+        }).catch(() => {});
         if (state.enrichWebsites) {
           for (const [k, item] of state.leadsMap.entries()) {
             if (item.website && !item.enriched) {
@@ -3652,10 +3751,10 @@
             : "xray_instagram";
 
         safeSendMessage({
-            type: "VOICEL_OPEN_SEARCH",
-            platform: xrayPlatform,
-            keyword: kw,
-          }).catch(() => {});
+          type: "VOICEL_OPEN_SEARCH",
+          platform: xrayPlatform,
+          keyword: kw,
+        }).catch(() => {});
       });
     }
 
@@ -3863,7 +3962,8 @@
       ACTIVE_INTERVALS.clear();
       ACTIVE_TIMEOUTS.clear();
       enrichPendingQueue.length = 0;
-      queuedOrEnrichedUrls.clear();
+      domainSubscribers.clear();
+      finishedDomainResults.clear();
       if (voicelBridgeMessageListener) {
         try {
           chrome.runtime.onMessage.removeListener(voicelBridgeMessageListener);
@@ -3874,12 +3974,8 @@
           chrome.storage.onChanged.removeListener(storageChangedListener);
         } catch (_) {}
       }
-      document
-        .getElementById("voicel-extractor-shadow-host")
-        ?.remove();
-      document
-        .getElementById("voicel-ext-context-invalid-banner")
-        ?.remove();
+      document.getElementById("voicel-extractor-shadow-host")?.remove();
+      document.getElementById("voicel-ext-context-invalid-banner")?.remove();
       delete window.__VOICEL_EXTRACTOR_CLEANUP__;
     } catch (_) {}
   };

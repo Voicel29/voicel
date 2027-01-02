@@ -1,6 +1,6 @@
 // Voicel Lead Extractor — Manifest V3 Background Service Worker
-// Zero-Scroll Google Maps /search?tbm=map Engine + High-Yield Website Contact Enricher ($0 Server Cost)
-// + AI Chloe Autonomous Multi-Query Mission Controller (100% immune to Google Maps URL rewrites)
+// Zero-Scroll Google Maps /search?tbm=map Engine + Turbo Streamed Website Contact Enricher ($0 Server Cost)
+// + AI Chloe Autonomous Multi-Query Mission Controller (Immune to Google Maps URL rewrites)
 
 const DEFAULT_SETTINGS = {
   voicelBaseUrl: "https://voicel.xyz",
@@ -33,6 +33,7 @@ const DEFAULT_SETTINGS = {
 };
 
 const websiteEnrichCache = new Map();
+const websiteEnrichInFlight = new Map();
 
 const SKIP_ENRICH_HOSTS = [
   "google.com",
@@ -49,12 +50,32 @@ const SKIP_ENRICH_HOSTS = [
   "linkedin.com",
   "twitter.com",
   "x.com",
+  "wa.me",
+  "whatsapp.com",
   "yelp.com",
   "tripadvisor.com",
   "yellowpages.com",
+  "superpages.com",
   "bbb.org",
   "angi.com",
+  "angieslist.com",
   "thumbtack.com",
+  "homeadvisor.com",
+  "houzz.com",
+  "porch.com",
+  "bark.com",
+  "nextdoor.com",
+  "mapquest.com",
+  "manta.com",
+  "chamberofcommerce.com",
+  "birdeye.com",
+  "vagaro.com",
+  "booksy.com",
+  "mindbodyonline.com",
+  "fresha.com",
+  "styleseat.com",
+  "calendly.com",
+  "acuityscheduling.com",
 ];
 
 const LINK_HUB_HOSTS = [
@@ -67,23 +88,31 @@ const LINK_HUB_HOSTS = [
   "carrd.co",
   "taplink.cc",
   "msha.ke",
+  "solo.to",
 ];
 
 const JUNK_EMAIL_REGEXES = [
   /@sentry\./i,
   /@wixpress\./i,
+  /@wix\.com$/i,
   /@squarespace\./i,
   /@godaddy\./i,
   /@example\./i,
   /@domain\./i,
   /@email\.com$/i,
   /@yoursite\./i,
+  /@yourdomain\./i,
   /@wordpress\./i,
+  /@wpengine\./i,
+  /@cloudflare\./i,
   /@w3\.org$/i,
   /@schema\.org$/i,
   /@latofonts\./i,
-  /\.(png|jpe?g|gif|webp|svg|css|js|woff2?|ttf|ico|mp4|pdf)$/i,
-  /^(noreply|no-reply|donotreply|postmaster|webmaster|hostmaster)@/i,
+  /@googleapis\.com$/i,
+  /@gstatic\.com$/i,
+  /\.(png|jpe?g|gif|webp|svg|avif|css|js|mjs|map|woff2?|ttf|ico|mp4|pdf)$/i,
+  /^(noreply|no-reply|donotreply|do-not-reply|postmaster|webmaster|hostmaster|mailer-daemon)@/i,
+  /^[0-9a-f]{24,}@/i,
 ];
 
 const SOCIAL_SKIP_SEGMENTS = [
@@ -101,9 +130,12 @@ const SOCIAL_SKIP_SEGMENTS = [
   "/tr?",
   "/dialog/",
   "/policy",
+  "/policies",
   "/privacy",
   "/terms",
   "/help",
+  "/login",
+  "/signup",
   "/wix",
   "/squarespace",
   "/godaddy",
@@ -124,6 +156,10 @@ chrome.runtime.onInstalled.addListener(async (details) => {
         url: [
           "https://www.google.com/maps*",
           "https://maps.google.com/*",
+          "https://www.google.com/search*",
+          "https://www.instagram.com/*",
+          "https://www.tiktok.com/*",
+          "https://www.facebook.com/*",
           "https://voicel.xyz/*",
           "https://www.voicel.xyz/*",
           "http://localhost:3000/*",
@@ -212,7 +248,10 @@ function parseSupabaseTokenValue(rawValue) {
     if (Array.isArray(parsed) && typeof parsed[0] === "string") return parsed[0];
     if (parsed && typeof parsed === "object") {
       if (typeof parsed.access_token === "string") return parsed.access_token;
-      if (parsed.currentSession && typeof parsed.currentSession.access_token === "string") {
+      if (
+        parsed.currentSession &&
+        typeof parsed.currentSession.access_token === "string"
+      ) {
         return parsed.currentSession.access_token;
       }
       if (parsed.session && typeof parsed.session.access_token === "string") {
@@ -363,8 +402,7 @@ async function syncVoicelSession(overrideBaseUrl) {
       voicelUser: data.user || null,
       viewerRole: data.viewerRole || "owner",
       memberPermissions:
-        data.memberPermissions &&
-        typeof data.memberPermissions === "object"
+        data.memberPermissions && typeof data.memberPermissions === "object"
           ? data.memberPermissions
           : { allowOutbound: false, allowWalletTopup: false },
       voicelWorkspaces: workspaces,
@@ -391,7 +429,8 @@ async function syncVoicelSession(overrideBaseUrl) {
       error: msg,
       voicelBaseUrl: baseUrl,
       voicelConnected: false,
-      voicelWorkspaces: state.voicelWorkspaces || DEFAULT_SETTINGS.voicelWorkspaces,
+      voicelWorkspaces:
+        state.voicelWorkspaces || DEFAULT_SETTINGS.voicelWorkspaces,
       selectedWorkspaceId: state.selectedWorkspaceId || "house",
     };
   }
@@ -402,17 +441,25 @@ async function syncVoicelSession(overrideBaseUrl) {
 // ============================================================================
 
 function unwrapRedirectUrl(rawUrl) {
-  const trimmed = String(rawUrl || "").trim();
+  const trimmed = String(rawUrl || "")
+    .trim()
+    .replace(/&amp;/gi, "&")
+    .replace(/&#38;/g, "&");
   if (!trimmed) return "";
 
   try {
-    if (trimmed.startsWith("/url?") || trimmed.startsWith("url?")) {
+    if (
+      trimmed.startsWith("/url?") ||
+      trimmed.startsWith("/url/") ||
+      trimmed.startsWith("url?")
+    ) {
       const rel = new URL(trimmed, "https://www.google.com");
       const q =
         rel.searchParams.get("q") ||
         rel.searchParams.get("url") ||
+        rel.searchParams.get("adurl") ||
         rel.searchParams.get("u");
-      if (q) return decodeURIComponent(q).trim();
+      if (q) return unwrapRedirectUrl(decodeURIComponent(q).trim());
     }
 
     const normalized = /^https?:\/\//i.test(trimmed)
@@ -429,20 +476,27 @@ function unwrapRedirectUrl(rawUrl) {
       host.includes("lm.facebook.com")
     ) {
       const target = u.searchParams.get("u");
-      if (target) return decodeURIComponent(target).trim();
+      if (target) return unwrapRedirectUrl(decodeURIComponent(target).trim());
     }
 
-    if ((host.includes("google.") && u.pathname === "/url") || u.searchParams.has("url")) {
+    if (
+      (host.includes("google.") &&
+        (u.pathname === "/url" ||
+          u.pathname.startsWith("/url/") ||
+          u.pathname === "/aclk")) ||
+      (host.includes("google.") && u.searchParams.has("url"))
+    ) {
       const target =
         u.searchParams.get("q") ||
         u.searchParams.get("url") ||
+        u.searchParams.get("adurl") ||
         u.searchParams.get("u");
-      if (target) return decodeURIComponent(target).trim();
+      if (target) return unwrapRedirectUrl(decodeURIComponent(target).trim());
     }
 
     if (host.includes("tiktok.com") && u.pathname.includes("/link/")) {
       const target = u.searchParams.get("target");
-      if (target) return decodeURIComponent(target).trim();
+      if (target) return unwrapRedirectUrl(decodeURIComponent(target).trim());
     }
 
     return u.toString();
@@ -514,7 +568,13 @@ async function resolveGoogleSignedTbmTemplate(query, lat, lng, zoom) {
   return buildFallbackTbmMapUrl(query, lat, lng, zoom, 0);
 }
 
-function injectPaginationAndZoneIntoTbmUrl(templateUrl, offset, zoneLat, zoneLng, zoneAlt) {
+function injectPaginationAndZoneIntoTbmUrl(
+  templateUrl,
+  offset,
+  zoneLat,
+  zoneLng,
+  zoneAlt
+) {
   try {
     const u = new URL(templateUrl, "https://www.google.com");
     let pb = u.searchParams.get("pb") || "";
@@ -731,7 +791,11 @@ function extractPlaceFromInfoArray(info) {
   if (Array.isArray(hoursCandidate)) {
     const dayStrings = [];
     for (const row of hoursCandidate) {
-      if (Array.isArray(row) && typeof row[0] === "string" && Array.isArray(row[1])) {
+      if (
+        Array.isArray(row) &&
+        typeof row[0] === "string" &&
+        Array.isArray(row[1])
+      ) {
         dayStrings.push(`${row[0].slice(0, 3)}: ${row[1].join(", ")}`);
       }
     }
@@ -752,6 +816,18 @@ function extractPlaceFromInfoArray(info) {
       website = "";
     } else if (lw.includes("tiktok.com/")) {
       socials.tiktok = website.split("?")[0].replace(/\/$/, "");
+      website = "";
+    } else if (lw.includes("linkedin.com/")) {
+      socials.linkedin = website.split("?")[0].replace(/\/$/, "");
+      website = "";
+    } else if (lw.includes("x.com/") || lw.includes("twitter.com/")) {
+      socials.x = website.split("?")[0].replace(/\/$/, "");
+      website = "";
+    } else if (lw.includes("youtube.com/") || lw.includes("youtu.be/")) {
+      socials.youtube = website.split("?")[0].replace(/\/$/, "");
+      website = "";
+    } else if (lw.includes("wa.me/") || lw.includes("whatsapp.com/")) {
+      socials.whatsapp = website;
       website = "";
     }
   }
@@ -855,7 +931,7 @@ async function fetchGoogleMapsRpcPage(options) {
 }
 
 // ============================================================================
-// 3. HIGH-YIELD WEBSITE ENRICHER (CLOUDFLARE EMAILS + JSON-LD + 7 SOCIALS)
+// 3. TURBO STREAMED WEBSITE ENRICHER (180KB CUTOFF + IN-FLIGHT DEDUPE + 7 SOCIALS)
 // ============================================================================
 
 function shouldSkipWebsiteCrawl(urlStr) {
@@ -877,23 +953,34 @@ function isLinkHub(urlStr) {
   }
 }
 
+function decodeCloudflareHex(hex) {
+  try {
+    if (!hex || hex.length < 6 || hex.length % 2 !== 0) return "";
+    const key = parseInt(hex.slice(0, 2), 16);
+    if (Number.isNaN(key)) return "";
+    let email = "";
+    for (let n = 2; n < hex.length; n += 2) {
+      const charCode = parseInt(hex.slice(n, n + 2), 16) ^ key;
+      email += String.fromCharCode(charCode);
+    }
+    return email.includes("@") ? email.trim().toLowerCase() : "";
+  } catch {
+    return "";
+  }
+}
+
 function decodeCloudflareEmails(html) {
   const found = [];
-  const cfRx = /data-cfemail=["']([0-9a-fA-F]{10,})["']/g;
+  const cfAttrRx = /data-cfemail=["']([0-9a-fA-F]{10,160})["']/g;
+  const cfHrefRx = /email-protection#([0-9a-fA-F]{10,160})/g;
   let m;
-  while ((m = cfRx.exec(html)) !== null) {
-    try {
-      const hex = m[1];
-      const key = parseInt(hex.slice(0, 2), 16);
-      let email = "";
-      for (let n = 2; n < hex.length; n += 2) {
-        const charCode = parseInt(hex.slice(n, n + 2), 16) ^ key;
-        email += String.fromCharCode(charCode);
-      }
-      if (email.includes("@")) found.push(email.trim().toLowerCase());
-    } catch {
-      // Ignore malformed hex
-    }
+  while ((m = cfAttrRx.exec(html)) !== null) {
+    const decoded = decodeCloudflareHex(m[1]);
+    if (decoded) found.push(decoded);
+  }
+  while ((m = cfHrefRx.exec(html)) !== null) {
+    const decoded = decodeCloudflareHex(m[1]);
+    if (decoded) found.push(decoded);
   }
   return found;
 }
@@ -909,6 +996,34 @@ function decodeHtmlEntities(html) {
     .replace(/\\u002f/gi, "/")
     .replace(/\\u003a/gi, ":")
     .replace(/\\\//g, "/");
+}
+
+function extractDirectSocialFromWebsiteUrl(urlStr) {
+  if (!urlStr) return null;
+  const lower = urlStr.toLowerCase();
+  if (SOCIAL_SKIP_SEGMENTS.some((seg) => lower.includes(seg))) return null;
+  const clean = urlStr.split("?")[0].replace(/\/$/, "");
+
+  if (lower.includes("instagram.com/")) return { instagram: clean };
+  if (
+    lower.includes("facebook.com/") ||
+    lower.includes("fb.com/") ||
+    lower.includes("fb.me/")
+  ) {
+    return { facebook: clean };
+  }
+  if (lower.includes("tiktok.com/")) return { tiktok: clean };
+  if (lower.includes("wa.me/") || lower.includes("whatsapp.com/")) {
+    return { whatsapp: urlStr };
+  }
+  if (lower.includes("linkedin.com/")) return { linkedin: clean };
+  if (lower.includes("x.com/") || lower.includes("twitter.com/")) {
+    return { x: clean };
+  }
+  if (lower.includes("youtube.com/") || lower.includes("youtu.be/")) {
+    return { youtube: clean };
+  }
+  return null;
 }
 
 function extractContactsFromHtml(rawHtml, pageUrl) {
@@ -959,12 +1074,16 @@ function extractContactsFromHtml(rawHtml, pageUrl) {
   // 3. Extract tel: links for missing phone enrichment
   const telRegex = /href=["']tel:([^"']+)["']/gi;
   while ((match = telRegex.exec(html)) !== null) {
-    const rawTel = decodeURIComponent(match[1]).trim();
-    const digits = rawTel.replace(/\D/g, "");
-    if (digits.length >= 10 && digits.length <= 15) {
-      phones.add(rawTel);
+    try {
+      const rawTel = decodeURIComponent(match[1]).trim();
+      const digits = rawTel.replace(/\D/g, "");
+      if (digits.length >= 10 && digits.length <= 15) {
+        phones.add(rawTel);
+      }
+      if (phones.size >= 3) break;
+    } catch {
+      // Ignore malformed tel URI
     }
-    if (phones.size >= 3) break;
   }
 
   // 4. Extract all 7 social platforms (supports https://, http://, and protocol-relative //)
@@ -1054,7 +1173,7 @@ function findInternalContactUrls(rawHtml, baseUrlStr) {
       ) {
         continue;
       }
-      if (!/(contact|about|connect|get-in-touch|team|reach|locations)/i.test(href)) {
+      if (!/(contact|about|connect|get-in-touch|reach)/i.test(href)) {
         continue;
       }
       try {
@@ -1081,13 +1200,14 @@ function findInternalContactUrls(rawHtml, baseUrlStr) {
       return aScore - bScore;
     });
 
-    return candidates.slice(0, 2);
+    return candidates.slice(0, 1);
   } catch {
     return [];
   }
 }
 
-async function fetchHtmlSafe(url, timeoutMs = 4500) {
+// Streamed HTML reader: cuts off heavy 3MB–5MB WordPress pages immediately at 180 KB!
+async function fetchHtmlSafe(url, timeoutMs = 3000, maxBytes = 184320) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -1095,32 +1215,87 @@ async function fetchHtmlSafe(url, timeoutMs = 4500) {
       method: "GET",
       credentials: "omit",
       redirect: "follow",
+      cache: "force-cache",
       signal: controller.signal,
       headers: {
-        Accept: "text/html,application/xhtml+xml",
+        Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
       },
     });
-    clearTimeout(timer);
     if (!res.ok) return "";
+
     const contentType = (res.headers.get("content-type") || "").toLowerCase();
     if (
       contentType &&
       !contentType.includes("text/html") &&
-      !contentType.includes("application/xhtml")
+      !contentType.includes("application/xhtml") &&
+      !contentType.includes("text/plain")
     ) {
       return "";
     }
-    const text = await res.text();
-    return text.slice(0, 180 * 1024);
+
+    if (!res.body || typeof res.body.getReader !== "function") {
+      const fallback = await res.text();
+      return fallback.slice(0, maxBytes);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: false });
+    let bytesRead = 0;
+    let html = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        bytesRead += value.byteLength;
+        html += decoder.decode(value, { stream: true });
+        if (bytesRead >= maxBytes) {
+          try {
+            await reader.cancel();
+          } catch {
+            // Ignore stream cancel race
+          }
+          controller.abort();
+          break;
+        }
+      }
+    }
+
+    html += decoder.decode();
+    return html.length > maxBytes ? html.slice(0, maxBytes) : html;
   } catch {
-    clearTimeout(timer);
     return "";
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 async function enrichWebsiteUrl(rawUrl) {
   const unwrapped = unwrapRedirectUrl(rawUrl);
-  if (!unwrapped || shouldSkipWebsiteCrawl(unwrapped)) {
+  if (!unwrapped) {
+    return {
+      ok: false,
+      skipped: true,
+      emails: [],
+      phones: [],
+      socials: {},
+      website: "",
+    };
+  }
+
+  // Instant 0ms fast-path if a business put its Facebook/IG/TikTok page as its Maps website
+  const directSocial = extractDirectSocialFromWebsiteUrl(unwrapped);
+  if (directSocial) {
+    return {
+      ok: true,
+      emails: [],
+      phones: [],
+      socials: directSocial,
+      website: "",
+    };
+  }
+
+  if (shouldSkipWebsiteCrawl(unwrapped)) {
     return {
       ok: false,
       skipped: true,
@@ -1135,8 +1310,8 @@ async function enrichWebsiteUrl(rawUrl) {
   try {
     const parsed = new URL(unwrapped);
     cacheKey = isLinkHub(unwrapped)
-      ? `${parsed.origin}${parsed.pathname}`
-      : parsed.origin;
+      ? `${parsed.origin.toLowerCase()}${parsed.pathname.toLowerCase()}`
+      : parsed.hostname.toLowerCase().replace(/^www\./, "");
   } catch {
     return { ok: false, skipped: true, emails: [], phones: [], socials: {} };
   }
@@ -1145,69 +1320,85 @@ async function enrichWebsiteUrl(rawUrl) {
     return websiteEnrichCache.get(cacheKey);
   }
 
-  const homeHtml = await fetchHtmlSafe(unwrapped, 4500);
-  if (!homeHtml) {
-    const emptyResult = {
-      ok: false,
-      emails: [],
-      phones: [],
-      socials: {},
-      website: unwrapped,
-    };
-    websiteEnrichCache.set(cacheKey, emptyResult);
-    return emptyResult;
+  // Coalesce concurrent workers hitting the same franchise domain at the exact same millisecond
+  if (websiteEnrichInFlight.has(cacheKey)) {
+    return websiteEnrichInFlight.get(cacheKey);
   }
 
-  const firstPass = extractContactsFromHtml(homeHtml, unwrapped);
-  const allEmails = new Set(firstPass.emails);
-  const allPhones = new Set(firstPass.phones);
-  const mergedSocials = { ...firstPass.socials };
-  let finalWebsite = firstPass.discoveredBusinessSite || unwrapped;
+  const job = (async () => {
+    const homeHtml = await fetchHtmlSafe(unwrapped, 3000, 184320);
+    if (!homeHtml) {
+      const emptyResult = {
+        ok: false,
+        emails: [],
+        phones: [],
+        socials: {},
+        website: unwrapped,
+      };
+      websiteEnrichCache.set(cacheKey, emptyResult);
+      return emptyResult;
+    }
 
-  const hasAnySocial = Object.values(mergedSocials).some(Boolean);
-  const followUpTargets = [];
+    const firstPass = extractContactsFromHtml(homeHtml, unwrapped);
+    const allEmails = new Set(firstPass.emails);
+    const allPhones = new Set(firstPass.phones);
+    const mergedSocials = { ...firstPass.socials };
+    let finalWebsite = firstPass.discoveredBusinessSite || unwrapped;
 
-  if (
-    firstPass.discoveredBusinessSite &&
-    !shouldSkipWebsiteCrawl(firstPass.discoveredBusinessSite)
-  ) {
-    followUpTargets.push(firstPass.discoveredBusinessSite);
-  } else if (!(allEmails.size > 0 && hasAnySocial) && (allEmails.size === 0 || !hasAnySocial) && !isLinkHub(unwrapped)) {
-    followUpTargets.push(...findInternalContactUrls(homeHtml, unwrapped));
-  }
+    // Only fire a 2nd subpage hop (2.0s max) if we have 0 emails (or Linktree pointed to a real website)
+    // Social icons live in site headers/footers on the homepage 95%+ of the time, so skipping redundant /contact crawls doubles speed!
+    let followUpTarget = "";
+    if (
+      firstPass.discoveredBusinessSite &&
+      !shouldSkipWebsiteCrawl(firstPass.discoveredBusinessSite)
+    ) {
+      followUpTarget = firstPass.discoveredBusinessSite;
+    } else if (allEmails.size === 0 && !isLinkHub(unwrapped)) {
+      const candidates = findInternalContactUrls(homeHtml, unwrapped);
+      if (candidates.length > 0) followUpTarget = candidates[0];
+    }
 
-  for (const target of followUpTargets.slice(0, 1)) {
-    const subHtml = await fetchHtmlSafe(target, 3000);
-    if (subHtml) {
-      const subPass = extractContactsFromHtml(subHtml, target);
-      for (const e of subPass.emails) allEmails.add(e);
-      for (const p of subPass.phones) allPhones.add(p);
-      for (const [k, v] of Object.entries(subPass.socials)) {
-        if (v && !mergedSocials[k]) mergedSocials[k] = v;
+    if (followUpTarget) {
+      const subHtml = await fetchHtmlSafe(followUpTarget, 2000, 163840);
+      if (subHtml) {
+        const subPass = extractContactsFromHtml(subHtml, followUpTarget);
+        for (const e of subPass.emails) allEmails.add(e);
+        for (const p of subPass.phones) allPhones.add(p);
+        for (const [k, v] of Object.entries(subPass.socials)) {
+          if (v && !mergedSocials[k]) mergedSocials[k] = v;
+        }
       }
     }
+
+    const nonEmptySocials = {};
+    for (const [k, v] of Object.entries(mergedSocials)) {
+      if (v) nonEmptySocials[k] = v;
+    }
+
+    const emailArr = Array.from(allEmails);
+    const result = {
+      ok: true,
+      email: emailArr[0] || "",
+      emails: emailArr,
+      phones: Array.from(allPhones),
+      socials: nonEmptySocials,
+      website: finalWebsite,
+    };
+
+    if (websiteEnrichCache.size > 2500) {
+      const firstKey = websiteEnrichCache.keys().next().value;
+      websiteEnrichCache.delete(firstKey);
+    }
+    websiteEnrichCache.set(cacheKey, result);
+    return result;
+  })();
+
+  websiteEnrichInFlight.set(cacheKey, job);
+  try {
+    return await job;
+  } finally {
+    websiteEnrichInFlight.delete(cacheKey);
   }
-
-  const nonEmptySocials = {};
-  for (const [k, v] of Object.entries(mergedSocials)) {
-    if (v) nonEmptySocials[k] = v;
-  }
-
-  const result = {
-    ok: true,
-    emails: Array.from(allEmails),
-    phones: Array.from(allPhones),
-    socials: nonEmptySocials,
-    website: finalWebsite,
-  };
-
-  if (websiteEnrichCache.size > 1500) {
-    const firstKey = websiteEnrichCache.keys().next().value;
-    websiteEnrichCache.delete(firstKey);
-  }
-  websiteEnrichCache.set(cacheKey, result);
-
-  return result;
 }
 
 // ============================================================================
@@ -1244,9 +1435,7 @@ async function notifyLocalVoicelTabsIfBridge(baseUrl, importPayload) {
 
 async function importLeadsToVoicel(payload) {
   const state = await chrome.storage.local.get(DEFAULT_SETTINGS);
-  if (
-    state.viewerRole === "client_viewer"
-  ) {
+  if (state.viewerRole === "client_viewer") {
     return {
       ok: false,
       error: "Client View users cannot import scraped leads.",
@@ -1293,35 +1482,64 @@ async function importLeadsToVoicel(payload) {
     headers["x-voicel-token"] = token;
   }
 
-  const res = await fetch(`${baseUrl}/api/extension/import`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      workspaceId,
-      listName,
-      sourcePlatform:
-        payload.sourcePlatform || state.voicelLastPlatform || "google_maps",
-      mergeExisting: payload.mergeExisting !== false,
-      leads,
-    }),
-  });
+  // Send in fast 250-lead chunks so 300–550 lead batches never hit request body/timeout caps
+  const CHUNK_SIZE = 250;
+  let totalInserted = 0;
+  let totalEnriched = 0;
+  let totalSkipped = 0;
+  let lastData = null;
 
-  const data = await res.json().catch(() => null);
-  if (!res.ok || !data || !data.ok) {
-    return {
-      ok: false,
-      error:
-        (data && data.error) ||
-        `Voicel import failed (HTTP ${res.status}). Check that ${baseUrl} is running.`,
-    };
+  for (let i = 0; i < leads.length; i += CHUNK_SIZE) {
+    const chunk = leads.slice(i, i + CHUNK_SIZE);
+    const res = await fetch(`${baseUrl}/api/extension/import`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        workspaceId,
+        listName,
+        sourcePlatform:
+          payload.sourcePlatform || state.voicelLastPlatform || "google_maps",
+        mergeExisting: payload.mergeExisting !== false,
+        leads: chunk,
+      }),
+    });
+
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      return {
+        ok: false,
+        error:
+          (data && data.error) ||
+          `Voicel import failed (HTTP ${res.status}). Check that ${baseUrl} is running.`,
+      };
+    }
+
+    lastData = data;
+    totalInserted += Number(
+      data.insertedCount ?? data.inserted ?? data.savedCount ?? 0
+    );
+    totalEnriched += Number(
+      data.enrichedCount ?? data.updatedCount ?? data.updated ?? 0
+    );
+    totalSkipped += Number(
+      data.skippedCount ?? data.duplicateCount ?? data.duplicatesSkipped ?? 0
+    );
   }
 
-  await notifyLocalVoicelTabsIfBridge(baseUrl, {
-    ...data,
+  const combined = {
+    ...(lastData || { ok: true }),
+    ok: true,
     workspaceId,
-    listName,
-  });
-  return data;
+    listName: (lastData && lastData.listName) || listName,
+    insertedCount: totalInserted || (lastData && lastData.insertedCount) || 0,
+    inserted: totalInserted || (lastData && lastData.inserted) || 0,
+    enrichedCount: totalEnriched || (lastData && lastData.enrichedCount) || 0,
+    updatedCount: totalEnriched || (lastData && lastData.updatedCount) || 0,
+    skippedCount: totalSkipped || (lastData && lastData.skippedCount) || 0,
+  };
+
+  await notifyLocalVoicelTabsIfBridge(baseUrl, combined);
+  return combined;
 }
 
 function buildPlatformSearchUrl(platform, keyword) {
@@ -1355,7 +1573,7 @@ function buildPlatformSearchUrl(platform, keyword) {
 }
 
 // ============================================================================
-// 4B. AI CHLOE AUTONOMOUS MULTI-QUERY MISSION RUNNER (100% IMMUNE TO URL REWRITES)
+// 4B. AI CHLOE AUTONOMOUS MULTI-QUERY MISSION RUNNER (IMMUNE TO URL REWRITES)
 // ============================================================================
 
 function buildChloeStepSearchTerm(rawQuery, city) {
@@ -1442,7 +1660,11 @@ async function advanceChloeAutonomousMission(stepReport, senderTabId) {
   if (!mission || !mission.active) {
     return { ok: false, active: false };
   }
-  if (senderTabId && mission.workerTabId && senderTabId !== mission.workerTabId) {
+  if (
+    senderTabId &&
+    mission.workerTabId &&
+    senderTabId !== mission.workerTabId
+  ) {
     return { ok: false, active: false };
   }
 
@@ -1565,7 +1787,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           for (const key of allowedKeys) {
             if (message[key] !== undefined) {
               patch[key] = message[key];
-            } else if (message.settings && message.settings[key] !== undefined) {
+            } else if (
+              message.settings &&
+              message.settings[key] !== undefined
+            ) {
               patch[key] = message.settings[key];
             }
           }
@@ -1583,7 +1808,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           if (parsedToken) {
             const updates = { voicelToken: parsedToken };
             if (message.originUrl) {
-              updates.voicelBaseUrl = String(message.originUrl).replace(/\/$/, "");
+              updates.voicelBaseUrl = String(message.originUrl).replace(
+                /\/$/,
+                ""
+              );
             }
             await chrome.storage.local.set(updates);
             const session = await syncVoicelSession(updates.voicelBaseUrl);
@@ -1607,7 +1835,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case "VOICEL_ENRICH_WEBSITE": {
-          const enriched = await enrichWebsiteUrl(message.url || message.website || "");
+          const enriched = await enrichWebsiteUrl(
+            message.url || message.website || ""
+          );
           sendResponse(enriched);
           break;
         }
@@ -1617,7 +1847,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             ? message.urls.filter((url) => typeof url === "string")
             : [];
           const results = await Promise.all(
-            urls.slice(0, 8).map((url) => enrichWebsiteUrl(url))
+            urls.slice(0, 24).map((url) => enrichWebsiteUrl(url))
           );
           sendResponse({ ok: true, results });
           break;
@@ -1656,7 +1886,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             message.platform,
             message.keyword
           );
-          const tab = await chrome.tabs.create({ url: targetUrl, active: true });
+          const tab = await chrome.tabs.create({
+            url: targetUrl,
+            active: true,
+          });
           sendResponse({ ok: true, tabId: tab.id, url: targetUrl });
           break;
         }
